@@ -17,6 +17,7 @@ installieren. Die App wird auf dem HA-Host gebaut.
 ```sh
 tests/build.sh              # Image bauen (optional: Pfad zu zusätzlichem CA-Bundle)
 sudo tests/integration.sh   # End-to-End-Test mit Loop-Device und echtem borg-Client
+sudo tests/format.sh        # Löschen/Formatieren aus der Konfiguration
 ```
 
 Der Integrationstest prüft: Einhängen, `borg init`/`create` über SSH,

@@ -16,33 +16,52 @@ ensure_node() {
 }
 
 list_disks() {
-    log "Gefundene Datenträger (für initialize_disk wird SERIAL gebraucht):"
+    log "Gefundene Datenträger:"
     lsblk -o NAME,SIZE,TYPE,TRAN,FSTYPE,LABEL,SERIAL,MODEL 2>/dev/null | sed 's/^/    /'
 }
 
-# initialize_disk = "ERASE <SERIAL>" löscht die USB-Platte mit dieser
-# Seriennummer und legt eine ext4-Partition mit disk_label an.
-initialize_disk() {
-    local request="$1" label="$2" serial dev matches child_info part
-
-    [[ "$request" =~ ^ERASE\ ([A-Za-z0-9._:-]+)$ ]] \
-        || die "initialize_disk muss genau 'ERASE <SERIAL>' lauten."
-    serial="${BASH_REMATCH[1]}"
-
-    matches="$(lsblk -J -d -p -o NAME,TYPE,TRAN,SERIAL \
-        | jq -r --arg s "$serial" '.blockdevices[] | select(.type=="disk" and .serial==$s) | "\(.name) \(.tran // "")"')"
-    [[ -n "$matches" ]] || die "Keine Platte mit SERIAL '$serial' gefunden."
-    [[ "$(wc -l <<<"$matches")" -eq 1 ]] || die "SERIAL '$serial' ist nicht eindeutig."
-
-    dev="${matches%% *}"
-    [[ "${matches##* }" == "usb" ]] || die "$dev hängt nicht per USB. Abbruch aus Sicherheitsgründen."
-
-    child_info="$(lsblk -J -p -o NAME,LABEL,MOUNTPOINTS "$dev")"
-    if jq -e --arg l "$label" '[.. | objects | select(.label? == $l)] | length > 0' <<<"$child_info" >/dev/null; then
-        warn "$dev hat bereits ein Dateisystem mit Label '$label'. Es wird NICHT gelöscht."
-        warn "Bitte initialize_disk wieder leeren."
+# Wert aus dem Geräte-Auswahlfeld in /dev/<name> auflösen. Der Supervisor
+# liefert z. B. /dev/sdb oder /dev/disk/by-id/usb-...; Symlinks gibt es im
+# Container nicht immer, dann hilft die udev-Datenbank.
+resolve_device() {
+    local value="$1" link f majmin
+    if [[ -e "$value" ]]; then
+        readlink -f "$value"
         return 0
     fi
+    link="${value#/dev/}"
+    f="$(grep -lxF "S:${link}" /run/udev/data/b* 2>/dev/null | head -n1 || true)"
+    [[ -n "$f" ]] || return 1
+    majmin="${f##*/b}"
+    echo "/dev/$(basename "$(readlink -f "/sys/dev/block/${majmin}")")"
+}
+
+part_of() { [[ "$1" =~ [0-9]$ ]] && echo "${1}p1" || echo "${1}1"; }
+
+# format_erase + format_confirm == "ERASE" löscht die gewählte USB-Platte
+# und legt eine ext4-Partition mit disk_label an.
+format_disk() {
+    local value="$1" confirm="$2" label="$3" marker="${STATE_DIR}/formatted.json"
+    local dev info serial child_info part uuid
+
+    [[ "$confirm" == "ERASE" ]] || die "Zum Löschen muss im Feld 'Bestätigung' genau ERASE stehen."
+    [[ -n "$value" ]] || die "Keine Platte im Feld 'Platte' ausgewählt."
+    dev="$(resolve_device "$value")" || die "Ausgewählte Platte '$value' nicht gefunden."
+    [[ -e "$dev" && ! -b "$dev" ]] && die "$dev ist kein Blockgerät."
+    ensure_node "$dev" || die "Gerätedatei $dev fehlt."
+    info="$(lsblk -J -d -p -o NAME,TYPE,TRAN,SERIAL,SIZE,MODEL "$dev" | jq -c '.blockdevices[0]')" \
+        || die "$dev lässt sich nicht lesen."
+    local type
+    type="$(jq -r '.type' <<<"$info")"
+    [[ "$type" == "loop" && "${BORG_SERVER_TEST_ALLOW_NON_USB:-}" == "1" ]] && type="disk"
+    [[ "$type" == "disk" ]] \
+        || die "$dev ist keine ganze Platte (Partition gewählt?). Bitte die Platte selbst auswählen."
+    if [[ "$(jq -r '.tran // ""' <<<"$info")" != "usb" && "${BORG_SERVER_TEST_ALLOW_NON_USB:-}" != "1" ]]; then
+        die "$dev hängt nicht per USB. Abbruch aus Sicherheitsgründen."
+    fi
+    serial="$(jq -r '.serial // ""' <<<"$info")"
+
+    child_info="$(lsblk -J -p -o NAME,LABEL,UUID,MOUNTPOINTS "$dev")"
     if jq -e '[.. | objects | select((.label? // "") | test("^hassos"))] | length > 0' <<<"$child_info" >/dev/null; then
         die "$dev enthält Home-Assistant-OS-Partitionen. Abbruch."
     fi
@@ -50,13 +69,30 @@ initialize_disk() {
         die "Partitionen von $dev sind eingehängt. Abbruch."
     fi
 
-    log "Lösche $dev (SERIAL $serial) und lege ext4 mit Label '$label' an ..."
-    wipefs -a "$dev"
+    # Schutz gegen erneutes Löschen, falls das Zurücksetzen der Optionen
+    # fehlgeschlagen ist: dieselbe Platte wurde schon von uns formatiert.
+    if [[ -f "$marker" ]]; then
+        uuid="$(jq -r '.uuid' "$marker")"
+        if jq -e --arg u "$uuid" --arg l "$label" \
+            '[.. | objects | select(.uuid? == $u and .label? == $l)] | length > 0' <<<"$child_info" >/dev/null; then
+            warn "$dev wurde bereits formatiert (UUID $uuid). Es wird NICHT erneut gelöscht."
+            warn "Bitte 'Löschen und formatieren' in der Konfiguration ausschalten."
+            return 0
+        fi
+    fi
+
+    log "LÖSCHE $dev ($(jq -r '"\(.size) \(.model // "") SERIAL \(.serial // "-")"' <<<"$info")) ..."
+    while IFS= read -r p; do
+        [[ "$p" != "$dev" ]] && wipefs -a -q "$p" 2>/dev/null || true
+    done < <(lsblk -lnpo NAME "$dev")
+    wipefs -a -q "$dev"
     sgdisk --zap-all "$dev" >/dev/null
     sgdisk -n 1:0:0 -t 1:8300 -c "1:${label}" "$dev" >/dev/null
     blockdev --rereadpt "$dev" 2>/dev/null || true
+    # Falls der Kernel die neue Tabelle nicht selbst übernimmt
+    partx -a "$dev" 2>/dev/null || partx -u "$dev" 2>/dev/null || true
 
-    part="${dev}1"
+    part="$(part_of "$dev")"
     for _ in $(seq 1 20); do
         ensure_node "$part" && break
         sleep 1
@@ -64,7 +100,11 @@ initialize_disk() {
     [[ -b "$part" ]] || die "Partition $part erscheint nicht."
 
     mkfs.ext4 -q -F -L "$label" -m 0 -T largefile "$part"
-    log "Platte initialisiert. initialize_disk jetzt leeren und die App neu starten."
+    uuid="$(blkid -o value -s UUID "$part")"
+    mkdir -p "$STATE_DIR"
+    jq -n --arg u "$uuid" --arg s "$serial" --arg t "$(date -Iseconds)" \
+        '{uuid: $u, serial: $s, formatted_at: $t}' >"$marker"
+    log "Platte formatiert: $part, ext4, Label '$label', UUID $uuid."
 }
 
 mount_disk() {
@@ -125,9 +165,9 @@ umount_disk() {
 
 case "${1:-}" in
     list)       list_disks ;;
-    initialize) initialize_disk "$2" "$3" ;;
+    format)     format_disk "$2" "$3" "$4" ;;
     mount)      mount_disk "$2" ;;
     spindown)   set_spindown "$2" "$3" ;;
     umount)     umount_disk ;;
-    *)          die "Aufruf: disk.sh list|initialize|mount|spindown|umount" ;;
+    *)          die "Aufruf: disk.sh list|format|mount|spindown|umount" ;;
 esac

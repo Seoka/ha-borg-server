@@ -35,7 +35,7 @@ done
 chmod 0600 "$work/client/"*
 
 jq -n --arg g "$(cat "$work/client/good.pub")" --arg e "$(cat "$work/client/evil.pub")" '{
-  disk_label: "borgbackup", initialize_disk: "", hdd_idle_minutes: 0,
+  disk_label: "borgbackup", format_erase: false, format_confirm: "", hdd_idle_minutes: 0,
   clients: [
     {name: "seoka", public_key: $g, append_only: true, storage_quota: "1G"},
     {name: "other", public_key: $e, append_only: false}

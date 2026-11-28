@@ -2,9 +2,15 @@ configuration:
   disk_label:
     name: Backup disk label
     description: Filesystem label used to find the disk (ext4 recommended).
-  initialize_disk:
-    name: Format disk
-    description: "One-time only: 'ERASE <SERIAL>' wipes the USB disk with this serial number. Clear afterwards."
+  format_disk:
+    name: Disk to format
+    description: Only used for erase and format. Select the whole USB disk, not a partition.
+  format_erase:
+    name: Erase and format
+    description: WIPES ALL DATA on the selected disk at next start. Switches itself off afterwards.
+  format_confirm:
+    name: Confirmation
+    description: Type exactly ERASE, otherwise nothing is wiped.
   hdd_idle_minutes:
     name: Spindown (minutes)
     description: 0 = off. Not supported by every USB bridge.

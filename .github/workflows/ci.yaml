@@ -26,3 +26,5 @@ jobs:
         run: tests/build.sh
       - name: Integrationstest
         run: sudo tests/integration.sh
+      - name: Format-Test
+        run: sudo tests/format.sh
