@@ -1,7 +1,7 @@
 configuration:
   disk:
     name: Disk
-    description: Disk or partition for backups. Select the whole disk to format it. Leave empty and start to see in the log what is on the disks.
+    description: Disk or partition for backups. Select the whole disk to format it. On start, the log shows what is on the disks.
   filesystem:
     name: Filesystem
     description: Created when formatting (ext4, xfs or btrfs).

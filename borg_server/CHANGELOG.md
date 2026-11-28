@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1
+
+- `disk` ist wieder Pflicht, damit die Auswahl in der Oberfläche sofort
+  sichtbar ist (optionale Felder blendet HA ohne Wert aus).
+- Die Inhaltsanzeige aller Platten läuft jetzt bei jedem Start, vor dem
+  Formatieren und Einhängen.
+
 ## 0.4.0
 
 - **Inhalt anzeigen:** Ohne gewählte Platte zeigt die App im Log alle

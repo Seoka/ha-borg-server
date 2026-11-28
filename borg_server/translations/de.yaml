@@ -1,7 +1,7 @@
 configuration:
   disk:
     name: Platte
-    description: Platte oder Partition für die Backups. Zum Formatieren die ganze Platte wählen. Leer lassen und starten, um im Log zu sehen, was auf den Platten liegt.
+    description: Platte oder Partition für die Backups. Zum Formatieren die ganze Platte wählen. Beim Start zeigt das Log, was auf den Platten liegt.
   filesystem:
     name: Dateisystem
     description: Wird beim Formatieren angelegt (ext4, xfs oder btrfs).

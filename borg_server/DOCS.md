@@ -23,11 +23,16 @@ BorgBackup-Ziel. Andere Rechner (z. B. ein Server) sichern per SSH mit
 die Liste nicht auf ganze Platten beschränken, daher stehen dort auch
 Partitionen (`…-part1`) und die Systemplatte.
 
-**Was ist auf den Platten?** Platte leer lassen und die App starten. Das Log
-zeigt dann für jede Platte Modell, Größe, Anschluss, Partitionen,
-Dateisystem, Belegung und die obersten Ordner. Jedes Dateisystem wird
-dafür nur kurz **lesend** eingehängt (ohne Journal-Replay), es wird nichts
-verändert. Danach beendet sich die App. Die Systemplatte wird übersprungen.
+**Was ist auf den Platten?** Bei jedem Start zeigt das Log zuerst für jede
+Platte Modell, Größe, Anschluss, Partitionen, Dateisystem, Belegung und die
+obersten Ordner. Jedes Dateisystem wird dafür nur kurz **lesend**
+eingehängt (ohne Journal-Replay), es wird nichts verändert. Die
+Systemplatte wird übersprungen. Erst danach wird formatiert (falls
+eingeschaltet) und die gewählte Platte eingehängt.
+
+Tipp vor dem ersten Formatieren: Platte wählen, **Löschen und formatieren**
+aus lassen und starten. Das Log zeigt den Inhalt; enthält die Platte kein
+unterstütztes Dateisystem, bricht die App danach einfach ab.
 
 - **Ganze Platte gewählt:** Liegt das Dateisystem direkt auf der Platte,
   wird es eingehängt. Sonst die einzige Partition mit Dateisystem. Gibt es
@@ -57,7 +62,7 @@ Sicherungen:
 - Die **Systemplatte** von Home Assistant (Partitionen `hassos-*`) wird
   weder formatiert noch eingehängt.
 - Abbruch, wenn Partitionen der Platte eingehängt sind.
-- Vor dem Löschen steht der bisherige Inhalt im Log.
+- Vor dem Löschen steht der bisherige Inhalt aller Platten im Log.
 - Klappt das automatische Ausschalten nicht, erkennt die App beim nächsten
   Start an der Dateisystem-UUID, dass sie die Platte schon formatiert hat,
   und löscht sie **nicht** noch einmal.
@@ -69,7 +74,7 @@ formatieren. Alle Backups darauf sind dann weg.
 
 | Option | Bedeutung |
 |---|---|
-| `disk` | Platte oder Partition (Auswahlliste). Leer = nur Inhalt anzeigen |
+| `disk` | Platte oder Partition (Auswahlliste) |
 | `filesystem` | Dateisystem beim Formatieren: `ext4`, `xfs`, `btrfs` |
 | `label` | Label beim Formatieren (max. 12 Zeichen) |
 | `mount_options` | Zusätzliche Mount-Optionen, optional |

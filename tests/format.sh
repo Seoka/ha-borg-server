@@ -46,7 +46,7 @@ start() {
 logs() { docker logs "$name" 2>&1 || true; }
 running() { [[ "$(logs)" == *"sshd läuft"* ]]; }
 
-# 0. Ohne gewählte Platte: Inhalt anzeigen (nur lesend), Systemplatte überspringen
+# 0. Inhalt wird immer angezeigt (nur lesend), Systemplatte übersprungen; ohne Platte Abbruch
 mkfs.ext4 -q -L altdaten "$loop"
 mnt="$(mktemp -d)"; mount "$loop" "$mnt"
 mkdir -p "$mnt/Fotos" "$mnt/Filme"; head -c 20M /dev/urandom >"$mnt/Fotos/bild.raw"; umount "$mnt"; rmdir "$mnt"
@@ -66,7 +66,7 @@ l="$(logs)"
 [[ "$l" == *"Belegt:"* ]] || fail "Belegung nicht angezeigt"
 [[ "$l" == *"$sysloop ist die Home-Assistant-Systemplatte"* ]] || fail "Systemplatte nicht übersprungen"
 [[ "$(sha256sum "$work/disk.img" | cut -d' ' -f1)" == "$before" ]] || fail "Inspektion hat die Platte verändert"
-pass "ohne Platte: Inhalt + Belegung angezeigt, nichts verändert, Systemplatte übersprungen"
+pass "Inhalt + Belegung angezeigt, nichts verändert, Systemplatte übersprungen, ohne Platte Abbruch"
 
 # 0b. Systemplatte: weder einhängen noch formatieren
 opts "$sysloop" ext4 true "ERASE"
@@ -89,7 +89,7 @@ pass "Platte gewählt, Dateisystem direkt auf der Platte eingehängt"
 opts "$loop" ext4 true "ja"
 start
 [[ "$(logs)" == *"genau ERASE"* ]] || fail "falsche Bestätigung nicht abgelehnt"
-[[ "$(logs)" == *"VOR dem Löschen"* && "$(logs)" == *"Fotos/"* ]] || fail "Inhalt vor dem Löschen nicht angezeigt"
+[[ "$(logs)" == *"nur lesend geprüft"* && "$(logs)" == *"Fotos/"* ]] || fail "Inhalt vor dem Löschen nicht angezeigt"
 [[ "$(blkid -o value -s LABEL "$loop")" == "altdaten" ]] || fail "Platte trotzdem verändert"
 pass "falsche Bestätigung: Abbruch, Platte unverändert"
 
