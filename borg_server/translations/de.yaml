@@ -2,9 +2,15 @@ configuration:
   disk_label:
     name: Label der Backup-Platte
     description: Dateisystem-Label, an dem die Platte erkannt wird (ext4 empfohlen).
-  initialize_disk:
-    name: Platte formatieren
-    description: "Nur einmalig: 'ERASE <SERIAL>' löscht die USB-Platte mit dieser Seriennummer. Danach wieder leeren."
+  format_disk:
+    name: Platte zum Formatieren
+    description: Nur für das Löschen und Formatieren. Die ganze USB-Platte wählen, keine Partition.
+  format_erase:
+    name: Löschen und formatieren
+    description: LÖSCHT ALLE DATEN auf der gewählten Platte beim nächsten Start. Schaltet sich danach selbst aus.
+  format_confirm:
+    name: Bestätigung
+    description: Genau ERASE eintragen, sonst wird nicht gelöscht.
   hdd_idle_minutes:
     name: Spindown (Minuten)
     description: 0 = aus. Wird nicht von jedem USB-Adapter unterstützt.

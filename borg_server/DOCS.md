@@ -21,27 +21,40 @@ BorgBackup-Ziel. Andere Rechner (z. B. ein Server) sichern per SSH mit
 
 Die Platte braucht ein **ext4**-Dateisystem mit dem Label aus `disk_label`
 (Standard `borgbackup`). Neue Platten sind meist mit NTFS oder exFAT
-formatiert, das wird nicht unterstützt.
+formatiert. Das Löschen und Formatieren geht komplett in der Konfiguration:
 
-**Formatieren direkt mit der App (löscht die ganze Platte!):**
+1. Unter **Platte zum Formatieren** die USB-Platte aus der Liste wählen
+   (die ganze Platte, nicht eine Partition).
+2. **Löschen und formatieren** einschalten.
+3. Ins Feld **Bestätigung** genau `ERASE` schreiben.
+4. Speichern und die App (neu) starten.
 
-1. App starten. Im Log steht eine Tabelle aller Datenträger mit `SERIAL`.
-   Der Start bricht ab, weil noch kein Dateisystem gefunden wird. Das ist erwartet.
-2. In der Konfiguration `initialize_disk` auf `ERASE <SERIAL>` setzen,
-   z. B. `ERASE WD-WX12A34B5678`.
-3. App starten. Sie löscht **nur** eine USB-Platte mit genau dieser
-   Seriennummer und bricht ab, wenn die Platte Home-Assistant-Partitionen
-   enthält, eingehängt ist oder schon ein Dateisystem mit dem Label hat.
-4. `initialize_disk` wieder leeren und die App neu starten.
+Die App löscht alle vorhandenen Partitionen und Signaturen, legt eine
+GPT-Tabelle mit einer ext4-Partition an, hängt sie ein und läuft danach
+normal weiter. Anschließend schaltet sie **Löschen und formatieren** in
+ihrer eigenen Konfiguration wieder aus und leert die Bestätigung.
 
-Alternativ an einem Linux-Rechner: `mkfs.ext4 -L borgbackup /dev/sdX1`.
+Sicherungen:
+
+- Ohne `ERASE` in der Bestätigung passiert nichts.
+- Nur ganze Platten, die per **USB** angeschlossen sind.
+- Abbruch, wenn die Platte Home-Assistant-OS-Partitionen enthält oder
+  eingehängt ist.
+- Klappt das Zurücksetzen der Optionen nicht, erkennt die App beim nächsten
+  Start an der Dateisystem-UUID, dass sie diese Platte schon formatiert hat,
+  und löscht sie **nicht** noch einmal.
+
+**Achtung:** Eine schon genutzte Backup-Platte kann so gezielt neu
+formatiert werden. Alle Backups darauf sind dann weg.
 
 ## Konfiguration
 
 | Option | Bedeutung |
 |---|---|
 | `disk_label` | Label des Dateisystems auf der Backup-Platte |
-| `initialize_disk` | Nur zum einmaligen Formatieren, siehe oben. Sonst leer lassen. |
+| `format_disk` | Platte zum Löschen und Formatieren (Auswahlliste) |
+| `format_erase` | Löschen und formatieren beim nächsten Start |
+| `format_confirm` | Muss `ERASE` sein, sonst wird nicht gelöscht |
 | `hdd_idle_minutes` | Spindown nach x Minuten (0 = aus). Viele USB-Adapter ignorieren das. |
 | `clients[].name` | Name des Clients = Name des Repo-Verzeichnisses (`a-z`, `0-9`, `-`, `_`) |
 | `clients[].public_key` | SSH-Public-Key des Clients, einzeilig, ohne eigene Optionen |
@@ -58,7 +71,8 @@ Beispiel:
 
 ```yaml
 disk_label: borgbackup
-initialize_disk: ""
+format_erase: false
+format_confirm: ""
 hdd_idle_minutes: 30
 clients:
   - name: seoka
@@ -126,5 +140,4 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden per
 ## Grenzen
 
 - Platte muss beim Start der App angeschlossen sein. Nach dem Umstecken App neu starten.
-- Für `initialize_disk` muss der USB-Adapter eine Seriennummer melden.
 - Sicherung der Home-Assistant-Backups selbst ist (noch) nicht Teil der App.

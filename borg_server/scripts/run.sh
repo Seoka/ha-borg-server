@@ -27,9 +27,9 @@ label="${label:-borgbackup}"
 
 "${DIR}/disk.sh" list
 
-init_req="$(opt '.initialize_disk')"
-if [[ -n "$init_req" ]]; then
-    "${DIR}/disk.sh" initialize "$init_req" "$label"
+if [[ "$(opt '.format_erase')" == "true" ]]; then
+    "${DIR}/disk.sh" format "$(opt '.format_disk')" "$(opt '.format_confirm')" "$label"
+    reset_format_options
 fi
 
 # Ohne eingehängte Platte startet kein sshd, damit nie in den Container geschrieben wird.
