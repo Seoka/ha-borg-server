@@ -45,3 +45,56 @@ reset_format_options() {
         warn "Optionen konnten nicht zurückgesetzt werden. Bitte 'Löschen und formatieren' selbst ausschalten."
     fi
 }
+
+# Im privilegierten Container wird /dev nur beim Start befüllt. Neu
+# angelegte Partitionen fehlen dort, daher Gerätedatei aus /sys erzeugen.
+ensure_node() {
+    local dev="$1" name majmin
+    [[ -b "$dev" ]] && return 0
+    name="$(basename "$dev")"
+    [[ -r "/sys/class/block/${name}/dev" ]] || return 1
+    majmin="$(cat "/sys/class/block/${name}/dev")"
+    mknod "$dev" b "${majmin%%:*}" "${majmin##*:}"
+}
+
+# Systemplatte von Home Assistant OS erkennen (Partitionen hassos-*)
+is_system_disk() {
+    local labels
+    labels="$(lsblk -lnpo LABEL "$1" 2>/dev/null || true)"
+    [[ $'\n'"$labels" == *$'\n'hassos* ]]
+}
+
+# Wert aus dem Geräte-Auswahlfeld in /dev/<name> auflösen. Der Supervisor
+# liefert z. B. /dev/sdb oder /dev/disk/by-id/usb-...; Symlinks gibt es im
+# Container nicht immer, dann hilft die udev-Datenbank.
+resolve_device() {
+    local value="$1" link f majmin
+    if [[ -e "$value" ]]; then
+        readlink -f "$value"
+        return 0
+    fi
+    link="${value#/dev/}"
+    f="$(grep -lxF "S:${link}" /run/udev/data/b* 2>/dev/null | head -n1 || true)"
+    [[ -n "$f" ]] || return 1
+    majmin="${f##*/b}"
+    echo "/dev/$(basename "$(readlink -f "/sys/dev/block/${majmin}")")"
+}
+
+dev_type() {
+    local t
+    t="$(lsblk -dno TYPE "$1" 2>/dev/null | head -n1)"
+    [[ "$t" == "loop" && "${BORG_SERVER_TEST_ALLOW_LOOP:-}" == "1" ]] && t="disk"
+    echo "$t"
+}
+
+# Ganze Platte zur Auswahl (bei Partition: die Platte dazu)
+parent_disk() {
+    local dev="$1" pk
+    if [[ "$(dev_type "$dev")" == "part" ]]; then
+        pk="$(lsblk -dno PKNAME "$dev" | head -n1)"
+        echo "/dev/${pk}"
+    else
+        echo "$dev"
+    fi
+}
+

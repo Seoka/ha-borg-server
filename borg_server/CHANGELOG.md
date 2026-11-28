@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.0
+
+- **Inhalt anzeigen:** Ohne gewählte Platte zeigt die App im Log alle
+  Platten mit Modell, Größe, Partitionen, Dateisystem, Belegung und den
+  obersten Ordnern und beendet sich. Dafür wird jedes Dateisystem kurz
+  nur lesend eingehängt (ohne Journal-Replay).
+- Vor dem Löschen steht der bisherige Inhalt der Platte im Log.
+- Statt „nur USB“ schützt die App jetzt die **Systemplatte**
+  (Partitionen `hassos-*`): Sie wird weder formatiert noch eingehängt.
+  Damit funktionieren auch per SATA angeschlossene Platten.
+- `disk` ist optional.
+
 ## 0.3.0
 
 Breaking: Konfiguration neu aufgebaut, bitte neu eintragen.

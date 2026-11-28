@@ -6,43 +6,9 @@ source "$(dirname "$0")/common.sh"
 
 MARKER="${STATE_DIR}/formatted.json"
 
-# Im privilegierten Container wird /dev nur beim Start befüllt. Neu
-# angelegte Partitionen fehlen dort, daher Gerätedatei aus /sys erzeugen.
-ensure_node() {
-    local dev="$1" name majmin
-    [[ -b "$dev" ]] && return 0
-    name="$(basename "$dev")"
-    [[ -r "/sys/class/block/${name}/dev" ]] || return 1
-    majmin="$(cat "/sys/class/block/${name}/dev")"
-    mknod "$dev" b "${majmin%%:*}" "${majmin##*:}"
-}
-
 list_disks() {
     log "Gefundene Datenträger:"
     lsblk -o NAME,SIZE,TYPE,TRAN,FSTYPE,LABEL,SERIAL,MODEL 2>/dev/null | sed 's/^/    /'
-}
-
-# Wert aus dem Geräte-Auswahlfeld in /dev/<name> auflösen. Der Supervisor
-# liefert z. B. /dev/sdb oder /dev/disk/by-id/usb-...; Symlinks gibt es im
-# Container nicht immer, dann hilft die udev-Datenbank.
-resolve_device() {
-    local value="$1" link f majmin
-    if [[ -e "$value" ]]; then
-        readlink -f "$value"
-        return 0
-    fi
-    link="${value#/dev/}"
-    f="$(grep -lxF "S:${link}" /run/udev/data/b* 2>/dev/null | head -n1 || true)"
-    [[ -n "$f" ]] || return 1
-    majmin="${f##*/b}"
-    echo "/dev/$(basename "$(readlink -f "/sys/dev/block/${majmin}")")"
-}
-
-dev_type() {
-    local t
-    t="$(lsblk -dno TYPE "$1" 2>/dev/null | head -n1)"
-    [[ "$t" == "loop" && "${BORG_SERVER_TEST_ALLOW_NON_USB:-}" == "1" ]] && t="disk"
-    echo "$t"
 }
 
 # Gewählte Auswahl -> Blockgerät (ganze Platte oder Partition)
@@ -53,17 +19,6 @@ selected_device() {
     [[ -e "$dev" && ! -b "$dev" ]] && die "$dev ist kein Blockgerät."
     ensure_node "$dev" || die "Gerätedatei $dev fehlt."
     echo "$dev"
-}
-
-# Ganze Platte zur Auswahl (bei Partition: die Platte dazu)
-parent_disk() {
-    local dev="$1" pk
-    if [[ "$(dev_type "$dev")" == "part" ]]; then
-        pk="$(lsblk -dno PKNAME "$dev" | head -n1)"
-        echo "/dev/${pk}"
-    else
-        echo "$dev"
-    fi
 }
 
 # Welches Dateisystem soll eingehängt werden?
@@ -98,15 +53,10 @@ format_disk() {
     info="$(lsblk -J -d -p -o NAME,TYPE,TRAN,SERIAL,SIZE,MODEL "$dev" | jq -c '.blockdevices[0]')" \
         || die "$dev lässt sich nicht lesen."
     [[ "$(dev_type "$dev")" == "disk" ]] || die "$dev ist keine Platte."
-    if [[ "$(jq -r '.tran // ""' <<<"$info")" != "usb" && "${BORG_SERVER_TEST_ALLOW_NON_USB:-}" != "1" ]]; then
-        die "$dev hängt nicht per USB. Abbruch aus Sicherheitsgründen."
-    fi
+    is_system_disk "$dev" && die "$dev ist die Home-Assistant-Systemplatte. Abbruch."
     serial="$(jq -r '.serial // ""' <<<"$info")"
 
     child_info="$(lsblk -J -p -o NAME,LABEL,UUID,MOUNTPOINTS "$dev")"
-    if jq -e '[.. | objects | select((.label? // "") | test("^hassos"))] | length > 0' <<<"$child_info" >/dev/null; then
-        die "$dev enthält Home-Assistant-OS-Partitionen. Abbruch."
-    fi
     if jq -e '[.. | objects | .mountpoints? // [] | .[] | select(. != null)] | length > 0' <<<"$child_info" >/dev/null; then
         die "Partitionen von $dev sind eingehängt. Abbruch."
     fi
@@ -159,6 +109,7 @@ mount_disk() {
     local value="$1" extra_opts="$2" sel src fstype rc opts
 
     sel="$(selected_device "$value")"
+    is_system_disk "$(parent_disk "$sel")" && die "$sel liegt auf der Home-Assistant-Systemplatte. Bitte die Backup-Platte wählen."
     src="$(mount_source "$sel")"
     ensure_node "$src" || die "Gerätedatei $src fehlt."
     fstype="$(blkid -o value -s TYPE "$src" 2>/dev/null || true)"

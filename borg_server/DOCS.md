@@ -19,7 +19,15 @@ BorgBackup-Ziel. Andere Rechner (z. B. ein Server) sichern per SSH mit
 
 ## Platte
 
-**Platte** ist eine Auswahlliste aller Blockgeräte.
+**Platte** ist eine Auswahlliste aller Blockgeräte. Der Supervisor kann
+die Liste nicht auf ganze Platten beschränken, daher stehen dort auch
+Partitionen (`…-part1`) und die Systemplatte.
+
+**Was ist auf den Platten?** Platte leer lassen und die App starten. Das Log
+zeigt dann für jede Platte Modell, Größe, Anschluss, Partitionen,
+Dateisystem, Belegung und die obersten Ordner. Jedes Dateisystem wird
+dafür nur kurz **lesend** eingehängt (ohne Journal-Replay), es wird nichts
+verändert. Danach beendet sich die App. Die Systemplatte wird übersprungen.
 
 - **Ganze Platte gewählt:** Liegt das Dateisystem direkt auf der Platte,
   wird es eingehängt. Sonst die einzige Partition mit Dateisystem. Gibt es
@@ -45,8 +53,11 @@ Konfiguration selbst aus und leert die Bestätigung.
 Sicherungen:
 
 - Ohne `ERASE` in der Bestätigung passiert nichts.
-- Nur ganze Platten, nur per **USB**. Ist eine Partition gewählt, bricht die App ab.
-- Abbruch, wenn die Platte Home-Assistant-OS-Partitionen enthält oder eingehängt ist.
+- Nur ganze Platten. Ist eine Partition gewählt, bricht die App ab.
+- Die **Systemplatte** von Home Assistant (Partitionen `hassos-*`) wird
+  weder formatiert noch eingehängt.
+- Abbruch, wenn Partitionen der Platte eingehängt sind.
+- Vor dem Löschen steht der bisherige Inhalt im Log.
 - Klappt das automatische Ausschalten nicht, erkennt die App beim nächsten
   Start an der Dateisystem-UUID, dass sie die Platte schon formatiert hat,
   und löscht sie **nicht** noch einmal.
@@ -58,7 +69,7 @@ formatieren. Alle Backups darauf sind dann weg.
 
 | Option | Bedeutung |
 |---|---|
-| `disk` | Platte oder Partition (Auswahlliste) |
+| `disk` | Platte oder Partition (Auswahlliste). Leer = nur Inhalt anzeigen |
 | `filesystem` | Dateisystem beim Formatieren: `ext4`, `xfs`, `btrfs` |
 | `label` | Label beim Formatieren (max. 12 Zeichen) |
 | `mount_options` | Zusätzliche Mount-Optionen, optional |
