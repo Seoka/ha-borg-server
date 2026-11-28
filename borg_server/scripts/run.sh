@@ -30,17 +30,12 @@ fs="${fs:-ext4}"
 
 "${DIR}/disk.sh" list
 
-# Ohne gewählte Platte: nur anzeigen, was auf den Platten liegt, und beenden.
-if [[ -z "$disk" ]]; then
-    log "Keine Platte gewählt. Inhalt der vorhandenen Platten (nur lesend geprüft):"
-    "${DIR}/inspect.sh" all || true
-    log "Platte in der Konfiguration auswählen und die App neu starten."
-    exit 0
-fi
+# Bei jedem Start zeigen, was auf den Platten liegt (nur lesend geprüft).
+log "Inhalt der vorhandenen Platten (nur lesend geprüft):"
+"${DIR}/inspect.sh" all || true
+[[ -n "$disk" ]] || die "Keine Platte gewählt. Platte in der Konfiguration auswählen und die App neu starten."
 
 if [[ "$(opt '.format_erase')" == "true" ]]; then
-    log "Inhalt der Platte VOR dem Löschen:"
-    "${DIR}/inspect.sh" "$disk" || true
     "${DIR}/disk.sh" format "$disk" "$(opt '.format_confirm')" "$fs" "$label"
     reset_format_options
 fi
