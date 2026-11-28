@@ -1,0 +1,18 @@
+configuration:
+  disk_label:
+    name: Backup disk label
+    description: Filesystem label used to find the disk (ext4 recommended).
+  initialize_disk:
+    name: Format disk
+    description: "One-time only: 'ERASE <SERIAL>' wipes the USB disk with this serial number. Clear afterwards."
+  hdd_idle_minutes:
+    name: Spindown (minutes)
+    description: 0 = off. Not supported by every USB bridge.
+  clients:
+    name: Clients
+    description: One entry per machine allowed to back up. Each gets its own repository.
+  maintenance:
+    name: Maintenance
+    description: Daily prune/compact and periodic check.
+network:
+  22/tcp: SSH for borg serve

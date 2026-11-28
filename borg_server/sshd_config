@@ -1,0 +1,30 @@
+# sshd nur für borg serve. Erzwungene Kommandos stehen in authorized_keys.
+Port 22
+HostKey /data/ssh/ssh_host_ed25519_key
+HostKey /data/ssh/ssh_host_rsa_key
+PidFile /run/sshd.pid
+
+PermitRootLogin no
+AllowUsers borg
+AuthorizedKeysFile /etc/ssh/authorized_keys/%u
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitEmptyPasswords no
+
+AllowTcpForwarding no
+AllowStreamLocalForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
+PermitTTY no
+PermitUserEnvironment no
+PermitUserRC no
+GatewayPorts no
+
+ClientAliveInterval 30
+ClientAliveCountMax 6
+LoginGraceTime 30
+MaxAuthTries 3
+MaxStartups 4:50:10
+LogLevel VERBOSE
