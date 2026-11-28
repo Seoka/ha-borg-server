@@ -34,14 +34,14 @@ done
 # Der Client-Container läuft als root, Key muss für ihn lesbar sein
 chmod 0600 "$work/client/"*
 
-jq -n --arg g "$(cat "$work/client/good.pub")" --arg e "$(cat "$work/client/evil.pub")" '{
-  disk_label: "borgbackup", format_erase: false, format_confirm: "", hdd_idle_minutes: 0,
+jq -n --arg d "$loop" --arg g "$(cat "$work/client/good.pub")" --arg e "$(cat "$work/client/evil.pub")" '{
+  disk: $d, filesystem: "ext4", label: "borgbackup",
+  format_erase: false, format_confirm: "", hdd_idle_minutes: 0, maintenance_time: "05:00",
   clients: [
-    {name: "seoka", public_key: $g, append_only: true, storage_quota: "1G"},
-    {name: "other", public_key: $e, append_only: false}
-  ],
-  maintenance: {time: "05:00", check_weekday: "never",
-                keep_daily: 1, keep_weekly: 0, keep_monthly: 0, keep_yearly: 0}
+    {name: "seoka", public_key: $g, append_only: true, storage_quota: "1G",
+     prune: true, keep_daily: 1, check: "sun"},
+    {name: "other", public_key: $e, append_only: false, prune: false, check: "never"}
+  ]
 }' >"$work/data/options.json"
 
 docker network create "$net" >/dev/null
@@ -71,6 +71,10 @@ pass "borg init über SSH"
 cli good sh -c 'mkdir -p /tmp/src && head -c 5M /dev/urandom >/tmp/src/a && borg create '"$R/seoka"'::one /tmp/src && borg create '"$R/seoka"'::two /tmp/src' \
     || fail "borg create"
 pass "zwei Archive erstellt"
+
+cli evil sh -c 'borg init --encryption=none '"$R/other"' >/dev/null && borg create '"$R/other"'::a /tmp/src && borg create '"$R/other"'::b /tmp/src' \
+    || fail "borg create other"
+pass "zweiter Client: zwei Archive"
 
 [[ "$(cli good borg list --short "$R/seoka" | wc -l)" == "2" ]] || fail "borg list"
 pass "borg list zeigt 2 Archive"
@@ -106,7 +110,13 @@ state="$(jq -r '.repos[] | select(.name=="seoka") | .state' "$work/data/state/ma
 [[ "$state" == "ok" ]] || fail "Wartungsstatus $state"
 n="$(cli good borg list --short "$R/seoka" | wc -l)"
 (( n == 1 )) || fail "prune hat nicht ausgedünnt ($n Archive)"
-pass "Wartung: prune/compact/check ok, $n Archiv übrig"
+steps="$(jq -c '.repos[] | select(.name=="seoka") | .steps' "$work/data/state/maintenance.json")"
+[[ "$steps" == '["prune","compact","check"]' ]] || fail "Schritte seoka: $steps"
+n2="$(cli evil borg list --short "$R/other" | wc -l)"
+(( n2 == 2 )) || fail "Client ohne prune wurde ausgedünnt ($n2)"
+steps2="$(jq -c '.repos[] | select(.name=="other") | .steps' "$work/data/state/maintenance.json")"
+[[ "$steps2" == '["compact"]' ]] || fail "Schritte other: $steps2"
+pass "Wartung pro Client: seoka prune/compact/check ($n Archiv), other nur compact ($n2 Archive)"
 
 # Status-Ausgabe
 st="$(docker exec -e STATUS_DEBUG=1 "srv-$$" /opt/borg-server/status.sh)"
@@ -115,7 +125,7 @@ pass "Status-Sensoren erzeugt"
 
 # Ohne Platte darf kein sshd starten
 docker rm -f "srv-$$" >/dev/null
-jq '.disk_label = "fehlt"' "$work/data/options.json" >"$work/data/o2" && mv "$work/data/o2" "$work/data/options.json"
+jq '.disk = "/dev/disk/by-id/gibt-es-nicht"' "$work/data/options.json" >"$work/data/o2" && mv "$work/data/o2" "$work/data/options.json"
 docker run -d --name "srv-$$" --network "$net" --privileged -v /dev:/dev -v "$work/data:/data" "$TAG" >/dev/null
 sleep 4
 [[ "$(srvlog)" == *"sshd läuft"* ]] && fail "sshd ohne Platte gestartet"

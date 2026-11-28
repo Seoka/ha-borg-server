@@ -37,7 +37,7 @@ reset_format_options() {
     current="$(curl -fsS -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" "${api}/info" | jq -c '.data.options')" \
         && [[ -n "$current" && "$current" != "null" && "$current" != "{}" ]] \
         || { warn "Optionen konnten nicht gelesen werden. Bitte 'Löschen und formatieren' selbst ausschalten."; return 0; }
-    if jq -c '{options: (del(.format_disk) | .format_erase = false | .format_confirm = "")}' <<<"$current" \
+    if jq -c '{options: (.format_erase = false | .format_confirm = "")}' <<<"$current" \
         | curl -fsS -o /dev/null -X POST -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
             -H "Content-Type: application/json" -d @- "${api}/options"; then
         log "Formatieren in der Konfiguration ausgeschaltet."

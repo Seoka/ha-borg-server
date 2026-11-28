@@ -6,6 +6,7 @@ RUN apk add --no-cache \
         borgbackup \
         coreutils \
         curl \
+        btrfs-progs \
         e2fsprogs \
         findutils \
         hdparm \
@@ -16,6 +17,7 @@ RUN apk add --no-cache \
         su-exec \
         tzdata \
         util-linux \
+        xfsprogs \
     && adduser -D -u 2000 -h /home/borg -s /bin/sh borg \
     # Konto entsperren (sonst lehnt sshd ohne PAM den Login ab), aber ohne Passwort
     && sed -i -E 's/^borg:!*:/borg:*:/' /etc/shadow \

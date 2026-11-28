@@ -22,19 +22,22 @@ shutdown() {
 trap shutdown TERM INT
 
 [[ -f "$OPTIONS_FILE" ]] || die "$OPTIONS_FILE fehlt."
-label="$(opt '.disk_label')"
+disk="$(opt '.disk')"
+label="$(opt '.label')"
 label="${label:-borgbackup}"
+fs="$(opt '.filesystem')"
+fs="${fs:-ext4}"
 
 "${DIR}/disk.sh" list
 
 if [[ "$(opt '.format_erase')" == "true" ]]; then
-    "${DIR}/disk.sh" format "$(opt '.format_disk')" "$(opt '.format_confirm')" "$label"
+    "${DIR}/disk.sh" format "$disk" "$(opt '.format_confirm')" "$fs" "$label"
     reset_format_options
 fi
 
 # Ohne eingehängte Platte startet kein sshd, damit nie in den Container geschrieben wird.
-"${DIR}/disk.sh" mount "$label"
-"${DIR}/disk.sh" spindown "$(opt '.hdd_idle_minutes')" "$label" || true
+"${DIR}/disk.sh" mount "$disk" "$(opt '.mount_options')"
+"${DIR}/disk.sh" spindown "$(opt '.hdd_idle_minutes')" "$disk" || true
 
 # Host-Keys einmalig erzeugen und in /data behalten
 mkdir -p /data/ssh "$STATE_DIR"
@@ -62,7 +65,7 @@ pids+=($!)
 # Wartung täglich zur eingestellten Uhrzeit
 (
     while true; do
-        target="$(opt '.maintenance.time')"
+        target="$(opt '.maintenance_time')"
         now="$(date +%s)"
         next="$(date -d "today ${target}" +%s)"
         (( next <= now )) && next="$(date -d "tomorrow ${target}" +%s)"

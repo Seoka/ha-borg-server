@@ -36,7 +36,7 @@ if [[ -f "${STATE_DIR}/maintenance.json" ]]; then
     m="$(cat "${STATE_DIR}/maintenance.json")"
     push_state sensor.borg_server_maintenance "$(jq -r '.state' <<<"$m")" "$(jq -c \
         '{friendly_name: "Borg Server Wartung", icon: "mdi:broom",
-          last_run: .last_run, checked: .checked, repos: .repos}' <<<"$m")"
+          last_run: .last_run, repos: .repos}' <<<"$m")"
 fi
 
 # Letzter Schreibzugriff je Repo: index.* wird bei jedem Commit neu geschrieben.

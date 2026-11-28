@@ -1,8 +1,10 @@
 #!/bin/bash
-# Test für "Löschen und formatieren" aus der Konfiguration.
+# Test für Platten-Auswahl, Löschen + Formatieren und Dateisystemwahl.
 # Loop-Device statt USB-Platte, daher BORG_SERVER_TEST_ALLOW_NON_USB=1.
+# FILESYSTEMS="ext4 xfs btrfs" (Standard) legt fest, welche getestet werden.
 set -euo pipefail
 TAG="${TAG:-borg-server:test}"
+FILESYSTEMS="${FILESYSTEMS:-ext4 xfs btrfs}"
 work="$(mktemp -d)"
 loop=""
 name="fmt-$$"
@@ -17,18 +19,16 @@ trap cleanup EXIT
 pass() { echo "OK   $*"; }
 fail() { echo "FAIL $*"; docker logs "$name" 2>&1 | tail -30; exit 1; }
 
-# "Alte" Platte mit fremdem Dateisystem und Daten
 truncate -s 1G "$work/disk.img"
 loop="$(losetup -fP --show "$work/disk.img")"
-mkfs.ext4 -q -L altdaten "$loop"
-
 mkdir -p "$work/data"
+
+# opts <disk> <fs> <erase> <confirm>
 opts() {
-    jq -n --arg d "$1" --arg c "$2" --argjson e "$3" '{
-      disk_label: "borgbackup", hdd_idle_minutes: 0,
-      format_disk: $d, format_erase: $e, format_confirm: $c,
-      clients: [], maintenance: {time: "05:00", check_weekday: "never",
-        keep_daily: 7, keep_weekly: 0, keep_monthly: 0, keep_yearly: 0}
+    jq -n --arg d "$1" --arg f "$2" --argjson e "$3" --arg c "$4" '{
+      disk: $d, filesystem: $f, label: "borgbackup",
+      format_erase: $e, format_confirm: $c, hdd_idle_minutes: 0,
+      maintenance_time: "05:00", clients: []
     }' >"$work/data/options.json"
 }
 start() {
@@ -42,43 +42,58 @@ start() {
     done
 }
 logs() { docker logs "$name" 2>&1 || true; }
+running() { [[ "$(logs)" == *"sshd läuft"* ]]; }
 
-# 1. Falsche Bestätigung: nichts passiert
-opts "$loop" "ja" true
+# 1. Platte mit Dateisystem direkt auf der Platte: einhängen ohne Formatieren
+mkfs.ext4 -q -L altdaten "$loop"
+opts "$loop" ext4 false ""
+start
+running || fail "Platte ohne Partitionstabelle nicht eingehängt"
+docker exec "$name" sh -c 'echo alt > /backup-disk/altdatei'
+pass "Platte gewählt, Dateisystem direkt auf der Platte eingehängt"
+
+# 2. Falsche Bestätigung: nichts passiert
+opts "$loop" ext4 true "ja"
 start
 [[ "$(logs)" == *"genau ERASE"* ]] || fail "falsche Bestätigung nicht abgelehnt"
 [[ "$(blkid -o value -s LABEL "$loop")" == "altdaten" ]] || fail "Platte trotzdem verändert"
 pass "falsche Bestätigung: Abbruch, Platte unverändert"
 
-# 2. Partition statt Platte
-opts "/dev/zero" "ERASE" true
+# 3. Kein Blockgerät
+opts "/dev/zero" ext4 false ""
 start
 [[ "$(logs)" == *"kein Blockgerät"* ]] || fail "falsches Gerät akzeptiert"
 pass "kein Blockgerät: Abbruch"
 
-# 3. Richtig: löschen, formatieren, einhängen, sshd
-opts "$loop" "ERASE" true
-start
-[[ "$(logs)" == *"Platte formatiert"* ]] || fail "nicht formatiert"
-[[ "$(logs)" == *"sshd läuft"* ]] || fail "nach dem Formatieren nicht weitergelaufen"
-part="${loop}p1"
-[[ "$(blkid -o value -s LABEL "$part")" == "borgbackup" ]] || fail "Label falsch"
-[[ "$(blkid -o value -s TYPE "$part")" == "ext4" ]] || fail "kein ext4"
-pass "gelöscht, ext4 'borgbackup' angelegt, eingehängt, sshd läuft"
+# 4. Jedes Dateisystem: löschen, formatieren, einhängen, Neustart ohne zweites Löschen
+for fs in $FILESYSTEMS; do
+    rm -f "$work/data/state/formatted.json"
+    opts "$loop" "$fs" true "ERASE"
+    start
+    [[ "$(logs)" == *"Platte formatiert"* ]] || fail "$fs: nicht formatiert"
+    running || fail "$fs: nach dem Formatieren nicht weitergelaufen"
+    part="${loop}p1"
+    [[ "$(blkid -o value -s TYPE "$part")" == "$fs" ]] || fail "$fs: falsches Dateisystem"
+    [[ "$(blkid -o value -s LABEL "$part")" == "borgbackup" ]] || fail "$fs: Label falsch"
+    docker exec "$name" sh -c "mountpoint -q /backup-disk && echo $fs > /backup-disk/marker"
 
-# 4. Neustart mit noch eingeschaltetem Löschen: keine zweite Löschung
-docker exec "$name" sh -c 'echo bleibt > /backup-disk/marker'
-docker stop -t 20 "$name" >/dev/null
-start
-[[ "$(logs)" == *"NICHT erneut gelöscht"* ]] || fail "Schutz gegen zweites Löschen fehlt"
-docker exec "$name" cat /backup-disk/marker | grep -q bleibt || fail "Daten nach Neustart weg"
-pass "Neustart mit erase=true: Platte bleibt erhalten"
+    docker stop -t 20 "$name" >/dev/null
+    start
+    [[ "$(logs)" == *"NICHT erneut gelöscht"* ]] || fail "$fs: Schutz gegen zweites Löschen fehlt"
+    [[ "$(docker exec "$name" cat /backup-disk/marker)" == "$fs" ]] || fail "$fs: Daten nach Neustart weg"
+    pass "$fs: gelöscht, formatiert, eingehängt; Neustart mit erase=true löscht nicht erneut"
+done
 
-# 5. Partition statt ganzer Platte gewählt
-opts "${loop}p1" "ERASE" true
+# 5. Partition direkt gewählt: einhängen ja, formatieren nein
+opts "${loop}p1" ext4 false ""
+start
+running || fail "Partition nicht eingehängt"
+pass "Partition gewählt: wird eingehängt"
+
+opts "${loop}p1" ext4 true "ERASE"
 rm -f "$work/data/state/formatted.json"
 start
-[[ "$(logs)" == *"keine ganze Platte"* ]] || fail "Partition akzeptiert"
-pass "Partition gewählt: Abbruch"
+[[ "$(logs)" == *"ist eine Partition"* ]] || fail "Formatieren über Partition akzeptiert"
+pass "Partition gewählt + Löschen: Abbruch, ganze Platte nötig"
 
 echo "Alle Format-Tests bestanden."

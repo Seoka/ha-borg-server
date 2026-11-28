@@ -7,86 +7,122 @@ BorgBackup-Ziel. Andere Rechner (z. B. ein Server) sichern per SSH mit
 
 ## Funktionsweise
 
-1. Beim Start sucht die App ein Dateisystem mit dem Label `disk_label`,
-   prüft es (`e2fsck -p`) und hängt es unter `/backup-disk` ein.
+1. Beim Start wird die unter **Platte** gewählte Platte oder Partition
+   eingehängt (`/backup-disk`), ext4 vorher mit `e2fsck -p` geprüft.
    **Ohne Platte startet kein SSH-Dienst**, die App beendet sich.
-2. Für jeden Eintrag unter `clients` wird `/backup-disk/repos/<name>`
-   angelegt und der Public-Key mit erzwungenem Kommando eingetragen:
+2. Für jeden Client wird `/backup-disk/repos/<name>` angelegt und sein
+   Public-Key mit erzwungenem Kommando eingetragen:
    `borg serve --restrict-to-repository … [--append-only] [--storage-quota …]`.
-3. Täglich zur eingestellten Uhrzeit laufen lokal `borg prune` und
-   `borg compact`, am Prüftag zusätzlich `borg check --repository-only`.
+3. Täglich zur **Wartungszeit** läuft für jeden Client seine eigene Wartung
+   (prune, compact, check), so wie beim Client eingestellt.
 4. Alle 10 Minuten werden Sensoren in Home Assistant gesetzt.
 
-## Platte vorbereiten
+## Platte
 
-Die Platte braucht ein **ext4**-Dateisystem mit dem Label aus `disk_label`
-(Standard `borgbackup`). Neue Platten sind meist mit NTFS oder exFAT
-formatiert. Das Löschen und Formatieren geht komplett in der Konfiguration:
+**Platte** ist eine Auswahlliste aller Blockgeräte.
 
-1. Unter **Platte zum Formatieren** die USB-Platte aus der Liste wählen
-   (die ganze Platte, nicht eine Partition).
-2. **Löschen und formatieren** einschalten.
-3. Ins Feld **Bestätigung** genau `ERASE` schreiben.
-4. Speichern und die App (neu) starten.
+- **Ganze Platte gewählt:** Liegt das Dateisystem direkt auf der Platte,
+  wird es eingehängt. Sonst die einzige Partition mit Dateisystem. Gibt es
+  mehrere, bricht die App ab und du wählst die Partition direkt.
+- **Partition gewählt:** genau diese wird eingehängt.
 
-Die App löscht alle vorhandenen Partitionen und Signaturen, legt eine
-GPT-Tabelle mit einer ext4-Partition an, hängt sie ein und läuft danach
-normal weiter. Anschließend schaltet sie **Löschen und formatieren** in
-ihrer eigenen Konfiguration wieder aus und leert die Bestätigung.
+Unterstützt: **ext4**, **xfs**, **btrfs**. `mount_options` ergänzt die
+festen Optionen `noatime,nodev,nosuid,noexec`, z. B. `compress=zstd` für btrfs.
+
+## Löschen und formatieren
+
+1. Unter **Platte** die **ganze** USB-Platte wählen (keine Partition).
+2. **Dateisystem** wählen (ext4, xfs oder btrfs) und bei Bedarf **Label**.
+3. **Löschen und formatieren** einschalten.
+4. In **Bestätigung** genau `ERASE` eintragen.
+5. Speichern und die App starten.
+
+Die App löscht alle Partitionen und Signaturen, legt eine GPT-Tabelle mit
+einer Partition im gewählten Dateisystem an, hängt sie ein und läuft
+normal weiter. Danach schaltet sie **Löschen und formatieren** in ihrer
+Konfiguration selbst aus und leert die Bestätigung.
 
 Sicherungen:
 
 - Ohne `ERASE` in der Bestätigung passiert nichts.
-- Nur ganze Platten, die per **USB** angeschlossen sind.
-- Abbruch, wenn die Platte Home-Assistant-OS-Partitionen enthält oder
-  eingehängt ist.
-- Klappt das Zurücksetzen der Optionen nicht, erkennt die App beim nächsten
-  Start an der Dateisystem-UUID, dass sie diese Platte schon formatiert hat,
+- Nur ganze Platten, nur per **USB**. Ist eine Partition gewählt, bricht die App ab.
+- Abbruch, wenn die Platte Home-Assistant-OS-Partitionen enthält oder eingehängt ist.
+- Klappt das automatische Ausschalten nicht, erkennt die App beim nächsten
+  Start an der Dateisystem-UUID, dass sie die Platte schon formatiert hat,
   und löscht sie **nicht** noch einmal.
 
-**Achtung:** Eine schon genutzte Backup-Platte kann so gezielt neu
-formatiert werden. Alle Backups darauf sind dann weg.
+**Achtung:** So lässt sich auch eine schon genutzte Backup-Platte neu
+formatieren. Alle Backups darauf sind dann weg.
 
-## Konfiguration
+## Allgemeine Optionen
 
 | Option | Bedeutung |
 |---|---|
-| `disk_label` | Label des Dateisystems auf der Backup-Platte |
-| `format_disk` | Platte zum Löschen und Formatieren (Auswahlliste) |
-| `format_erase` | Löschen und formatieren beim nächsten Start |
-| `format_confirm` | Muss `ERASE` sein, sonst wird nicht gelöscht |
+| `disk` | Platte oder Partition (Auswahlliste) |
+| `filesystem` | Dateisystem beim Formatieren: `ext4`, `xfs`, `btrfs` |
+| `label` | Label beim Formatieren (max. 12 Zeichen) |
+| `mount_options` | Zusätzliche Mount-Optionen, optional |
+| `format_erase` | Beim nächsten Start löschen und formatieren |
+| `format_confirm` | Muss `ERASE` sein |
 | `hdd_idle_minutes` | Spindown nach x Minuten (0 = aus). Viele USB-Adapter ignorieren das. |
-| `clients[].name` | Name des Clients = Name des Repo-Verzeichnisses (`a-z`, `0-9`, `-`, `_`) |
-| `clients[].public_key` | SSH-Public-Key des Clients, einzeilig, ohne eigene Optionen |
-| `clients[].append_only` | `true` empfohlen: Der Client kann nichts endgültig löschen. |
-| `clients[].storage_quota` | Optional, z. B. `2T` |
-| `clients[].allowed_from` | Optional, erlaubte Quell-IPs/Netze, z. B. `10.8.0.2` oder `192.168.178.0/24` |
-| `clients[].prune` | `false`, wenn die App dieses Repo nicht ausdünnen soll |
-| `clients[].passphrase` | Nur nötig, wenn das Repo verschlüsselt ist und die App prunen soll |
-| `maintenance.time` | Uhrzeit der täglichen Wartung (`HH:MM`) |
-| `maintenance.check_weekday` | Tag für `borg check` oder `never` |
-| `maintenance.keep_*` | Aufbewahrung für `borg prune` (0 = Regel aus) |
+| `maintenance_time` | Uhrzeit der täglichen Wartung (`HH:MM`) |
+
+## Clients
+
+Jeder Eintrag unter `clients` hat eigene Zugangs- und Wartungseinstellungen.
+
+**Zugang**
+
+| Feld | Bedeutung |
+|---|---|
+| `name` | Name = Repo-Verzeichnis (`a-z`, `0-9`, `-`, `_`) |
+| `public_key` | SSH-Public-Key, einzeilig, ohne eigene Optionen |
+| `append_only` | `true` empfohlen: Der Client kann nichts endgültig löschen |
+| `storage_quota` | Optional, z. B. `2T` |
+| `allowed_from` | Optional, erlaubte Quell-IPs/Netze, z. B. `10.8.0.2` |
+| `passphrase` | Nur bei verschlüsseltem Repo, wenn die App prunen oder `check_data` machen soll |
+
+**Wartung**
+
+| Feld | Standard | Bedeutung |
+|---|---|---|
+| `prune` | – (Pflicht) | `true`: alte Archive nach den `keep_*`-Regeln löschen |
+| `keep_within` | – | Alles behalten, was jünger ist, z. B. `7d`, `48H`, `3m` |
+| `keep_hourly` … `keep_yearly` | – | Anzahl zu behaltender Archive je Zeitraum |
+| `prune_glob` | – | Nur Archive mit passendem Namen prunen, z. B. `nextcloud-*` |
+| `compact` | `true` | Freigewordenen Platz zurückgeben (nach prune nötig) |
+| `check` | `never` | `daily` oder Wochentag (`mon` … `sun`) für `borg check` |
+| `check_data` | `false` | `true`: `--verify-data` (liest alle Daten, langsam, braucht Schlüssel) statt `--repository-only` |
+
+Ist `prune: true`, aber keine `keep_*`-Regel gesetzt, wird **nicht**
+gepruned (das würde alle Archive löschen). Die Wartung meldet dann einen Fehler.
 
 Beispiel:
 
 ```yaml
-disk_label: borgbackup
+disk: /dev/disk/by-id/usb-WD_Elements_25A3_XXXXXXXX-0:0
+filesystem: ext4
+label: borgbackup
 format_erase: false
 format_confirm: ""
 hdd_idle_minutes: 30
+maintenance_time: "05:00"
 clients:
   - name: seoka
     public_key: ssh-ed25519 AAAA… root@server
     append_only: true
     storage_quota: 3T
     allowed_from: 10.8.0.2
-maintenance:
-  time: "05:00"
-  check_weekday: sun
-  keep_daily: 7
-  keep_weekly: 8
-  keep_monthly: 24
-  keep_yearly: 0
+    prune: true
+    keep_daily: 7
+    keep_weekly: 8
+    keep_monthly: 24
+    check: sun
+  - name: laptop
+    public_key: ssh-ed25519 AAAA… martin@laptop
+    append_only: false
+    prune: false
+    check: never
 ```
 
 ## Client einrichten
@@ -107,29 +143,23 @@ borg create --stats --compression zstd ::'{hostname}-{now}' /pfad/zu/daten
 Den Host-Key-Fingerprint zeigt das App-Log beim Start. Beim ersten
 Verbinden damit vergleichen.
 
-Wird das Repo verschlüsselt angelegt (`repokey`), muss für die Wartung
-`passphrase` gesetzt werden, sonst schlägt `prune` fehl. Ohne
-`passphrase` und mit `prune: false` braucht die App den Schlüssel nie.
-
 ## Sensoren
 
 - `sensor.borg_server_disk_free`: freier Platz in GiB, Attribute mit Gesamt und belegt
-- `sensor.borg_server_maintenance`: `ok` oder `fehler`, Attribute je Repo
-- `sensor.borg_server_<name>_last_write`: Zeitpunkt des letzten Schreibvorgangs im Repo, Größe als Attribut
+- `sensor.borg_server_maintenance`: `ok` oder `fehler`, Attribute je Repo inkl. ausgeführter Schritte
+- `sensor.borg_server_<name>_last_write`: letzter Schreibvorgang im Repo, Größe als Attribut
 
-Die Sensoren werden über die API gesetzt. Nach einem Neustart von Home
-Assistant fehlen sie bis zur nächsten Meldung (max. 10 Minuten).
-`last_write` zeigt den letzten Commit im Repo, nicht zwingend ein
-erfolgreiches Archiv. Für eine Warnung „kein Backup seit 2 Tagen“ reicht das.
+Nach einem Neustart von Home Assistant fehlen die Sensoren bis zur
+nächsten Meldung (max. 10 Minuten). `last_write` zeigt den letzten Commit
+im Repo, nicht zwingend ein erfolgreiches Archiv.
 
 ## Wichtig zu append-only
 
 Mit `append_only: true` kann ein kompromittierter Client Archive zwar
 scheinbar löschen, die Daten bleiben aber erhalten. **Die lokale Wartung
 (`prune`/`compact`) macht solche Löschungen jedoch endgültig.** Wer einen
-Angriff vermutet: App stoppen, Wartung nicht laufen lassen und das Repo nach
-der Borg-Doku („append-only mode“) auf eine frühere Transaktion
-zurücksetzen.
+Angriff vermutet: App stoppen und das Repo nach der Borg-Doku
+(„append-only mode“) auf eine frühere Transaktion zurücksetzen.
 
 ## Netzwerk
 
@@ -139,5 +169,7 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden per
 
 ## Grenzen
 
-- Platte muss beim Start der App angeschlossen sein. Nach dem Umstecken App neu starten.
+- Die Platte muss beim Start der App angeschlossen sein. Nach dem Umstecken App neu starten.
+- Wählst du `/dev/sdX` statt eines `by-id`-Eintrags, kann sich der Name nach
+  einem Neustart ändern. `by-id` ist stabil.
 - Sicherung der Home-Assistant-Backups selbst ist (noch) nicht Teil der App.
