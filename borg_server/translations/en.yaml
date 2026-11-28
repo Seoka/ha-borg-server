@@ -1,10 +1,16 @@
 configuration:
-  disk_label:
-    name: Backup disk label
-    description: Filesystem label used to find the disk (ext4 recommended).
-  format_disk:
-    name: Disk to format
-    description: Only used for erase and format. Select the whole USB disk, not a partition.
+  disk:
+    name: Disk
+    description: Disk or partition for backups. Select the whole disk to format it. by-id entries stay the same across reboots.
+  filesystem:
+    name: Filesystem
+    description: Created when formatting (ext4, xfs or btrfs).
+  label:
+    name: Label
+    description: Filesystem label when formatting (max. 12 characters).
+  mount_options:
+    name: Extra mount options
+    description: Optional, e.g. compress=zstd for btrfs. noatime,nodev,nosuid,noexec are always set.
   format_erase:
     name: Erase and format
     description: WIPES ALL DATA on the selected disk at next start. Switches itself off afterwards.
@@ -14,11 +20,11 @@ configuration:
   hdd_idle_minutes:
     name: Spindown (minutes)
     description: 0 = off. Not supported by every USB bridge.
+  maintenance_time:
+    name: Maintenance time
+    description: Time of day (HH:MM) when maintenance runs for all clients.
   clients:
     name: Clients
-    description: One entry per machine allowed to back up. Each gets its own repository.
-  maintenance:
-    name: Maintenance
-    description: Daily prune/compact and periodic check.
+    description: "One entry per machine. Access: name, public_key, append_only, storage_quota, allowed_from, passphrase. Maintenance: prune, keep_within, keep_hourly…keep_yearly, prune_glob, compact, check, check_data. See docs."
 network:
   22/tcp: SSH for borg serve

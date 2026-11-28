@@ -1,10 +1,16 @@
 configuration:
-  disk_label:
-    name: Label der Backup-Platte
-    description: Dateisystem-Label, an dem die Platte erkannt wird (ext4 empfohlen).
-  format_disk:
-    name: Platte zum Formatieren
-    description: Nur für das Löschen und Formatieren. Die ganze USB-Platte wählen, keine Partition.
+  disk:
+    name: Platte
+    description: Platte oder Partition für die Backups. Zum Formatieren die ganze Platte wählen. by-id-Einträge bleiben nach Neustarts gleich.
+  filesystem:
+    name: Dateisystem
+    description: Wird beim Formatieren angelegt (ext4, xfs oder btrfs).
+  label:
+    name: Label
+    description: Dateisystem-Label beim Formatieren (max. 12 Zeichen).
+  mount_options:
+    name: Zusätzliche Mount-Optionen
+    description: Optional, z. B. compress=zstd für btrfs. noatime,nodev,nosuid,noexec sind immer gesetzt.
   format_erase:
     name: Löschen und formatieren
     description: LÖSCHT ALLE DATEN auf der gewählten Platte beim nächsten Start. Schaltet sich danach selbst aus.
@@ -14,11 +20,11 @@ configuration:
   hdd_idle_minutes:
     name: Spindown (Minuten)
     description: 0 = aus. Wird nicht von jedem USB-Adapter unterstützt.
+  maintenance_time:
+    name: Wartungszeit
+    description: Uhrzeit (HH:MM), zu der täglich die Wartung aller Clients läuft.
   clients:
     name: Clients
-    description: Ein Eintrag je Rechner, der sichern darf. Jeder bekommt ein eigenes Repo.
-  maintenance:
-    name: Wartung
-    description: Tägliches prune/compact und regelmäßiger check.
+    description: "Ein Eintrag je Rechner. Zugang: name, public_key, append_only, storage_quota, allowed_from, passphrase. Wartung: prune, keep_within, keep_hourly…keep_yearly, prune_glob, compact, check, check_data. Details in der Doku."
 network:
   22/tcp: SSH für borg serve
