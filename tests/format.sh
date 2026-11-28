@@ -1,17 +1,19 @@
 #!/bin/bash
 # Test für Platten-Auswahl, Löschen + Formatieren und Dateisystemwahl.
-# Loop-Device statt USB-Platte, daher BORG_SERVER_TEST_ALLOW_NON_USB=1.
+# Loop-Device statt USB-Platte, daher BORG_SERVER_TEST_ALLOW_LOOP=1.
 # FILESYSTEMS="ext4 xfs btrfs" (Standard) legt fest, welche getestet werden.
 set -euo pipefail
 TAG="${TAG:-borg-server:test}"
 FILESYSTEMS="${FILESYSTEMS:-ext4 xfs btrfs}"
 work="$(mktemp -d)"
 loop=""
+sysloop=""
 name="fmt-$$"
 
 cleanup() {
     docker rm -f "$name" >/dev/null 2>&1 || true
     [[ -n "$loop" ]] && losetup -d "$loop" 2>/dev/null || true
+    [[ -n "$sysloop" ]] && losetup -d "$sysloop" 2>/dev/null || true
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -34,7 +36,7 @@ opts() {
 start() {
     docker rm -f "$name" >/dev/null 2>&1 || true
     docker run -d --name "$name" --privileged -v /dev:/dev -v "$work/data:/data" \
-        -e BORG_SERVER_TEST_ALLOW_NON_USB=1 "$TAG" >/dev/null
+        -e BORG_SERVER_TEST_ALLOW_LOOP=1 "$TAG" >/dev/null
     for _ in $(seq 1 30); do
         [[ "$(docker inspect -f '{{.State.Running}}' "$name")" == "true" ]] || break
         [[ "$(docker logs "$name" 2>&1)" == *"sshd läuft"* ]] && break
@@ -44,8 +46,39 @@ start() {
 logs() { docker logs "$name" 2>&1 || true; }
 running() { [[ "$(logs)" == *"sshd läuft"* ]]; }
 
-# 1. Platte mit Dateisystem direkt auf der Platte: einhängen ohne Formatieren
+# 0. Ohne gewählte Platte: Inhalt anzeigen (nur lesend), Systemplatte überspringen
 mkfs.ext4 -q -L altdaten "$loop"
+mnt="$(mktemp -d)"; mount "$loop" "$mnt"
+mkdir -p "$mnt/Fotos" "$mnt/Filme"; head -c 20M /dev/urandom >"$mnt/Fotos/bild.raw"; umount "$mnt"; rmdir "$mnt"
+truncate -s 300M "$work/sys.img"
+sysloop="$(losetup -fP --show "$work/sys.img")"
+docker run --rm --privileged -v /dev:/dev --entrypoint sgdisk "$TAG" -n 1:0:0 "$sysloop" >/dev/null
+partx -a "$sysloop" 2>/dev/null || true
+mkfs.ext4 -q -L hassos-data "${sysloop}p1"
+before="$(sha256sum "$work/disk.img" | cut -d' ' -f1)"
+jq -n '{filesystem: "ext4", label: "borgbackup", format_erase: false, format_confirm: "",
+        hdd_idle_minutes: 0, maintenance_time: "05:00", clients: []}' >"$work/data/options.json"
+start
+sleep 2
+l="$(logs)"
+[[ "$l" == *"Keine Platte gewählt"* ]] || fail "Inspektion ohne Platte fehlt"
+[[ "$l" == *"Fotos/"* && "$l" == *"Filme/"* ]] || fail "Inhalt nicht angezeigt"
+[[ "$l" == *"Belegt:"* ]] || fail "Belegung nicht angezeigt"
+[[ "$l" == *"$sysloop ist die Home-Assistant-Systemplatte"* ]] || fail "Systemplatte nicht übersprungen"
+[[ "$(sha256sum "$work/disk.img" | cut -d' ' -f1)" == "$before" ]] || fail "Inspektion hat die Platte verändert"
+pass "ohne Platte: Inhalt + Belegung angezeigt, nichts verändert, Systemplatte übersprungen"
+
+# 0b. Systemplatte: weder einhängen noch formatieren
+opts "$sysloop" ext4 true "ERASE"
+start
+[[ "$(logs)" == *"Systemplatte. Abbruch"* ]] || fail "Systemplatte formatierbar"
+opts "${sysloop}p1" ext4 false ""
+start
+[[ "$(logs)" == *"liegt auf der Home-Assistant-Systemplatte"* ]] || fail "Systemplatte einhängbar"
+[[ "$(blkid -o value -s LABEL "${sysloop}p1")" == "hassos-data" ]] || fail "Systemplatte verändert"
+pass "Systemplatte: Formatieren und Einhängen abgelehnt"
+
+# 1. Platte mit Dateisystem direkt auf der Platte: einhängen ohne Formatieren
 opts "$loop" ext4 false ""
 start
 running || fail "Platte ohne Partitionstabelle nicht eingehängt"
@@ -56,6 +89,7 @@ pass "Platte gewählt, Dateisystem direkt auf der Platte eingehängt"
 opts "$loop" ext4 true "ja"
 start
 [[ "$(logs)" == *"genau ERASE"* ]] || fail "falsche Bestätigung nicht abgelehnt"
+[[ "$(logs)" == *"VOR dem Löschen"* && "$(logs)" == *"Fotos/"* ]] || fail "Inhalt vor dem Löschen nicht angezeigt"
 [[ "$(blkid -o value -s LABEL "$loop")" == "altdaten" ]] || fail "Platte trotzdem verändert"
 pass "falsche Bestätigung: Abbruch, Platte unverändert"
 
