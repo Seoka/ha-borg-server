@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck -x -P borg_server/scripts borg_server/scripts/*.sh tests/*.sh
+      - name: YAML parsen
+        run: |
+          for f in repository.yaml borg_server/config.yaml borg_server/translations/*.yaml; do
+            python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f"
+          done
+
+  test:
+    runs-on: ubuntu-latest
+    needs: lint
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image bauen
+        run: tests/build.sh
+      - name: Integrationstest
+        run: sudo tests/integration.sh

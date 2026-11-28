@@ -1,0 +1,36 @@
+#include <tunables/global>
+
+# Der Supervisor ersetzt den Profilnamen beim Laden durch den App-Namen.
+profile borg_server flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  #include <abstractions/bash>
+
+  capability,
+  file,
+  network,
+  signal,
+  mount,
+  umount,
+  remount,
+
+  # Prozesse im Container
+  /opt/borg-server/** rix,
+  /bin/** rix,
+  /sbin/** rix,
+  /usr/bin/** rix,
+  /usr/sbin/** rix,
+  /usr/lib/** mrix,
+  /usr/libexec/** rix,
+
+  # Platte, Daten, Laufzeit
+  /dev/** mrwkl,
+  /backup-disk/** rwkl,
+  /data/** rwkl,
+  /etc/ssh/** rwk,
+  /run/** rwk,
+  /tmp/** rwkl,
+  /home/borg/** rwkl,
+
+  ptrace (trace,read) peer=docker-default,
+  signal (receive) set=(kill,term) peer=/usr/bin/docker,
+}

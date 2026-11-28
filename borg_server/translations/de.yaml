@@ -1,0 +1,18 @@
+configuration:
+  disk_label:
+    name: Label der Backup-Platte
+    description: Dateisystem-Label, an dem die Platte erkannt wird (ext4 empfohlen).
+  initialize_disk:
+    name: Platte formatieren
+    description: "Nur einmalig: 'ERASE <SERIAL>' löscht die USB-Platte mit dieser Seriennummer. Danach wieder leeren."
+  hdd_idle_minutes:
+    name: Spindown (Minuten)
+    description: 0 = aus. Wird nicht von jedem USB-Adapter unterstützt.
+  clients:
+    name: Clients
+    description: Ein Eintrag je Rechner, der sichern darf. Jeder bekommt ein eigenes Repo.
+  maintenance:
+    name: Wartung
+    description: Tägliches prune/compact und regelmäßiger check.
+network:
+  22/tcp: SSH für borg serve

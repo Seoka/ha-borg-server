@@ -1,0 +1,5 @@
+*.img
+*.crt
+*.pem
+*.key
+.env

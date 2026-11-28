@@ -1,0 +1,66 @@
+name: Borg Server
+version: "0.1.0"
+slug: borg_server
+description: BorgBackup-Server (borg serve über SSH) auf einer lokal angeschlossenen Festplatte
+url: https://github.com/Seoka/ha-borg-server
+arch:
+  - amd64
+  - aarch64
+init: true
+startup: services
+boot: auto
+stage: experimental
+
+# Netzwerk: nur SSH für borg serve. Der Host-Port ist in der UI änderbar.
+ports:
+  22/tcp: 2222
+ports_description:
+  22/tcp: SSH für borg serve (nur Public-Key, nur borg)
+
+# Zugriff auf die USB-Platte: Blockgerät lesen, Dateisystem einhängen,
+# optional Spindown per hdparm.
+full_access: true
+udev: true
+privileged:
+  - SYS_ADMIN
+  - SYS_RAWIO
+apparmor: true
+
+# Status-Sensoren in Home Assistant setzen
+homeassistant_api: true
+
+# /data enthält nur Host-Keys und Status, keine Repos
+backup: hot
+
+options:
+  disk_label: borgbackup
+  initialize_disk: ""
+  hdd_idle_minutes: 0
+  clients: []
+  maintenance:
+    time: "05:00"
+    check_weekday: sun
+    keep_daily: 7
+    keep_weekly: 8
+    keep_monthly: 24
+    keep_yearly: 0
+
+schema:
+  disk_label: match(^[A-Za-z0-9_-]{1,16}$)
+  initialize_disk: str?
+  hdd_idle_minutes: int(0,330)?
+  clients:
+    - name: match(^[a-z0-9][a-z0-9_-]{0,31}$)
+      public_key: str
+      append_only: bool
+      storage_quota: match(^[0-9]+[MGT]$)?
+      allowed_from: str?
+      prune: bool?
+      passphrase: password?
+  maintenance:
+    time: match(^([01][0-9]|2[0-3]):[0-5][0-9]$)
+    check_weekday: list(mon|tue|wed|thu|fri|sat|sun|never)
+    keep_daily: int(0,)
+    keep_weekly: int(0,)
+    keep_monthly: int(0,)
+    keep_yearly: int(0,)
