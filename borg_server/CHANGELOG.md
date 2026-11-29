@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.4.2
+
+Sicherheitsfix. Bitte sofort aktualisieren.
+
+- Im **Schutzmodus** gibt Home Assistant nur das ausgewählte Gerät frei,
+  nicht seine Partitionen. 0.4.1 konnte die Partitionen dann nicht lesen,
+  meldete sie als „kein Dateisystem“ und hätte trotzdem gelöscht. Jetzt:
+  - Nicht lesbare Partitionen werden als „NICHT LESBAR, Inhalt unbekannt“ angezeigt.
+  - Gelöscht wird nur, wenn alle Partitionen lesbar sind und ihr Inhalt
+    angezeigt werden konnte. Sonst Abbruch mit Hinweis auf den Schutzmodus.
+  - Die Systemplatte wird zusätzlich über die GPT-Partitionsnamen
+    (`hassos-*`) erkannt; eine nicht lesbare Platte gilt als Systemplatte.
+  - Fehler von `wipefs` brechen ab, statt ignoriert zu werden.
+- Die Inhaltsanzeige zeigt die Partitionstabelle (Start, Ende, Typ, Name).
+
 ## 0.4.1
 
 - `disk` ist wieder Pflicht, damit die Auswahl in der Oberfläche sofort

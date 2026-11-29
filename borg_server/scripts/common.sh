@@ -58,11 +58,32 @@ ensure_node() {
 }
 
 # Systemplatte von Home Assistant OS erkennen (Partitionen hassos-*)
+# Kann der Container das Gerät wirklich lesen? Im Schutzmodus gibt der
+# Supervisor nur das ausgewählte Gerät frei, Partitionen nicht (EPERM).
+can_read() { dd if="$1" of=/dev/null bs=4096 count=1 status=none 2>/dev/null; }
+
+# Systemplatte erkennen: Dateisystem-Labels hassos-* ODER GPT-Partitionsnamen
+# hassos-* (aus der Partitionstabelle der Platte gelesen, funktioniert auch
+# ohne Zugriff auf die Partitionen). Nicht lesbare Platte gilt als Systemplatte.
 is_system_disk() {
-    local labels
-    labels="$(lsblk -lnpo LABEL "$1" 2>/dev/null || true)"
-    [[ $'\n'"$labels" == *$'\n'hassos* ]]
+    local disk="$1" labels names
+    can_read "$disk" || return 0
+    labels="$(lsblk -lnpo LABEL,PARTLABEL "$disk" 2>/dev/null || true)"
+    names="$(sgdisk -p "$disk" 2>/dev/null || true)"
+    [[ "$labels" == *hassos* || "$names" == *hassos* ]]
 }
+
+# Alle Partitionen einer Platte lesbar? Sonst ist ihr Inhalt unbekannt.
+unreadable_parts() {
+    local disk="$1" p
+    while IFS= read -r p; do
+        [[ "$p" == "$disk" ]] && continue
+        ensure_node "$p" || true
+        can_read "$p" || echo "$p"
+    done < <(lsblk -lnpo NAME "$disk" 2>/dev/null)
+}
+
+export PROTECTION_HINT="Im Schutzmodus gibt Home Assistant nur das ausgewählte Gerät frei, nicht seine Partitionen. Bitte für diese App den Schutzmodus ausschalten (App-Seite, Info) und neu starten."
 
 # Wert aus dem Geräte-Auswahlfeld in /dev/<name> auflösen. Der Supervisor
 # liefert z. B. /dev/sdb oder /dev/disk/by-id/usb-...; Symlinks gibt es im

@@ -17,6 +17,15 @@ BorgBackup-Ziel. Andere Rechner (z. B. ein Server) sichern per SSH mit
    (prune, compact, check), so wie beim Client eingestellt.
 4. Alle 10 Minuten werden Sensoren in Home Assistant gesetzt.
 
+## Schutzmodus ausschalten
+
+Die App braucht Zugriff auf die Platte **und ihre Partitionen**. Im
+Schutzmodus gibt Home Assistant nur das ausgewählte Gerät frei, nicht
+dessen Partitionen. Daher auf der App-Seite (Reiter Info) den
+**Schutzmodus ausschalten**. Ist er an, kann die App Partitionen weder
+anzeigen noch einhängen und **löscht nichts**, sie bricht mit einem
+Hinweis ab.
+
 ## Platte
 
 **Platte** ist eine Auswahlliste aller Blockgeräte. Der Supervisor kann
