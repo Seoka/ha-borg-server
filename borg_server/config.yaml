@@ -1,5 +1,5 @@
 name: Borg Server
-version: "0.4.3"
+version: "0.4.4"
 slug: borg_server
 description: BorgBackup-Server (borg serve über SSH) auf einer lokal angeschlossenen Festplatte
 url: https://github.com/Seoka/ha-borg-server
@@ -26,47 +26,25 @@ privileged:
   - SYS_RAWIO
 apparmor: true
 
-# Status-Sensoren in Home Assistant setzen
-homeassistant_api: true
-# Eigene Optionen nach dem Formatieren zurücksetzen (/addons/self/options)
+# Supervisor-API: eigener Port, Netzwerk-Adressen, MQTT-Zugang
 hassio_api: true
+services:
+  - mqtt:want
 
-# /data enthält nur Host-Keys und Status, keine Repos
+# Oberfläche in der Seitenleiste (Anmeldung über Home Assistant)
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:archive-lock-outline
+panel_title: Borg Backup
+
+# /data enthält Host-Keys, Clients, Einstellungen und Status, keine Repos
 backup: hot
 
 options:
-  filesystem: ext4
-  label: borgbackup
-  format_erase: false
-  format_confirm: ""
   hdd_idle_minutes: 0
   maintenance_time: "05:00"
-  clients: []
 
 schema:
   disk: device(subsystem=block)
-  filesystem: list(ext4|xfs|btrfs)
-  label: match(^[A-Za-z0-9_-]{1,12}$)
-  mount_options: match(^[a-z0-9_=,.:-]+$)?
-  format_erase: bool
-  format_confirm: str?
   hdd_idle_minutes: int(0,330)?
   maintenance_time: match(^([01][0-9]|2[0-3]):[0-5][0-9]$)
-  clients:
-    - name: match(^[a-z0-9][a-z0-9_-]{0,31}$)
-      public_key: str
-      append_only: bool
-      storage_quota: match(^[0-9]+[MGT]$)?
-      allowed_from: str?
-      passphrase: password?
-      prune: bool
-      keep_within: match(^[0-9]+[Hdwmy]$)?
-      keep_hourly: int(0,)?
-      keep_daily: int(0,)?
-      keep_weekly: int(0,)?
-      keep_monthly: int(0,)?
-      keep_yearly: int(0,)?
-      prune_glob: str?
-      compact: bool?
-      check: list(never|daily|mon|tue|wed|thu|fri|sat|sun)?
-      check_data: bool?

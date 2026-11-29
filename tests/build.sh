@@ -21,5 +21,5 @@ docker build --network host -t "$TAG" "$ctx"
 # Client-Image für den Integrationstest (borg + ssh-Client)
 cli_ctx="$(mktemp -d)"
 trap 'rm -rf "$ctx" "$cli_ctx"' EXIT
-printf 'FROM %s\nRUN apk add --no-cache openssh-client-default\n' "$TAG" >"$cli_ctx/Dockerfile"
+printf 'FROM %s\nRUN apk add --no-cache openssh-client-default mosquitto-clients curl\n' "$TAG" >"$cli_ctx/Dockerfile"
 docker build --network host -t "${TAG}-client" "$cli_ctx"

@@ -1,30 +1,12 @@
 configuration:
   disk:
     name: Disk
-    description: Disk or partition for backups. Select the whole disk to format it. On start, the log shows what is on the disks.
-  filesystem:
-    name: Filesystem
-    description: Created when formatting (ext4, xfs or btrfs).
-  label:
-    name: Label
-    description: Filesystem label when formatting (max. 12 characters).
-  mount_options:
-    name: Extra mount options
-    description: Optional, e.g. compress=zstd for btrfs. noatime,nodev,nosuid,noexec are always set.
-  format_erase:
-    name: Erase and format
-    description: WIPES ALL DATA on the selected disk at next start. Switches itself off afterwards.
-  format_confirm:
-    name: Confirmation
-    description: Type exactly ERASE, otherwise nothing is wiped. If the content is unreadable (protection mode), ERASE UNGEPRUEFT.
+    description: The backup disk. Home Assistant only grants the app access to this disk. Everything else (clients, formatting, status) is in the "Borg Backup" panel in the sidebar.
   hdd_idle_minutes:
     name: Spindown (minutes)
     description: 0 = off. Not supported by every USB bridge.
   maintenance_time:
     name: Maintenance time
-    description: Time of day (HH:MM) when maintenance runs for all clients.
-  clients:
-    name: Clients
-    description: "One entry per machine. Access: name, public_key, append_only, storage_quota, allowed_from, passphrase. Maintenance: prune, keep_within, keep_hourly…keep_yearly, prune_glob, compact, check, check_data. See docs."
+    description: Time of day (HH:MM) for daily cleanup and (on the configured day) checks.
 network:
   22/tcp: SSH for borg serve

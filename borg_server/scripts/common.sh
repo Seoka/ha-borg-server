@@ -83,7 +83,7 @@ unreadable_parts() {
     done < <(lsblk -lnpo NAME "$disk" 2>/dev/null)
 }
 
-export PROTECTION_HINT="Im Schutzmodus gibt Home Assistant nur das ausgewählte Gerät frei, nicht seine Partitionen. Bitte für diese App den Schutzmodus ausschalten (App-Seite, Info) und neu starten."
+export PROTECTION_HINT="Im Schutzmodus gibt Home Assistant nur die ausgewählte Platte frei, nicht ihre Partitionen."
 
 # Wert aus dem Geräte-Auswahlfeld in /dev/<name> auflösen. Der Supervisor
 # liefert z. B. /dev/sdb oder /dev/disk/by-id/usb-...; Symlinks gibt es im
