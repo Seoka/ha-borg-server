@@ -63,7 +63,7 @@ format_disk() {
     # ausdrücklicher Bestätigung "ERASE UNGEPRUEFT" löschen.
     bad="$(unreadable_parts "$dev")"
     if [[ -n "$bad" && "$confirm" != "ERASE UNGEPRUEFT" ]]; then
-        die "Partitionen nicht lesbar ($(tr "\n" " " <<<"$bad")), Inhalt unbekannt. Es wird NICHT gelöscht. Zum Löschen trotzdem 'ERASE UNGEPRUEFT' als Bestätigung eintragen. $PROTECTION_HINT"
+        die "Partitionen nicht lesbar ($(tr "\n" " " <<<"$bad")), Inhalt unbekannt. Es wird NICHT gelöscht. Löschen ohne Inhaltsprüfung muss ausdrücklich bestätigt werden."
     fi
     [[ -n "$bad" ]] && warn "Partitionen nicht lesbar ($(tr "\n" " " <<<"$bad")), Löschen ohne Inhaltsprüfung ausdrücklich bestätigt."
     serial="$(jq -r '.serial // ""' <<<"$info")"

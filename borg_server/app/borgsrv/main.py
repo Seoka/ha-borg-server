@@ -1,0 +1,249 @@
+"""Einstiegspunkt: Platte einhängen, sshd, Zeitpläne, MQTT und Oberfläche."""
+
+import datetime as dt
+import os
+import signal
+import threading
+import time
+import uuid
+
+from . import borgops, disks, mqtt, smart, sshd, store, supervisor, util, web
+
+VERSION = os.environ.get("APP_VERSION", "dev")
+STATUS_INTERVAL = int(os.environ.get("STATUS_INTERVAL", "600"))
+SMART_INTERVAL = int(os.environ.get("SMART_INTERVAL", "1800"))
+
+
+class Job:
+    def __init__(self, kind, label):
+        self.id = uuid.uuid4().hex[:8]
+        self.kind = kind
+        self.label = label
+        self.state = "läuft"
+        self.message = ""
+        self.started = util.iso(util.now())
+        self.ended = None
+
+    def view(self):
+        return {k: getattr(self, k) for k in ("id", "kind", "label", "state", "message", "started", "ended")}
+
+
+class App:
+    def __init__(self):
+        self.opts = util.options()
+        self.disk_value = self.opts.get("disk") or ""
+        self.store = store.Store()
+        self.repos = borgops.Repos(self.store)
+        self.sshd = sshd.Sshd()
+        self.mqtt = None
+        self.disk_error = None
+        self.disk_lock = threading.Lock()     # Einhängen/Formatieren
+        self.maint_lock = threading.Lock()    # Wartung
+        self.jobs = {}
+        self.stopping = threading.Event()
+        self.wake = threading.Event()
+        self.smart = {"state": "unbekannt"}
+
+    # Platte --------------------------------------------------------------
+    def mount(self):
+        if not self.disk_value:
+            self.disk_error = "Keine Platte ausgewählt (App-Konfiguration)."
+            util.log.warning(self.disk_error)
+            return False
+        try:
+            disks.mount(self.disk_value)
+            disks.spindown(self.opts.get("hdd_idle_minutes") or 0, self.disk_value)
+            self.disk_error = None
+            return True
+        except disks.DiskError as e:
+            self.disk_error = str(e)
+            util.log.warning(f"Platte nicht eingehängt: {e}")
+            return False
+
+    def apply_clients(self):
+        """authorized_keys schreiben; sshd nur mit eingehängter Platte."""
+        mounted = util.is_mounted()
+        store.write_authorized_keys(self.store.clients(), mounted)
+        if mounted and not self.sshd.running:
+            self.sshd.start()
+        elif not mounted:
+            self.sshd.stop()
+
+    def _stop_borg(self):
+        util.run(["pkill", "-TERM", "-x", "borg"])
+        for _ in range(60):
+            if util.run(["pgrep", "-x", "borg"]).returncode != 0:
+                return
+            time.sleep(1)
+        util.run(["pkill", "-KILL", "-x", "borg"])
+
+    def format(self, unchecked, filesystem, label):
+        with self.disk_lock:
+            util.log.info("Formatieren angefordert, stoppe sshd und hänge die Platte aus.")
+            self.sshd.stop()
+            store.write_authorized_keys([], False)
+            self._stop_borg()
+            if util.is_mounted():
+                disks.umount()
+            try:
+                disks.format_disk(self.disk_value, unchecked, filesystem, label)
+            finally:
+                self.mount()
+                self.apply_clients()
+            self.repos.refresh(force=True)
+
+    # Jobs ----------------------------------------------------------------
+    def start_job(self, kind, label, fn):
+        running = [j for j in self.jobs.values() if j.state == "läuft" and j.kind == kind]
+        if running:
+            return running[0]
+        job = Job(kind, label)
+        self.jobs[job.id] = job
+
+        def runner():
+            try:
+                job.message = fn() or "fertig"
+                job.state = "ok"
+            except Exception as e:  # noqa: BLE001 - Fehler in die Oberfläche geben
+                job.state = "fehler"
+                job.message = str(e)
+                util.log.warning(f"{label}: {e}")
+            job.ended = util.iso(util.now())
+            self.publish()
+
+        threading.Thread(target=runner, daemon=True, name=f"job-{kind}").start()
+        # Alte Jobs aufräumen
+        for jid in [j.id for j in self.jobs.values() if j.state != "läuft"][:-20]:
+            self.jobs.pop(jid, None)
+        return job
+
+    def maintenance(self, names=None, only_check=False, force_check=False):
+        with self.maint_lock:
+            if not util.is_mounted():
+                raise RuntimeError("Platte nicht eingehängt.")
+            clients = [c for c in self.store.clients() if names is None or c["name"] in names]
+            results = []
+            for c in clients:
+                results.append(borgops.maintain(c, force_check=force_check, only_check=only_check))
+            data = borgops.save_maintenance(results)
+            self.repos.refresh(force=True)
+            bad = [r["name"] for r in results if r["state"] == "fehler"]
+            util.log.info(f"Wartung beendet: {data['state']}")
+            return f"Fehler bei: {', '.join(bad)}" if bad else f"{len(results)} Repo(s) ok"
+
+    def on_command(self, cmd):
+        if cmd == "maintenance":
+            self.start_job("maintenance", "Wartung", lambda: self.maintenance())
+        elif cmd == "check":
+            self.start_job("maintenance", "Prüfung", lambda: self.maintenance(only_check=True))
+
+    # Status --------------------------------------------------------------
+    def server_state(self):
+        usage = None
+        if util.is_mounted():
+            st = os.statvfs(util.MOUNT_POINT)
+            total = st.f_blocks * st.f_frsize
+            free = st.f_bavail * st.f_frsize
+            usage = {"total": total, "free": free, "used": total - st.f_bfree * st.f_frsize}
+        m = util.read_json(borgops.MAINT_FILE, {})
+        sm = self.smart
+        return {
+            "mounted": util.is_mounted(),
+            "disk_error": self.disk_error,
+            "usage": usage,
+            "free_gib": round(usage["free"] / 2**30, 1) if usage else None,
+            "used_percent": round(100 * usage["used"] / usage["total"], 1) if usage and usage["total"] else None,
+            "smart": sm.get("state"),
+            "smart_detail": sm,
+            "temperature": sm.get("temperature"),
+            "disk_problem": (sm.get("state") in ("Warnung", "FEHLER")) or not util.is_mounted(),
+            "last_maintenance": m.get("last_run"),
+            "maintenance_state": m.get("state"),
+            "sshd": self.sshd.running,
+        }
+
+    def publish(self):
+        if self.mqtt:
+            try:
+                self.mqtt.publish_state(self.server_state(), self.repos.status())
+            except Exception as e:  # noqa: BLE001
+                util.log.warning(f"MQTT: {e}")
+
+    def refresh_status(self, force=False):
+        try:
+            self.repos.refresh(force=force)
+        except Exception as e:  # noqa: BLE001
+            util.log.warning(f"Status: {e}")
+        self.publish()
+
+    # Zeitpläne -----------------------------------------------------------
+    def _next_maintenance(self):
+        hh, mm = (self.opts.get("maintenance_time") or "05:00").split(":")
+        now = util.now()
+        t = now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
+        return t if t > now else t + dt.timedelta(days=1)
+
+    def scheduler(self):
+        next_maint = self._next_maintenance()
+        util.log.info(f"Nächste Wartung: {next_maint:%Y-%m-%d %H:%M}")
+        next_status = next_smart = 0.0
+        while not self.stopping.is_set():
+            now = time.time()
+            if now >= next_smart:
+                self.smart = smart.read(disks.resolve(self.disk_value))
+                next_smart = now + SMART_INTERVAL
+            if now >= next_status:
+                self.refresh_status()
+                next_status = now + STATUS_INTERVAL
+            if util.now() >= next_maint:
+                self.start_job("maintenance", "Geplante Wartung", lambda: self.maintenance())
+                next_maint = self._next_maintenance()
+                util.log.info(f"Nächste Wartung: {next_maint:%Y-%m-%d %H:%M}")
+            self.wake.wait(30)
+            self.wake.clear()
+
+    # Start/Stopp ---------------------------------------------------------
+    def run(self):
+        util.log.info(f"Borg Server {VERSION} startet.")
+        os.makedirs(util.STATE_DIR, exist_ok=True)
+        sshd.ensure_host_keys()
+        util.log.info(f"Host-Key: {sshd.host_key_fingerprint()}")
+
+        web.serve(self)
+        self.mount()
+        self.apply_clients()
+
+        cfg = supervisor.mqtt()
+        if cfg:
+            self.mqtt = mqtt.Mqtt(cfg, self.on_command, VERSION)
+            self.mqtt.repo_names = sorted(c["name"] for c in self.store.clients())
+            self.mqtt.start()
+        else:
+            util.log.info("Kein MQTT-Broker verfügbar, Geräte in Home Assistant werden nicht angelegt.")
+
+        threading.Thread(target=self.scheduler, daemon=True, name="scheduler").start()
+        self.stopping.wait()
+        self.shutdown()
+
+    def shutdown(self):
+        util.log.info("Stoppe ...")
+        self.sshd.stop()
+        self._stop_borg()
+        if self.mqtt:
+            self.mqtt.stop()
+        try:
+            disks.umount()
+        except disks.DiskError as e:
+            util.log.warning(str(e))
+
+
+def main():
+    util.setup_logging()
+    app = App()
+    signal.signal(signal.SIGTERM, lambda *a: app.stopping.set())
+    signal.signal(signal.SIGINT, lambda *a: app.stopping.set())
+    app.run()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.4.4
+
+Neu aufgebaut: Bedienung über eine eigene Oberfläche, Status als echte Geräte in Home Assistant.
+
+- **Oberfläche „Borg Backup“ in der Seitenleiste** (Ingress) mit Übersicht,
+  Clients, Platte und Einstellungen.
+- **Clients** werden in der Oberfläche angelegt, mit Voreinstellungen für die
+  Aufbewahrung und einem fertigen Einrichtungsblock zum Kopieren. Gespeichert
+  im Datenordner der App, nicht mehr in der Konfiguration.
+- **Formatieren** als Dialog mit Bestätigung durch den Gerätenamen; nicht
+  mehr in der Konfiguration.
+- **MQTT-Geräte** per Discovery: Borg Server und je Client ein Gerät mit
+  letztem Backup (echter Archiv-Zeitpunkt), Archiven, Größe, Wartung,
+  „Backup überfällig“, Fehlern, SMART und Buttons.
+- **SMART** der Backup-Platte (weckt eine schlafende Platte nicht).
+- Ohne Platte läuft die Oberfläche weiter und zeigt den Grund.
+- Ein Public-Key kann nur noch einem Client gehören (sonst landete der
+  zweite Client im Repo des ersten).
+- Konfiguration nur noch: Platte, Spindown, Wartungszeit.
+- Dienst in Python statt Shell; Platten-Schritte bleiben in `disk.sh`.
+
+Achtung: Clients aus der alten Konfiguration werden nicht übernommen, bitte
+in der Oberfläche neu anlegen.
+
 ## 0.4.3
 
 - Formatieren legt das Dateisystem **direkt auf die ganze Platte**, ohne

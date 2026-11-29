@@ -10,7 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: shellcheck -x -P borg_server/scripts borg_server/scripts/*.sh tests/*.sh
+        run: shellcheck -x -P borg_server/scripts:tests borg_server/scripts/*.sh tests/*.sh
+      - name: ruff
+        run: pipx run ruff check --select E,F,W,B --ignore E501 borg_server/app
       - name: YAML parsen
         run: |
           for f in repository.yaml borg_server/config.yaml borg_server/translations/*.yaml; do

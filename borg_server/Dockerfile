@@ -1,4 +1,5 @@
-# Bewusst ohne HA-Base-Image: schlankes Alpine, Optionen werden mit jq gelesen.
+# Bewusst ohne HA-Base-Image: schlankes Alpine. Dienst in Python (nur Standardbibliothek + paho-mqtt),
+# Platten-Schritte in scripts/disk.sh.
 FROM alpine:3.24
 
 RUN apk add --no-cache \
@@ -13,7 +14,11 @@ RUN apk add --no-cache \
         jq \
         openssh-keygen \
         openssh-server \
+        procps \
+        py3-paho-mqtt \
+        python3 \
         sgdisk \
+        smartmontools \
         su-exec \
         tzdata \
         util-linux \
@@ -24,8 +29,13 @@ RUN apk add --no-cache \
     && mkdir -p /etc/ssh/authorized_keys /backup-disk \
     && rm -f /etc/ssh/ssh_host_*
 
-COPY sshd_config /etc/ssh/sshd_config
-COPY scripts/ /opt/borg-server/
-RUN chmod 0755 /opt/borg-server/*.sh
+ARG BUILD_VERSION=dev
+ENV APP_VERSION=${BUILD_VERSION} PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 
-CMD ["/opt/borg-server/run.sh"]
+COPY sshd_config /etc/ssh/sshd_config
+COPY scripts/ /opt/borg-server/scripts/
+COPY app/ /opt/borg-server/app/
+RUN chmod 0755 /opt/borg-server/scripts/*.sh
+
+WORKDIR /opt/borg-server/app
+CMD ["python3", "-m", "borgsrv.main"]

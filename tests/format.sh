@@ -1,138 +1,89 @@
 #!/bin/bash
-# Test für Platten-Auswahl, Löschen + Formatieren und Dateisystemwahl.
-# Loop-Device statt USB-Platte, daher BORG_SERVER_TEST_ALLOW_LOOP=1.
-# FILESYSTEMS="ext4 xfs btrfs" (Standard) legt fest, welche getestet werden.
+# Plattenübersicht (nur lesend) und Formatieren über die API, für jedes
+# Dateisystem. Loop-Devices statt USB-Platten (BORG_SERVER_TEST_ALLOW_LOOP=1).
 set -euo pipefail
-TAG="${TAG:-borg-server:test}"
 FILESYSTEMS="${FILESYSTEMS:-ext4 xfs btrfs}"
 work="$(mktemp -d)"
-loop=""
-sysloop=""
-name="fmt-$$"
+srv="fmt-$$"
+loop=""; sysloop=""
+# shellcheck source=lib.sh
+source "$(dirname "$0")/lib.sh"
 
 cleanup() {
-    docker rm -f "$name" >/dev/null 2>&1 || true
-    [[ -n "$loop" ]] && losetup -d "$loop" 2>/dev/null || true
-    [[ -n "$sysloop" ]] && losetup -d "$sysloop" 2>/dev/null || true
+    docker rm -f "$srv" >/dev/null 2>&1 || true
+    for l in "$loop" "$sysloop"; do [[ -n "$l" ]] && losetup -d "$l" 2>/dev/null || true; done
     rm -rf "$work"
 }
 trap cleanup EXIT
+sg() { docker run --rm --privileged -v /dev:/dev --entrypoint sgdisk "$TAG" "$@" >/dev/null; }
+run() {   # run <disk>  privilegiert wie ohne Schutzmodus
+    start_srv "$(jq -n --arg d "$1" '{disk: $d, hdd_idle_minutes: 0, maintenance_time: "05:00"}')" \
+        --privileged -v /dev:/dev -e BORG_SERVER_TEST_ALLOW_LOOP=1
+    sleep 1
+}
+disk_json() { api GET disks | jq --arg n "$(basename "$1")" '.disks[] | select(.name==$n)'; }
+hash() { sha256sum "$1" | cut -d' ' -f1; }
 
-pass() { echo "OK   $*"; }
-fail() { echo "FAIL $*"; docker logs "$name" 2>&1 | tail -30; exit 1; }
-
+mkdir -p "$work/data"
 truncate -s 1G "$work/disk.img"
 loop="$(losetup -fP --show "$work/disk.img")"
-mkdir -p "$work/data"
-
-# opts <disk> <fs> <erase> <confirm>
-opts() {
-    jq -n --arg d "$1" --arg f "$2" --argjson e "$3" --arg c "$4" '{
-      disk: $d, filesystem: $f, label: "borgbackup",
-      format_erase: $e, format_confirm: $c, hdd_idle_minutes: 0,
-      maintenance_time: "05:00", clients: []
-    }' >"$work/data/options.json"
-}
-start() {
-    docker rm -f "$name" >/dev/null 2>&1 || true
-    docker run -d --name "$name" --privileged -v /dev:/dev -v "$work/data:/data" \
-        -e BORG_SERVER_TEST_ALLOW_LOOP=1 "$TAG" >/dev/null
-    for _ in $(seq 1 30); do
-        [[ "$(docker inspect -f '{{.State.Running}}' "$name")" == "true" ]] || break
-        [[ "$(docker logs "$name" 2>&1)" == *"sshd läuft"* ]] && break
-        sleep 1
-    done
-}
-logs() { docker logs "$name" 2>&1 || true; }
-running() { [[ "$(logs)" == *"sshd läuft"* ]]; }
-
-# 0. Inhalt wird immer angezeigt (nur lesend), Systemplatte übersprungen; ohne Platte Abbruch
 mkfs.ext4 -q -L altdaten "$loop"
-mnt="$(mktemp -d)"; mount "$loop" "$mnt"
-mkdir -p "$mnt/Fotos" "$mnt/Filme"; head -c 20M /dev/urandom >"$mnt/Fotos/bild.raw"; umount "$mnt"; rmdir "$mnt"
+m="$(mktemp -d)"; mount "$loop" "$m"; mkdir -p "$m/Fotos" "$m/Filme"; head -c 20M /dev/urandom >"$m/Fotos/bild.raw"; umount "$m"; rmdir "$m"
+
 truncate -s 300M "$work/sys.img"
 sysloop="$(losetup -fP --show "$work/sys.img")"
-docker run --rm --privileged -v /dev:/dev --entrypoint sgdisk "$TAG" -n 1:0:0 "$sysloop" >/dev/null
-partx -a "$sysloop" 2>/dev/null || true
+sg -n 1:0:0 -c 1:hassos-data "$sysloop"; partx -a "$sysloop" 2>/dev/null || true
 mkfs.ext4 -q -L hassos-data "${sysloop}p1"
-before="$(sha256sum "$work/disk.img" | cut -d' ' -f1)"
-jq -n '{filesystem: "ext4", label: "borgbackup", format_erase: false, format_confirm: "",
-        hdd_idle_minutes: 0, maintenance_time: "05:00", clients: []}' >"$work/data/options.json"
-start
-sleep 2
-l="$(logs)"
-[[ "$l" == *"Keine Platte gewählt"* ]] || fail "Inspektion ohne Platte fehlt"
-[[ "$l" == *"Fotos/"* && "$l" == *"Filme/"* ]] || fail "Inhalt nicht angezeigt"
-[[ "$l" == *"Belegt:"* ]] || fail "Belegung nicht angezeigt"
-[[ "$l" == *"$sysloop ist die Home-Assistant-Systemplatte"* ]] || fail "Systemplatte nicht übersprungen"
-[[ "$(sha256sum "$work/disk.img" | cut -d' ' -f1)" == "$before" ]] || fail "Inspektion hat die Platte verändert"
-pass "Inhalt + Belegung angezeigt, nichts verändert, Systemplatte übersprungen, ohne Platte Abbruch"
+h_sys="$(hash "$work/sys.img")"
 
-# 0b. Systemplatte: weder einhängen noch formatieren
-opts "$sysloop" ext4 true "ERASE"
-start
-[[ "$(logs)" == *"Systemplatte. Abbruch"* ]] || fail "Systemplatte formatierbar"
-opts "${sysloop}p1" ext4 false ""
-start
-[[ "$(logs)" == *"liegt auf der Home-Assistant-Systemplatte"* ]] || fail "Systemplatte einhängbar"
-[[ "$(blkid -o value -s LABEL "${sysloop}p1")" == "hassos-data" ]] || fail "Systemplatte verändert"
-pass "Systemplatte: Formatieren und Einhängen abgelehnt"
+# 1. Übersicht: Inhalt der gewählten Platte, Systemplatte erkannt und ohne Details
+run "$loop"
+d="$(disk_json "$loop")"
+[[ "$(jq -r .selected <<<"$d")" == "true" && "$(jq -r .fs.type <<<"$d")" == "ext4" ]] || fail "Übersicht gewählte Platte: $d"
+[[ "$(jq -r '.fs.content.top | join(" ")' <<<"$d")" == *"Fotos/"* ]] || fail "Inhalt fehlt"
+s="$(disk_json "$sysloop")"
+[[ "$(jq -r .system <<<"$s")" == "true" && "$(jq -r '.partitions | length' <<<"$s")" == "0" ]] || fail "Systemplatte: $s"
+[[ "$(hash "$work/sys.img")" == "$h_sys" ]] || fail "Systemplatte verändert"
+pass "Übersicht: Inhalt und Belegung der gewählten Platte, Systemplatte erkannt"
 
-# 1. Platte mit Dateisystem direkt auf der Platte: einhängen ohne Formatieren
-opts "$loop" ext4 false ""
-start
-running || fail "Platte ohne Partitionstabelle nicht eingehängt"
-docker exec "$name" sh -c 'echo alt > /backup-disk/altdatei'
-pass "Platte gewählt, Dateisystem direkt auf der Platte eingehängt"
+# 2. Falsche Bestätigung / falsches Dateisystem
+api POST format '{"confirm":"falsch","filesystem":"ext4"}' >/dev/null
+[[ "$(http_status)" == "400" ]] || fail "falsche Bestätigung angenommen"
+api POST format "$(jq -n --arg n "$(basename "$loop")" '{confirm:$n, filesystem:"ntfs"}')" >/dev/null
+[[ "$(http_status)" == "400" ]] || fail "ntfs angenommen"
+[[ "$(docker exec "$srv" cat /backup-disk/Fotos/bild.raw | wc -c)" == "20971520" ]] || fail "Daten verändert"
+pass "falsche Bestätigung und Dateisystem abgelehnt, nichts verändert"
 
-# 2. Falsche Bestätigung: nichts passiert
-opts "$loop" ext4 true "ja"
-start
-[[ "$(logs)" == *"genau ERASE"* ]] || fail "falsche Bestätigung nicht abgelehnt"
-[[ "$(logs)" == *"nur lesend geprüft"* && "$(logs)" == *"Fotos/"* ]] || fail "Inhalt vor dem Löschen nicht angezeigt"
-[[ "$(blkid -o value -s LABEL "$loop")" == "altdaten" ]] || fail "Platte trotzdem verändert"
-pass "falsche Bestätigung: Abbruch, Platte unverändert"
-
-# 3. Kein Blockgerät
-opts "/dev/zero" ext4 false ""
-start
-[[ "$(logs)" == *"kein Blockgerät"* ]] || fail "falsches Gerät akzeptiert"
-pass "kein Blockgerät: Abbruch"
-
-# 4. Jedes Dateisystem: löschen, formatieren, einhängen, Neustart ohne zweites Löschen
+# 3. Jedes Dateisystem: formatieren über die API, danach eingehängt mit sshd
 for fs in $FILESYSTEMS; do
-    rm -f "$work/data/state/formatted.json"
-    opts "$loop" "$fs" true "ERASE"
-    start
-    [[ "$(logs)" == *"Platte formatiert"* ]] || fail "$fs: nicht formatiert"
-    running || fail "$fs: nach dem Formatieren nicht weitergelaufen"
-    part="$loop"
-    [[ "$(lsblk -lnpo NAME,TYPE "$loop" | awk '$2=="part"' | wc -l)" == "0" ]] || fail "$fs: Partitionstabelle übrig"
-    [[ "$(blkid -o value -s TYPE "$part")" == "$fs" ]] || fail "$fs: falsches Dateisystem"
-    [[ "$(blkid -o value -s LABEL "$part")" == "borgbackup" ]] || fail "$fs: Label falsch"
-    docker exec "$name" sh -c "mountpoint -q /backup-disk && echo $fs > /backup-disk/marker"
-
-    docker stop -t 20 "$name" >/dev/null
-    start
-    [[ "$(logs)" == *"NICHT erneut gelöscht"* ]] || fail "$fs: Schutz gegen zweites Löschen fehlt"
-    [[ "$(docker exec "$name" cat /backup-disk/marker)" == "$fs" ]] || fail "$fs: Daten nach Neustart weg"
-    pass "$fs: gelöscht, direkt auf der Platte formatiert, eingehängt; Neustart löscht nicht erneut"
+    id="$(api POST format "$(jq -n --arg n "$(basename "$loop")" --arg f "$fs" '{confirm:$n, filesystem:$f, label:"borgbackup"}')" | jq -r .id)"
+    [[ "$(wait_job "$id")" == "ok" ]] || fail "$fs: $(job_message "$id")"
+    [[ "$(blkid -o value -s TYPE "$loop")" == "$fs" && "$(blkid -o value -s LABEL "$loop")" == "borgbackup" ]] || fail "$fs: nicht formatiert"
+    st="$(api GET state)"
+    [[ "$(jq -r .server.mounted <<<"$st")" == "true" && "$(jq -r .server.sshd <<<"$st")" == "true" ]] || fail "$fs: nicht eingehängt/sshd"
+    [[ "$(docker exec "$srv" ls /backup-disk)" != *Fotos* ]] || fail "$fs: alte Daten noch da"
+    [[ "$(hash "$work/sys.img")" == "$h_sys" ]] || fail "Systemplatte verändert"
+    pass "$fs: über die API formatiert, eingehängt, sshd läuft"
 done
 
-# 5. Partition direkt gewählt: einhängen ja, formatieren nein
-docker rm -f "$name" >/dev/null 2>&1 || true
-docker run --rm --privileged -v /dev:/dev --entrypoint sh "$TAG" -c "wipefs -aq $loop; sgdisk -n 1:0:0 $loop >/dev/null"
-partx -a "$loop" 2>/dev/null || partx -u "$loop" 2>/dev/null || true
-mkfs.ext4 -q -L teil "${loop}p1"
-opts "${loop}p1" ext4 false ""
-start
-running || fail "Partition nicht eingehängt"
-pass "Partition gewählt: wird eingehängt"
+# 4. Systemplatte gewählt: weder einhängen noch formatieren
+run "$sysloop"
+[[ "$(api GET state | jq -r .server.disk_error)" == *"Systemplatte"* ]] || fail "Systemplatte eingehängt"
+id="$(api POST format "$(jq -n --arg n "$(basename "$sysloop")" '{confirm:$n, filesystem:"ext4", unchecked:true}')" | jq -r .id)"
+[[ "$(wait_job "$id")" == "fehler" && "$(job_message "$id")" == *"Systemplatte"* ]] || fail "Systemplatte formatierbar"
+[[ "$(hash "$work/sys.img")" == "$h_sys" ]] || fail "Systemplatte verändert"
+pass "Systemplatte: Einhängen und Formatieren abgelehnt, unverändert"
 
-opts "${loop}p1" ext4 true "ERASE"
-rm -f "$work/data/state/formatted.json"
-start
-[[ "$(logs)" == *"ist eine Partition"* ]] || fail "Formatieren über Partition akzeptiert"
-pass "Partition gewählt + Löschen: Abbruch, ganze Platte nötig"
+# 5. Partition gewählt: einhängen ja, formatieren nein
+docker rm -f "$srv" >/dev/null
+sg -Z "$loop"; sg -n 1:0:0 "$loop"; partx -a "$loop" 2>/dev/null || partx -u "$loop" 2>/dev/null || true
+mkfs.ext4 -q -L teil "${loop}p1"
+run "${loop}p1"
+[[ "$(api GET state | jq -r .server.mounted)" == "true" ]] || fail "Partition nicht eingehängt"
+id="$(api POST format "$(jq -n --arg n "$(basename "${loop}p1")" '{confirm:$n, filesystem:"ext4"}')" | jq -r .id)"
+[[ "$(wait_job "$id")" == "fehler" && "$(job_message "$id")" == *"Partition"* ]] || fail "Partition formatierbar"
+[[ "$(blkid -o value -s LABEL "${loop}p1")" == "teil" ]] || fail "Partition verändert"
+[[ "$(api GET state | jq -r .server.mounted)" == "true" ]] || fail "nach abgelehntem Formatieren nicht wieder eingehängt"
+pass "Partition: wird eingehängt, Formatieren abgelehnt, danach wieder eingehängt"
 
 echo "Alle Format-Tests bestanden."

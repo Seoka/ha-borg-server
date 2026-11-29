@@ -1,204 +1,117 @@
 # Borg Server
 
-Macht eine am Home-Assistant-Host angeschlossene USB-Festplatte zum
+Macht eine am Home-Assistant-Host angeschlossene Festplatte zum
 BorgBackup-Ziel. Andere Rechner (z. B. ein Server) sichern per SSH mit
 `borg` dorthin. Jeder Client bekommt sein eigenes Repo und kann nur
-`borg serve` ausführen, keine Shell, kein Zugriff auf andere Repos.
+`borg serve` ausführen: keine Shell, kein Zugriff auf andere Repos.
 
-## Funktionsweise
+Bedient wird die App über **„Borg Backup“ in der Seitenleiste**. In der
+App-Konfiguration stehen nur drei Dinge.
 
-1. Beim Start wird die unter **Platte** gewählte Platte oder Partition
-   eingehängt (`/backup-disk`), ext4 vorher mit `e2fsck -p` geprüft.
-   **Ohne Platte startet kein SSH-Dienst**, die App beendet sich.
-2. Für jeden Client wird `/backup-disk/repos/<name>` angelegt und sein
-   Public-Key mit erzwungenem Kommando eingetragen:
-   `borg serve --restrict-to-repository … [--append-only] [--storage-quota …]`.
-3. Täglich zur **Wartungszeit** läuft für jeden Client seine eigene Wartung
-   (prune, compact, check), so wie beim Client eingestellt.
-4. Alle 10 Minuten werden Sensoren in Home Assistant gesetzt.
-
-## Schutzmodus
-
-Im Schutzmodus gibt Home Assistant nur das ausgewählte Gerät frei, nicht
-dessen Partitionen. Die App formatiert deshalb **direkt die ganze Platte**
-(ohne Partitionstabelle); dafür reicht das ausgewählte Gerät, der
-Schutzmodus kann an bleiben.
-
-Vorhandene Partitionen kann die App im Schutzmodus nicht lesen. Ihr Inhalt
-gilt dann als unbekannt und die App löscht nur mit der Bestätigung
-`ERASE UNGEPRUEFT`. Wer den Inhalt vorher sehen oder eine bestehende
-Partition einhängen will, schaltet den Schutzmodus für diese App aus.
-
-## Platte
-
-**Platte** ist eine Auswahlliste aller Blockgeräte. Der Supervisor kann
-die Liste nicht auf ganze Platten beschränken, daher stehen dort auch
-Partitionen (`…-part1`) und die Systemplatte.
-
-**Was ist auf den Platten?** Bei jedem Start zeigt das Log zuerst für jede
-Platte Modell, Größe, Anschluss, Partitionen, Dateisystem, Belegung und die
-obersten Ordner. Jedes Dateisystem wird dafür nur kurz **lesend**
-eingehängt (ohne Journal-Replay), es wird nichts verändert. Die
-Systemplatte wird übersprungen. Erst danach wird formatiert (falls
-eingeschaltet) und die gewählte Platte eingehängt.
-
-Tipp vor dem ersten Formatieren: Platte wählen, **Löschen und formatieren**
-aus lassen und starten. Das Log zeigt den Inhalt; enthält die Platte kein
-unterstütztes Dateisystem, bricht die App danach einfach ab.
-
-- **Ganze Platte gewählt:** Liegt das Dateisystem direkt auf der Platte,
-  wird es eingehängt. Sonst die einzige Partition mit Dateisystem. Gibt es
-  mehrere, bricht die App ab und du wählst die Partition direkt.
-- **Partition gewählt:** genau diese wird eingehängt.
-
-Unterstützt: **ext4**, **xfs**, **btrfs**. `mount_options` ergänzt die
-festen Optionen `noatime,nodev,nosuid,noexec`, z. B. `compress=zstd` für btrfs.
-
-## Löschen und formatieren
-
-1. Unter **Platte** die **ganze** USB-Platte wählen (keine Partition).
-2. **Dateisystem** wählen (ext4, xfs oder btrfs) und bei Bedarf **Label**.
-3. **Löschen und formatieren** einschalten.
-4. In **Bestätigung** genau `ERASE` eintragen.
-5. Speichern und die App starten.
-
-Die App löscht alle Partitionen und Signaturen, nullt Anfang und Ende der
-Platte, legt das gewählte Dateisystem direkt auf die ganze Platte (ohne
-Partitionstabelle), hängt sie ein und läuft normal weiter. Danach schaltet sie **Löschen und formatieren** in ihrer
-Konfiguration selbst aus und leert die Bestätigung.
-
-Sicherungen:
-
-- Ohne `ERASE` in der Bestätigung passiert nichts. Ist der Inhalt nicht
-  lesbar (Schutzmodus), braucht es `ERASE UNGEPRUEFT`.
-- Nur ganze Platten. Ist eine Partition gewählt, bricht die App ab.
-- Die **Systemplatte** von Home Assistant (Partitionen `hassos-*`) wird
-  weder formatiert noch eingehängt.
-- Abbruch, wenn Partitionen der Platte eingehängt sind.
-- Vor dem Löschen steht der bisherige Inhalt aller Platten im Log.
-- Klappt das automatische Ausschalten nicht, erkennt die App beim nächsten
-  Start an der Dateisystem-UUID, dass sie die Platte schon formatiert hat,
-  und löscht sie **nicht** noch einmal.
-
-**Achtung:** So lässt sich auch eine schon genutzte Backup-Platte neu
-formatieren. Alle Backups darauf sind dann weg.
-
-## Allgemeine Optionen
+## Konfiguration
 
 | Option | Bedeutung |
 |---|---|
-| `disk` | Platte oder Partition (Auswahlliste) |
-| `filesystem` | Dateisystem beim Formatieren: `ext4`, `xfs`, `btrfs` |
-| `label` | Label beim Formatieren (max. 12 Zeichen) |
-| `mount_options` | Zusätzliche Mount-Optionen, optional |
-| `format_erase` | Beim nächsten Start löschen und formatieren |
-| `format_confirm` | Muss `ERASE` sein |
+| `disk` | Die Backup-Platte. Home Assistant gibt der App nur dieses Gerät frei. |
 | `hdd_idle_minutes` | Spindown nach x Minuten (0 = aus). Viele USB-Adapter ignorieren das. |
-| `maintenance_time` | Uhrzeit der täglichen Wartung (`HH:MM`) |
+| `maintenance_time` | Uhrzeit der täglichen Wartung (`HH:MM`). |
 
-## Clients
+Der **Schutzmodus** kann an bleiben.
 
-Jeder Eintrag unter `clients` hat eigene Zugangs- und Wartungseinstellungen.
+## Oberfläche
 
-**Zugang**
+### Übersicht
 
-| Feld | Bedeutung |
+- Platte: eingehängt, Belegung, SMART-Zustand, Temperatur, letzte Wartung.
+- Je Client: **letztes Backup** (Zeitpunkt des neuesten Archivs), Anzahl
+  Archive, belegter Platz, Ergebnis der letzten Wartung, ob das Backup
+  **überfällig** ist.
+- Buttons „Wartung jetzt“ und „Prüfung jetzt“, auch je Client.
+
+### Clients
+
+**Client hinzufügen**: Name, Public-Key und Aufbewahrung wählen. Danach
+zeigt die App einen fertigen Block zum Kopieren für den Client: Host-Key
+für `known_hosts`, `BORG_RSH`, `BORG_REPO`, `borg init`, `borg create`.
+
+| Einstellung | Bedeutung |
 |---|---|
-| `name` | Name = Repo-Verzeichnis (`a-z`, `0-9`, `-`, `_`) |
-| `public_key` | SSH-Public-Key, einzeilig, ohne eigene Optionen |
-| `append_only` | `true` empfohlen: Der Client kann nichts endgültig löschen |
-| `storage_quota` | Optional, z. B. `2T` |
-| `allowed_from` | Optional, erlaubte Quell-IPs/Netze, z. B. `10.8.0.2` |
-| `passphrase` | Nur bei verschlüsseltem Repo, wenn die App prunen oder `check_data` machen soll |
+| Nur hinzufügen | append-only: Der Client kann nichts endgültig löschen, auch nicht bei einem Angriff. Empfohlen. |
+| Aufbewahrung | **Standard** (7 Tage, 4 Wochen, 12 Monate), **Lang** (14 Tage, 8 Wochen, 24 Monate, 5 Jahre), **Client räumt selbst auf** (die App löscht nie) oder **Eigene Regeln**. |
+| Prüfung | Wochentag oder täglich für `borg check`. |
+| Überfällig nach | Nach so vielen Stunden ohne neues Archiv meldet die App „überfällig“ (0 = nie). |
+| Erweitert | Speicherlimit, erlaubte Quelladressen, Archiv-Filter fürs Aufräumen, compact, vollständige Prüfung (`--verify-data`), Passphrase für verschlüsselte Repos. |
 
-**Wartung**
-
-| Feld | Standard | Bedeutung |
-|---|---|---|
-| `prune` | – (Pflicht) | `true`: alte Archive nach den `keep_*`-Regeln löschen |
-| `keep_within` | – | Alles behalten, was jünger ist, z. B. `7d`, `48H`, `3m` |
-| `keep_hourly` … `keep_yearly` | – | Anzahl zu behaltender Archive je Zeitraum |
-| `prune_glob` | – | Nur Archive mit passendem Namen prunen, z. B. `nextcloud-*` |
-| `compact` | `true` | Freigewordenen Platz zurückgeben (nach prune nötig) |
-| `check` | `never` | `daily` oder Wochentag (`mon` … `sun`) für `borg check` |
-| `check_data` | `false` | `true`: `--verify-data` (liest alle Daten, langsam, braucht Schlüssel) statt `--repository-only` |
-
-Ist `prune: true`, aber keine `keep_*`-Regel gesetzt, wird **nicht**
-gepruned (das würde alle Archive löschen). Die Wartung meldet dann einen Fehler.
-
-Beispiel:
-
-```yaml
-disk: /dev/disk/by-id/usb-WD_Elements_25A3_XXXXXXXX-0:0
-filesystem: ext4
-label: borgbackup
-format_erase: false
-format_confirm: ""
-hdd_idle_minutes: 30
-maintenance_time: "05:00"
-clients:
-  - name: seoka
-    public_key: ssh-ed25519 AAAA… root@server
-    append_only: true
-    storage_quota: 3T
-    allowed_from: 10.8.0.2
-    prune: true
-    keep_daily: 7
-    keep_weekly: 8
-    keep_monthly: 24
-    check: sun
-  - name: laptop
-    public_key: ssh-ed25519 AAAA… martin@laptop
-    append_only: false
-    prune: false
-    check: never
-```
-
-## Client einrichten
-
-Auf dem Rechner, der sichern soll:
+Jeder Client braucht einen **eigenen** Schlüssel. Schlüssel erzeugen auf dem Client:
 
 ```sh
 ssh-keygen -t ed25519 -N '' -f ~/.ssh/borg_ha
-cat ~/.ssh/borg_ha.pub            # in public_key eintragen, App neu starten
-
-export BORG_RSH='ssh -i ~/.ssh/borg_ha -p 2222'
-export BORG_REPO='ssh://borg@<ha-adresse>:2222/backup-disk/repos/seoka'
-
-borg init --encryption=none        # einmalig
-borg create --stats --compression zstd ::'{hostname}-{now}' /pfad/zu/daten
+cat ~/.ssh/borg_ha.pub
 ```
 
-Den Host-Key-Fingerprint zeigt das App-Log beim Start. Beim ersten
-Verbinden damit vergleichen.
+**Zugang entfernen** sperrt den Client aus. Seine Backups bleiben auf der Platte.
 
-## Sensoren
+„Nur hinzufügen“ zusammen mit „Client räumt selbst auf“ ergibt ein
+unbegrenzt wachsendes Repo, weil der Client dann nichts löschen kann. Die
+Oberfläche weist darauf hin.
 
-- `sensor.borg_server_disk_free`: freier Platz in GiB, Attribute mit Gesamt und belegt
-- `sensor.borg_server_maintenance`: `ok` oder `fehler`, Attribute je Repo inkl. ausgeführter Schritte
-- `sensor.borg_server_<name>_last_write`: letzter Schreibvorgang im Repo, Größe als Attribut
+Ist ein Repo verschlüsselt, braucht die App die Passphrase, um Archive zu
+lesen (letztes Backup) und aufzuräumen. Ohne Passphrase zeigt sie den
+letzten Schreibzeitpunkt und räumt nicht auf.
 
-Nach einem Neustart von Home Assistant fehlen die Sensoren bis zur
-nächsten Meldung (max. 10 Minuten). `last_write` zeigt den letzten Commit
-im Repo, nicht zwingend ein erfolgreiches Archiv.
+### Platte
+
+- Alle Platten mit Größe, Anschluss, Dateisystem, Belegung und obersten
+  Ordnern. Inhalte werden **nur lesend** geprüft (ohne Journal-Replay).
+- Die **Systemplatte** von Home Assistant wird erkannt und nie verändert.
+- Andere Platten als die gewählte sind nicht zugänglich und erscheinen
+  nur kurz unter „Weitere Platten“.
+
+**Löschen und formatieren** (nur die gewählte, ganze Platte):
+Dateisystem (ext4, xfs, btrfs) und Label wählen, zur Bestätigung den
+Gerätenamen (z. B. `sdb`) eintippen. Die App löscht alle Partitionen und
+Signaturen, nullt Anfang und Ende der Platte, legt das Dateisystem direkt
+auf die ganze Platte (ohne Partitionstabelle) und hängt sie ein. Dafür
+reicht der Zugriff auf das ausgewählte Gerät, auch im Schutzmodus.
+
+Ist der Inhalt einer Partition nicht lesbar (Schutzmodus), muss das
+Löschen ohne Inhaltsprüfung zusätzlich angehakt werden.
+
+### Einstellungen
+
+**Adresse für Clients**: Hostname oder IP, unter der Clients den Server
+erreichen (z. B. die VPN-Adresse). Leer = erste erkannte Adresse des HA-Hosts.
+
+## Home Assistant
+
+Mit einem MQTT-Broker (z. B. Mosquitto) legt die App per Discovery Geräte an:
+
+- **Borg Server**: freier Platz, Belegung, Platte eingehängt, SMART,
+  Plattentemperatur, Plattenproblem, letzte Wartung, Buttons „Wartung
+  starten“ und „Prüfung starten“.
+- **Borg &lt;client&gt;** je Client: letztes Backup, Archive, Größe, Wartung,
+  **Backup überfällig**, Repo-Fehler.
+
+Beispiel-Automation: Benachrichtigen, wenn `binary_sensor.borg_seoka_overdue`
+auf „Problem“ springt.
 
 ## Wichtig zu append-only
 
-Mit `append_only: true` kann ein kompromittierter Client Archive zwar
-scheinbar löschen, die Daten bleiben aber erhalten. **Die lokale Wartung
-(`prune`/`compact`) macht solche Löschungen jedoch endgültig.** Wer einen
+Mit „Nur hinzufügen“ kann ein kompromittierter Client Archive zwar
+scheinbar löschen, die Daten bleiben aber erhalten. **Die Wartung der App
+(prune/compact) macht solche Löschungen jedoch endgültig.** Wer einen
 Angriff vermutet: App stoppen und das Repo nach der Borg-Doku
 („append-only mode“) auf eine frühere Transaktion zurücksetzen.
 
 ## Netzwerk
 
-Der Port (Standard 2222) gehört nicht ins Internet. Externe Clients
-verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden per
-`allowed_from` auf ihre VPN-Adresse beschränkt.
+Der SSH-Port (Standard 2222) gehört nicht ins Internet. Externe Clients
+verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
+„Erlaubte Adressen“ auf ihre VPN-Adresse beschränkt.
 
 ## Grenzen
 
-- Die Platte muss beim Start der App angeschlossen sein. Nach dem Umstecken App neu starten.
-- Wählst du `/dev/sdX` statt eines `by-id`-Eintrags, kann sich der Name nach
-  einem Neustart ändern. `by-id` ist stabil.
-- Sicherung der Home-Assistant-Backups selbst ist (noch) nicht Teil der App.
+- Die Platte muss beim Start der App angeschlossen sein. Nach dem
+  Umstecken die App neu starten.
+- Clients und Einstellungen liegen im Datenordner der App und sind in
+  ihren Home-Assistant-Backups enthalten.

@@ -1,0 +1,391 @@
+"use strict";
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+async function api(path, method = "GET", body) {
+  const opt = { method, headers: { "X-Requested-With": "borg-ui" } };
+  if (body !== undefined) {
+    opt.headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(body);
+  }
+  const r = await fetch("api/" + path, opt);   // relativ: funktioniert hinter dem Ingress-Pfad
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `Fehler ${r.status}`);
+  return data;
+}
+
+function size(b) {
+  if (b == null) return "–";
+  const u = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let i = 0;
+  while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+  return `${b.toFixed(i >= 3 ? 1 : 0)} ${u[i]}`;
+}
+
+function ago(iso) {
+  if (!iso) return "noch nie";
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (s < 90) return "gerade eben";
+  if (s < 5400) return `vor ${Math.round(s / 60)} min`;
+  if (s < 172800) return `vor ${Math.round(s / 3600)} h`;
+  return `vor ${Math.round(s / 86400)} Tagen`;
+}
+
+function when(iso) {
+  return iso ? new Date(iso).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }) : "–";
+}
+
+const CHECK = { never: "nie", daily: "täglich", mon: "montags", tue: "dienstags", wed: "mittwochs", thu: "donnerstags", fri: "freitags", sat: "samstags", sun: "sonntags" };
+const RETENTION = { standard: "Standard", lang: "Lang", client: "Client räumt selbst auf", custom: "Eigene Regeln" };
+
+function badge(text, cls) { return `<span class="badge ${cls || ""}">${esc(text)}</span>`; }
+
+async function copyText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text; document.body.appendChild(ta); ta.select();
+    document.execCommand("copy"); ta.remove();
+  }
+  const old = btn.textContent; btn.textContent = "Kopiert"; setTimeout(() => (btn.textContent = old), 1500);
+}
+
+// Tabs -----------------------------------------------------------------
+let current = "overview";
+document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.tab)));
+function show(tab) {
+  current = tab;
+  if (location.hash !== "#" + tab) history.replaceState(null, "", "#" + tab);
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("hidden", s.id !== "tab-" + tab));
+  if (tab === "disk") loadDisks();
+  load().then(() => { if (tab === "settings") loadSettings(); });
+}
+
+// Übersicht ------------------------------------------------------------
+let state = null;
+
+async function load() {
+  try {
+    state = await api("state");
+    renderBanner(); renderServer(); renderRepos(); renderJobs(); renderClients();
+  } catch (e) {
+    $("#banner").textContent = "Keine Verbindung zur App: " + e.message;
+    $("#banner").classList.remove("hidden");
+  }
+}
+
+function renderBanner() {
+  const s = state.server;
+  const b = $("#banner");
+  if (!s.mounted) {
+    b.innerHTML = `Platte nicht eingehängt: ${esc(s.disk_error || "unbekannt")}. Backups sind gerade nicht möglich.`;
+    b.classList.remove("hidden");
+  } else b.classList.add("hidden");
+}
+
+function renderServer() {
+  const s = state.server;
+  const u = s.usage;
+  const pct = u ? Math.round((100 * u.used) / u.total) : 0;
+  const smartCls = { OK: "ok", Warnung: "warn", FEHLER: "bad" }[s.smart] || "";
+  const sm = s.smart_detail || {};
+  $("#server-card").innerHTML = `
+    <div class="row"><h2>Backup-Platte</h2>
+      <span>${s.mounted ? badge("eingehängt", "ok") : badge("nicht eingehängt", "bad")}
+      ${s.sshd ? badge("SSH läuft", "ok") : badge("SSH aus", "bad")}</span></div>
+    ${u ? `<div class="bar ${pct > 85 ? "high" : ""}"><div style="width:${pct}%"></div></div>
+    <div class="row muted"><span>${size(u.used)} belegt</span><span>${size(u.free)} frei von ${size(u.total)}</span></div>` : ""}
+    <div class="kv">
+      <div><span>SMART</span><b>${badge(s.smart || "unbekannt", smartCls)}${sm.sleeping ? " (schläft)" : ""}</b></div>
+      <div><span>Temperatur</span><b>${s.temperature != null ? s.temperature + " °C" : "–"}</b></div>
+      <div><span>Letzte Wartung</span><b>${when(s.last_maintenance)}</b></div>
+      <div><span>Nächste Wartung</span><b>täglich ${esc(state.maintenance_time)}</b></div>
+    </div>`;
+}
+
+function renderRepos() {
+  const list = $("#repo-list");
+  if (!state.clients.length) {
+    list.innerHTML = `<div class="card"><h2>Noch keine Clients</h2><p class="muted">Unter „Clients“ einen Rechner hinzufügen, der hierher sichern darf.</p>
+      <button onclick="show('clients'); openClientForm()">Client hinzufügen</button></div>`;
+    return;
+  }
+  list.innerHTML = state.clients.map((c) => {
+    const r = state.repos[c.name] || {};
+    const m = r.maintenance || {};
+    let st;
+    if (r.state === "leer") st = badge("wartet auf erstes Backup", "warn");
+    else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
+    else if (r.overdue) st = badge("überfällig", "bad");
+    else st = badge("ok", "ok");
+    const err = r.error || (m.state === "fehler" ? m.message : "");
+    return `<div class="card">
+      <div class="row"><h2>${esc(c.name)}</h2><span>${st}</span></div>
+      <div class="kv">
+        <div><span>Letztes Backup</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
+        <div><span>Archive</span><b>${r.archives ?? 0}</b></div>
+        <div><span>Belegt</span><b>${size(r.size)}</b></div>
+        <div><span>Wartung</span><b>${m.at ? esc(m.state) + ", " + when(m.at) : "noch nicht"}</b></div>
+      </div>
+      ${r.last_archive ? `<small>Letztes Archiv: <code>${esc(r.last_archive)}</code></small>` : ""}
+      ${err ? `<div class="error">${esc(err)}</div>` : ""}
+      <div class="actions">
+        <button class="small ghost" data-run="maintenance" data-name="${esc(c.name)}">Wartung</button>
+        <button class="small ghost" data-run="check" data-name="${esc(c.name)}">Prüfen</button>
+      </div></div>`;
+  }).join("");
+  list.querySelectorAll("[data-run]").forEach((b) =>
+    b.addEventListener("click", () => run(b.dataset.run, b.dataset.name)));
+}
+
+function renderJobs() {
+  const jobs = state.jobs || [];
+  $("#jobs-card").classList.toggle("hidden", !jobs.length);
+  $("#jobs-card").innerHTML = `<h2>Aufgaben</h2>` + jobs.map((j) =>
+    `<div class="job row"><span>${esc(j.label)} · ${when(j.started)}</span>
+      <span>${badge(j.state, j.state === "ok" ? "ok" : j.state === "fehler" ? "bad" : "warn")} ${esc(j.message)}</span></div>`).join("");
+}
+
+async function run(action, name) {
+  try { await api("run", "POST", { action, name }); load(); } catch (e) { alert(e.message); }
+}
+$("#btn-maint").addEventListener("click", () => run("maintenance"));
+$("#btn-check").addEventListener("click", () => run("check"));
+$("#btn-refresh").addEventListener("click", async () => { await api("refresh", "POST", {}); load(); });
+
+// Clients --------------------------------------------------------------
+let editing = null;
+
+function renderClients() {
+  $("#client-list").innerHTML = state.clients.map((c) => `
+    <div class="card">
+      <div class="row"><h2>${esc(c.name)}</h2>
+        <span>${c.append_only ? badge("nur hinzufügen", "ok") : badge("darf löschen", "warn")}</span></div>
+      <div class="kv">
+        <div><span>Aufbewahrung</span><b>${esc(RETENTION[c.retention] || c.retention)}</b></div>
+        <div><span>Prüfung</span><b>${esc(CHECK[c.check] || c.check)}</b></div>
+        <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
+        <div><span>Key</span><b><code>${esc(c.fingerprint)}</code></b></div>
+      </div>
+      <div class="actions">
+        <button class="small" data-setup="${esc(c.name)}">Einrichtung</button>
+        <button class="small ghost" data-edit="${esc(c.name)}">Bearbeiten</button>
+        <button class="small ghost" data-del="${esc(c.name)}">Zugang entfernen</button>
+      </div></div>`).join("");
+  document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openClientForm(b.dataset.edit)));
+  document.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", () => showSetup(b.dataset.setup)));
+  document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteClient(b.dataset.del)));
+}
+
+const form = $("#client-form");
+const F = (n) => form.elements[n];
+
+function openClientForm(name) {
+  editing = name || null;
+  form.reset();
+  $("#client-form-error").classList.add("hidden");
+  $("#setup-card").classList.add("hidden");
+  $("#client-form-title").textContent = editing ? `Client „${editing}“ bearbeiten` : "Client hinzufügen";
+  F("name").disabled = !!editing;
+  if (editing) {
+    const c = state.clients.find((x) => x.name === editing);
+    F("name").value = c.name;
+    form.public_key.value = c.public_key;
+    form.append_only.checked = c.append_only;
+    form.retention.value = c.retention;
+    for (const k of ["hourly", "daily", "weekly", "monthly", "yearly"]) form["keep_" + k].value = (c.keep || {})[k] || "";
+    form.keep_within.value = c.keep_within || "";
+    form.check.value = c.check;
+    form.overdue_hours.value = c.overdue_hours;
+    form.storage_quota.value = c.storage_quota || "";
+    form.allowed_from.value = c.allowed_from || "";
+    form.prune_glob.value = c.prune_glob || "";
+    form.compact.checked = c.compact;
+    form.check_data.checked = c.check_data;
+    form.passphrase.placeholder = c.has_passphrase ? "gesetzt – leer = unverändert" : "keine";
+  }
+  updateRetention();
+  $("#client-form-card").classList.remove("hidden");
+  $("#btn-add-client").classList.add("hidden");
+  $("#client-form-card").scrollIntoView({ behavior: "smooth" });
+}
+
+function closeClientForm() {
+  $("#client-form-card").classList.add("hidden");
+  $("#btn-add-client").classList.remove("hidden");
+}
+
+function updateRetention() {
+  $("#custom-keep").classList.toggle("hidden", form.retention.value !== "custom");
+  $("#retention-warning").classList.toggle("hidden", !(form.append_only.checked && form.retention.value === "client"));
+}
+form.retention.addEventListener("change", updateRetention);
+form.append_only.addEventListener("change", updateRetention);
+$("#btn-add-client").addEventListener("click", () => openClientForm());
+$("#btn-cancel-client").addEventListener("click", closeClientForm);
+
+form.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = form;
+  const keep = {};
+  for (const k of ["hourly", "daily", "weekly", "monthly", "yearly"]) if (f["keep_" + k].value) keep[k] = +f["keep_" + k].value;
+  const body = {
+    name: F("name").value.trim(), public_key: f.public_key.value.trim(), append_only: f.append_only.checked,
+    retention: f.retention.value, keep, keep_within: f.keep_within.value.trim(), check: f.check.value,
+    overdue_hours: +f.overdue_hours.value || 0, storage_quota: f.storage_quota.value.trim(),
+    allowed_from: f.allowed_from.value.trim(), prune_glob: f.prune_glob.value.trim(),
+    compact: f.compact.checked, check_data: f.check_data.checked, passphrase: f.passphrase.value,
+  };
+  try {
+    const c = editing ? await api("clients/" + encodeURIComponent(editing), "POST", body) : await api("clients", "POST", body);
+    closeClientForm();
+    await load();
+    showSetup(c.name, c.setup);
+  } catch (e) {
+    $("#client-form-error").textContent = e.message;
+    $("#client-form-error").classList.remove("hidden");
+  }
+});
+
+async function showSetup(name, setup) {
+  if (!setup) setup = (await api("clients/" + encodeURIComponent(name))).setup;
+  $("#setup-name").textContent = `„${name}“`;
+  $("#setup-script").textContent = setup.script;
+  $("#setup-card").classList.remove("hidden");
+  $("#setup-card").scrollIntoView({ behavior: "smooth" });
+}
+$("#btn-copy-setup").addEventListener("click", (e) => copyText($("#setup-script").textContent, e.target));
+$("#btn-close-setup").addEventListener("click", () => $("#setup-card").classList.add("hidden"));
+
+async function deleteClient(name) {
+  if (!confirm(`Zugang für „${name}“ entfernen?\n\nDer Client kann sich danach nicht mehr verbinden. Die Backups bleiben auf der Platte.`)) return;
+  try { await api("clients/" + encodeURIComponent(name), "DELETE"); load(); } catch (e) { alert(e.message); }
+}
+
+// Platte ---------------------------------------------------------------
+let diskInfo = null;
+
+async function loadDisks() {
+  $("#disk-list").innerHTML = `<div class="muted">Prüfe Platten (nur lesend) …</div>`;
+  try {
+    diskInfo = await api("disks");
+  } catch (e) {
+    $("#disk-list").innerHTML = `<div class="error">${esc(e.message)}</div>`;
+    return;
+  }
+  const shown = diskInfo.disks.filter((d) => d.readable || d.selected);
+  const hidden = diskInfo.disks.filter((d) => !d.readable && !d.selected);
+  $("#disk-list").innerHTML = (shown.map(renderDisk).join("") ||
+    `<div class="card muted">Keine Platten gefunden.</div>`) +
+    (hidden.length ? `<div class="card"><h2>Weitere Platten</h2><p class="muted">Kein Zugriff: Home Assistant gibt nur die in der Konfiguration gewählte Platte frei.</p>` +
+      hidden.map((d) => `<div class="row"><span>${esc(d.model || d.name)}${d.model ? ` <span class="muted">${esc(d.name)}</span>` : ""}</span><span class="muted">${size(d.size)} · ${esc(d.tran || "?")}</span></div>`).join("") + `</div>` : "");
+  const sel = diskInfo.disks.find((d) => d.selected);
+  $("#format-card").classList.toggle("hidden", !sel || sel.system || !sel.readable);
+  if (sel) {
+    $("#fmt-disk").textContent = `${sel.model || sel.name} (${size(sel.size)})`;
+    $("#fmt-name").textContent = sel.name;
+    const unknown = sel.partitions.some((p) => !p.readable);
+    $("#fmt-unchecked-row").classList.toggle("hidden", !unknown);
+    $("#fmt-confirm").value = "";
+    updateFormatButton();
+  }
+}
+
+function contentHtml(c) {
+  if (!c) return "";
+  if (c.error) return `<div class="muted">${esc(c.error)}</div>`;
+  const pct = c.total ? Math.round((100 * c.used) / c.total) : 0;
+  return `<div class="bar ${pct > 85 ? "high" : ""}"><div style="width:${pct}%"></div></div>
+    <div class="row muted"><span>${size(c.used)} belegt (${pct} %)</span><span>${size(c.free)} frei</span></div>
+    <div class="top">${c.count ? esc(c.top.join("  ")) + (c.count > c.top.length ? " …" : "") : "leer"}</div>`;
+}
+
+function renderDisk(d) {
+  const head = `<div class="row"><h2>${esc(d.model || d.name)}${d.model ? ` <span class="muted">${esc(d.name)}</span>` : ""}</h2>
+    <span>${d.selected ? badge("ausgewählt", "ok") : ""} ${d.system ? badge("Systemplatte", "warn") : ""}</span></div>
+    <div class="muted">${size(d.size)} · ${esc(d.tran || "?")}${d.serial ? " · " + esc(d.serial) : ""}</div>`;
+  if (d.system) return `<div class="card">${head}<p class="muted">Home Assistant läuft auf dieser Platte. Sie wird nie verändert.</p></div>`;
+  if (!d.readable) return `<div class="card">${head}<p class="muted">Kein Zugriff. Home Assistant gibt nur die in der Konfiguration ausgewählte Platte frei.</p></div>`;
+  let body = "";
+  if (d.fs) body += `<div class="part"><b>${esc(d.fs.type)}</b> direkt auf der Platte${d.fs.label ? ", Label " + esc(d.fs.label) : ""}
+      ${d.fs.content && d.fs.content.in_use ? badge("in Benutzung", "ok") : ""}${contentHtml(d.fs.content)}</div>`;
+  for (const p of d.partitions) {
+    body += `<div class="part"><div class="row"><b>${esc(p.name)}</b><span class="muted">${size(p.size)}</span></div>`;
+    if (!p.readable) body += `<div class="muted">nicht lesbar, Inhalt unbekannt${p.gpt_name ? " (Name in der Tabelle: " + esc(p.gpt_name) + ")" : ""}</div>`;
+    else body += `<div>${esc(p.fs || "kein Dateisystem")}${p.label ? ", Label " + esc(p.label) : ""}</div>${contentHtml(p.content)}`;
+    body += `</div>`;
+  }
+  if (!d.fs && !d.partitions.length) body = `<p class="muted">Leer: keine Partitionen, kein Dateisystem.</p>`;
+  return `<div class="card">${head}${body}</div>`;
+}
+
+function updateFormatButton() {
+  const sel = diskInfo && diskInfo.disks.find((d) => d.selected);
+  const unknown = sel && sel.partitions.some((p) => !p.readable);
+  $("#btn-format").disabled = !sel || $("#fmt-confirm").value.trim() !== sel.name || (unknown && !$("#fmt-unchecked").checked);
+}
+$("#fmt-confirm").addEventListener("input", updateFormatButton);
+$("#fmt-unchecked").addEventListener("change", updateFormatButton);
+
+$("#btn-format").addEventListener("click", async () => {
+  $("#fmt-error").classList.add("hidden");
+  try {
+    const job = await api("format", "POST", {
+      confirm: $("#fmt-confirm").value.trim(), filesystem: $("#fmt-fs").value,
+      label: $("#fmt-label").value.trim(), unchecked: $("#fmt-unchecked").checked,
+    });
+    $("#btn-format").disabled = true;
+    $("#disk-list").innerHTML = `<div class="card">Formatiere … das kann einige Minuten dauern.</div>`;
+    waitJob(job.id, () => { loadDisks(); load(); });
+  } catch (e) {
+    $("#fmt-error").textContent = e.message;
+    $("#fmt-error").classList.remove("hidden");
+  }
+});
+
+async function waitJob(id, done) {
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const s = await api("state").catch(() => null);
+    const j = s && s.jobs.find((x) => x.id === id);
+    if (j && j.state !== "läuft") {
+      if (j.state === "fehler") alert("Fehler: " + j.message);
+      return done(j);
+    }
+  }
+}
+
+// Einstellungen --------------------------------------------------------
+const sform = $("#settings-form");
+async function loadSettings() {
+  const s = await api("settings");
+  sform.client_host.value = s.client_host || "";
+  sform.client_host.placeholder = (s.detected_hosts || [])[0] || "automatisch";
+  $("#detected-hosts").textContent = s.detected_hosts && s.detected_hosts.length
+    ? "Erkannt: " + s.detected_hosts.join(", ") + ". Leer lassen für die erste." : "";
+  if (state) {
+    $("#server-info").innerHTML = `
+      <dt>Version</dt><dd>${esc(state.version)}</dd>
+      <dt>SSH-Port</dt><dd>${esc(state.port)}</dd>
+      <dt>Host-Key</dt><dd><code>${esc(state.host_key)}</code></dd>
+      <dt>Platte</dt><dd><code>${esc(state.disk_value || "keine")}</code></dd>
+      <dt>Wartung</dt><dd>täglich ${esc(state.maintenance_time)} (App-Konfiguration)</dd>`;
+  }
+}
+sform.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  try {
+    await api("settings", "POST", { client_host: sform.client_host.value.trim() });
+    $("#settings-error").classList.add("hidden");
+    loadSettings();
+  } catch (e) {
+    $("#settings-error").textContent = e.message;
+    $("#settings-error").classList.remove("hidden");
+  }
+});
+
+show(["overview", "clients", "disk", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
+setInterval(() => { if (current === "overview") load(); }, 15000);
