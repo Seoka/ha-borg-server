@@ -51,6 +51,14 @@ inspect_disk() {
     local disk="$1" info parts
     info="$(lsblk -J -d -b -p -o NAME,SIZE,TRAN,MODEL,SERIAL "$disk" | jq -c '.blockdevices[0]')"
     log "Platte $disk: $(jq -r '"\(.model // "?") \(.serial // "")"' <<<"$info"), $(human "$(jq -r '.size' <<<"$info")"), Anschluss $(jq -r '.tran // "?"' <<<"$info")"
+    if ! can_read "$disk"; then
+        log "    NICHT LESBAR (kein Zugriff, nicht ausgewählt oder Schutzmodus), Inhalt unbekannt"
+        return 0
+    fi
+    if sgdisk -p "$disk" 2>/dev/null | awk '/^Number/{f=1;next} f' | grep -q .; then
+        sgdisk -p "$disk" 2>/dev/null | awk '/^Number/{f=1;next} f {printf "    Partitionstabelle: Nr %s, Start %s, Ende %s, Typ %s, Name %s\n", $1, $2, $3, $6, $7}' \
+            | while IFS= read -r l; do log "$l"; done
+    fi
 
     # Dateisystem direkt auf der Platte?
     local fs
@@ -68,6 +76,10 @@ inspect_disk() {
     fi
     while read -r part size; do
         ensure_node "$part" || true
+        if ! can_read "$part"; then
+            log "    $part: $(human "$size"), NICHT LESBAR (kein Zugriff), Inhalt unbekannt"
+            continue
+        fi
         fs="$(blkid -o value -s TYPE "$part" 2>/dev/null || true)"
         log "    $part: $(human "$size"), ${fs:-kein Dateisystem}, Label '$(blkid -o value -s LABEL "$part" 2>/dev/null)'"
         [[ -n "$fs" ]] && inspect_fs "$part" "$fs"
@@ -78,6 +90,10 @@ case "${1:-all}" in
     all)
         found=0
         while read -r disk; do
+            if ! can_read "$disk"; then
+                log "Platte $disk: nicht lesbar (nicht ausgewählt oder Schutzmodus), übersprungen."
+                continue
+            fi
             if is_system_disk "$disk"; then
                 log "Platte $disk ist die Home-Assistant-Systemplatte, übersprungen."
                 continue

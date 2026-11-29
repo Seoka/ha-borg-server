@@ -32,7 +32,11 @@ mount_source() {
     if [[ -n "$(blkid -o value -s TYPE "$dev" 2>/dev/null || true)" ]]; then
         echo "$dev"; return 0
     fi
-    parts="$(lsblk -lnpo NAME,TYPE,FSTYPE "$dev" | awk '$2=="part" && $3!="" {print $1}')"
+    local bad
+    bad="$(unreadable_parts "$dev")"
+    [[ -z "$bad" ]] || die "Partitionen von $dev nicht lesbar ($(tr "\n" " " <<<"$bad")). $PROTECTION_HINT"
+    parts="$(lsblk -lnpo NAME,TYPE "$dev" | awk '$2=="part" {print $1}' | while read -r p; do
+        [[ -n "$(blkid -o value -s TYPE "$p" 2>/dev/null)" ]] && echo "$p"; done)"
     n="$(grep -c . <<<"$parts" || true)"
     (( n == 1 )) || die "Auf $dev gibt es $n Partitionen mit Dateisystem. Bitte die gewünschte Partition auswählen oder die Platte formatieren."
     echo "$parts"
@@ -46,6 +50,7 @@ format_disk() {
     local dev info child_info part uuid serial
 
     [[ "$confirm" == "ERASE" ]] || die "Zum Löschen muss im Feld 'Bestätigung' genau ERASE stehen."
+    local bad
     dev="$(selected_device "$value")"
     [[ "$(dev_type "$dev")" == "part" ]] \
         && die "$dev ist eine Partition. Zum Löschen und Formatieren die ganze Platte auswählen."
@@ -53,7 +58,11 @@ format_disk() {
     info="$(lsblk -J -d -p -o NAME,TYPE,TRAN,SERIAL,SIZE,MODEL "$dev" | jq -c '.blockdevices[0]')" \
         || die "$dev lässt sich nicht lesen."
     [[ "$(dev_type "$dev")" == "disk" ]] || die "$dev ist keine Platte."
+    can_read "$dev" || die "$dev ist nicht lesbar. $PROTECTION_HINT"
     is_system_disk "$dev" && die "$dev ist die Home-Assistant-Systemplatte. Abbruch."
+    # Nie löschen, wenn der bisherige Inhalt nicht geprüft werden konnte
+    bad="$(unreadable_parts "$dev")"
+    [[ -z "$bad" ]] || die "Partitionen nicht lesbar ($(tr "\n" " " <<<"$bad")), Inhalt unbekannt. Es wird NICHT gelöscht. $PROTECTION_HINT"
     serial="$(jq -r '.serial // ""' <<<"$info")"
 
     child_info="$(lsblk -J -p -o NAME,LABEL,UUID,MOUNTPOINTS "$dev")"
@@ -74,7 +83,7 @@ format_disk() {
 
     log "LÖSCHE $dev ($(jq -r '"\(.size) \(.model // "") SERIAL \(.serial // "-")"' <<<"$info")) ..."
     while IFS= read -r p; do
-        if [[ "$p" != "$dev" ]]; then wipefs -a -q "$p" 2>/dev/null || true; fi
+        if [[ "$p" != "$dev" ]]; then wipefs -a -q "$p" || die "wipefs auf $p fehlgeschlagen."; fi
     done < <(lsblk -lnpo NAME "$dev")
     wipefs -a -q "$dev"
     sgdisk --zap-all "$dev" >/dev/null
@@ -109,9 +118,11 @@ mount_disk() {
     local value="$1" extra_opts="$2" sel src fstype rc opts
 
     sel="$(selected_device "$value")"
+    can_read "$sel" || die "$sel ist nicht lesbar. $PROTECTION_HINT"
     is_system_disk "$(parent_disk "$sel")" && die "$sel liegt auf der Home-Assistant-Systemplatte. Bitte die Backup-Platte wählen."
     src="$(mount_source "$sel")"
     ensure_node "$src" || die "Gerätedatei $src fehlt."
+    can_read "$src" || die "$src ist nicht lesbar. $PROTECTION_HINT"
     fstype="$(blkid -o value -s TYPE "$src" 2>/dev/null || true)"
     [[ -n "$fstype" ]] || die "Auf $src ist kein Dateisystem. Platte formatieren (siehe Doku)."
 
