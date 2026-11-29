@@ -16,7 +16,7 @@ configuration:
     description: WIPES ALL DATA on the selected disk at next start. Switches itself off afterwards.
   format_confirm:
     name: Confirmation
-    description: Type exactly ERASE, otherwise nothing is wiped.
+    description: Type exactly ERASE, otherwise nothing is wiped. If the content is unreadable (protection mode), ERASE UNGEPRUEFT.
   hdd_idle_minutes:
     name: Spindown (minutes)
     description: 0 = off. Not supported by every USB bridge.

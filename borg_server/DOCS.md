@@ -17,14 +17,17 @@ BorgBackup-Ziel. Andere Rechner (z. B. ein Server) sichern per SSH mit
    (prune, compact, check), so wie beim Client eingestellt.
 4. Alle 10 Minuten werden Sensoren in Home Assistant gesetzt.
 
-## Schutzmodus ausschalten
+## Schutzmodus
 
-Die App braucht Zugriff auf die Platte **und ihre Partitionen**. Im
-Schutzmodus gibt Home Assistant nur das ausgewählte Gerät frei, nicht
-dessen Partitionen. Daher auf der App-Seite (Reiter Info) den
-**Schutzmodus ausschalten**. Ist er an, kann die App Partitionen weder
-anzeigen noch einhängen und **löscht nichts**, sie bricht mit einem
-Hinweis ab.
+Im Schutzmodus gibt Home Assistant nur das ausgewählte Gerät frei, nicht
+dessen Partitionen. Die App formatiert deshalb **direkt die ganze Platte**
+(ohne Partitionstabelle); dafür reicht das ausgewählte Gerät, der
+Schutzmodus kann an bleiben.
+
+Vorhandene Partitionen kann die App im Schutzmodus nicht lesen. Ihr Inhalt
+gilt dann als unbekannt und die App löscht nur mit der Bestätigung
+`ERASE UNGEPRUEFT`. Wer den Inhalt vorher sehen oder eine bestehende
+Partition einhängen will, schaltet den Schutzmodus für diese App aus.
 
 ## Platte
 
@@ -59,14 +62,15 @@ festen Optionen `noatime,nodev,nosuid,noexec`, z. B. `compress=zstd` für btrfs.
 4. In **Bestätigung** genau `ERASE` eintragen.
 5. Speichern und die App starten.
 
-Die App löscht alle Partitionen und Signaturen, legt eine GPT-Tabelle mit
-einer Partition im gewählten Dateisystem an, hängt sie ein und läuft
-normal weiter. Danach schaltet sie **Löschen und formatieren** in ihrer
+Die App löscht alle Partitionen und Signaturen, nullt Anfang und Ende der
+Platte, legt das gewählte Dateisystem direkt auf die ganze Platte (ohne
+Partitionstabelle), hängt sie ein und läuft normal weiter. Danach schaltet sie **Löschen und formatieren** in ihrer
 Konfiguration selbst aus und leert die Bestätigung.
 
 Sicherungen:
 
-- Ohne `ERASE` in der Bestätigung passiert nichts.
+- Ohne `ERASE` in der Bestätigung passiert nichts. Ist der Inhalt nicht
+  lesbar (Schutzmodus), braucht es `ERASE UNGEPRUEFT`.
 - Nur ganze Platten. Ist eine Partition gewählt, bricht die App ab.
 - Die **Systemplatte** von Home Assistant (Partitionen `hassos-*`) wird
   weder formatiert noch eingehängt.

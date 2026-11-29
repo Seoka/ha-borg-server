@@ -106,7 +106,8 @@ for fs in $FILESYSTEMS; do
     start
     [[ "$(logs)" == *"Platte formatiert"* ]] || fail "$fs: nicht formatiert"
     running || fail "$fs: nach dem Formatieren nicht weitergelaufen"
-    part="${loop}p1"
+    part="$loop"
+    [[ "$(lsblk -lnpo NAME,TYPE "$loop" | awk '$2=="part"' | wc -l)" == "0" ]] || fail "$fs: Partitionstabelle übrig"
     [[ "$(blkid -o value -s TYPE "$part")" == "$fs" ]] || fail "$fs: falsches Dateisystem"
     [[ "$(blkid -o value -s LABEL "$part")" == "borgbackup" ]] || fail "$fs: Label falsch"
     docker exec "$name" sh -c "mountpoint -q /backup-disk && echo $fs > /backup-disk/marker"
@@ -115,10 +116,14 @@ for fs in $FILESYSTEMS; do
     start
     [[ "$(logs)" == *"NICHT erneut gelöscht"* ]] || fail "$fs: Schutz gegen zweites Löschen fehlt"
     [[ "$(docker exec "$name" cat /backup-disk/marker)" == "$fs" ]] || fail "$fs: Daten nach Neustart weg"
-    pass "$fs: gelöscht, formatiert, eingehängt; Neustart mit erase=true löscht nicht erneut"
+    pass "$fs: gelöscht, direkt auf der Platte formatiert, eingehängt; Neustart löscht nicht erneut"
 done
 
 # 5. Partition direkt gewählt: einhängen ja, formatieren nein
+docker rm -f "$name" >/dev/null 2>&1 || true
+docker run --rm --privileged -v /dev:/dev --entrypoint sh "$TAG" -c "wipefs -aq $loop; sgdisk -n 1:0:0 $loop >/dev/null"
+partx -a "$loop" 2>/dev/null || partx -u "$loop" 2>/dev/null || true
+mkfs.ext4 -q -L teil "${loop}p1"
 opts "${loop}p1" ext4 false ""
 start
 running || fail "Partition nicht eingehängt"

@@ -16,7 +16,7 @@ configuration:
     description: LÖSCHT ALLE DATEN auf der gewählten Platte beim nächsten Start. Schaltet sich danach selbst aus.
   format_confirm:
     name: Bestätigung
-    description: Genau ERASE eintragen, sonst wird nicht gelöscht.
+    description: Genau ERASE eintragen, sonst wird nicht gelöscht. Ist der Inhalt nicht lesbar (Schutzmodus), ERASE UNGEPRUEFT.
   hdd_idle_minutes:
     name: Spindown (Minuten)
     description: 0 = aus. Wird nicht von jedem USB-Adapter unterstützt.
