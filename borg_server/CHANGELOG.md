@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.3
+
+- Formatieren legt das Dateisystem **direkt auf die ganze Platte**, ohne
+  Partitionstabelle. Anfang und Ende der Platte werden genullt (alte
+  Tabellen und Boot-Sektoren). So reicht der Zugriff auf das ausgewählte
+  Gerät, und Formatieren und Einhängen funktionieren auch im Schutzmodus.
+- Sind Partitionen nicht lesbar (Inhalt unbekannt), wird nur mit der
+  Bestätigung `ERASE UNGEPRUEFT` gelöscht.
+
 ## 0.4.2
 
 Sicherheitsfix. Bitte sofort aktualisieren.

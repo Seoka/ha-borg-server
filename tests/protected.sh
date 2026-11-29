@@ -37,9 +37,9 @@ hash() { sha256sum "$1" | cut -d' ' -f1; }
 h_disk="$(hash "$work/disk.img")"; h_sys="$(hash "$work/sys.img")"
 
 mkdir -p "$work/data"
-run() {   # run <gerät> : nur dieses Gerät freigeben, wie der Supervisor im Schutzmodus
-    jq -n --arg d "$1" '{disk: $d, filesystem: "ext4", label: "borgbackup",
-        format_erase: true, format_confirm: "ERASE", hdd_idle_minutes: 0,
+run() {   # run <gerät> [bestätigung] : nur dieses Gerät freigeben, wie der Supervisor im Schutzmodus
+    jq -n --arg d "$1" --arg c "${2:-ERASE}" '{disk: $d, filesystem: "ext4", label: "borgbackup",
+        format_erase: true, format_confirm: $c, hdd_idle_minutes: 0,
         maintenance_time: "05:00", clients: []}' >"$work/data/options.json"
     docker rm -f "$name" >/dev/null 2>&1 || true
     docker run -d --name "$name" --cap-add SYS_ADMIN --cap-add SYS_RAWIO \
@@ -61,5 +61,13 @@ run "$sysloop"
 [[ "$(logs)" == *"Systemplatte"* ]] || fail "Systemplatte im Schutzmodus nicht erkannt"
 [[ "$(hash "$work/sys.img")" == "$h_sys" ]] || fail "Systemplatte wurde verändert"
 pass "Schutzmodus: Systemplatte über GPT-Namen erkannt, nichts gelöscht"
+
+run "$loop" "ERASE UNGEPRUEFT"
+for _ in $(seq 1 30); do [[ "$(logs)" == *"sshd läuft"* ]] && break; sleep 1; done
+[[ "$(logs)" == *"ausdrücklich bestätigt"* ]] || fail "Bestätigung für ungeprüftes Löschen nicht geloggt"
+[[ "$(blkid -o value -s TYPE "$loop")" == "ext4" && "$(blkid -o value -s LABEL "$loop")" == "borgbackup" ]] \
+    || fail "nicht direkt auf der Platte formatiert"
+[[ "$(logs)" == *"sshd läuft"* ]] || fail "im Schutzmodus nach dem Formatieren nicht eingehängt"
+pass "Schutzmodus + 'ERASE UNGEPRUEFT': ext4 auf ganzer Platte, eingehängt, sshd läuft"
 
 echo "Alle Schutzmodus-Tests bestanden."

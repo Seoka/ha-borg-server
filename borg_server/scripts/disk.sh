@@ -42,15 +42,14 @@ mount_source() {
     echo "$parts"
 }
 
-part_of() { [[ "$1" =~ [0-9]$ ]] && echo "${1}p1" || echo "${1}1"; }
-
 # Löschen + formatieren der Platte, zu der die Auswahl gehört.
 format_disk() {
     local value="$1" confirm="$2" fs="$3" label="$4"
     local dev info child_info part uuid serial
 
-    [[ "$confirm" == "ERASE" ]] || die "Zum Löschen muss im Feld 'Bestätigung' genau ERASE stehen."
-    local bad
+    [[ "$confirm" == "ERASE" || "$confirm" == "ERASE UNGEPRUEFT" ]] \
+        || die "Zum Löschen muss im Feld 'Bestätigung' genau ERASE stehen."
+    local bad size
     dev="$(selected_device "$value")"
     [[ "$(dev_type "$dev")" == "part" ]] \
         && die "$dev ist eine Partition. Zum Löschen und Formatieren die ganze Platte auswählen."
@@ -60,9 +59,13 @@ format_disk() {
     [[ "$(dev_type "$dev")" == "disk" ]] || die "$dev ist keine Platte."
     can_read "$dev" || die "$dev ist nicht lesbar. $PROTECTION_HINT"
     is_system_disk "$dev" && die "$dev ist die Home-Assistant-Systemplatte. Abbruch."
-    # Nie löschen, wenn der bisherige Inhalt nicht geprüft werden konnte
+    # Nicht lesbare Partitionen (Schutzmodus): Inhalt unbekannt. Nur mit
+    # ausdrücklicher Bestätigung "ERASE UNGEPRUEFT" löschen.
     bad="$(unreadable_parts "$dev")"
-    [[ -z "$bad" ]] || die "Partitionen nicht lesbar ($(tr "\n" " " <<<"$bad")), Inhalt unbekannt. Es wird NICHT gelöscht. $PROTECTION_HINT"
+    if [[ -n "$bad" && "$confirm" != "ERASE UNGEPRUEFT" ]]; then
+        die "Partitionen nicht lesbar ($(tr "\n" " " <<<"$bad")), Inhalt unbekannt. Es wird NICHT gelöscht. Zum Löschen trotzdem 'ERASE UNGEPRUEFT' als Bestätigung eintragen. $PROTECTION_HINT"
+    fi
+    [[ -n "$bad" ]] && warn "Partitionen nicht lesbar ($(tr "\n" " " <<<"$bad")), Löschen ohne Inhaltsprüfung ausdrücklich bestätigt."
     serial="$(jq -r '.serial // ""' <<<"$info")"
 
     child_info="$(lsblk -J -p -o NAME,LABEL,UUID,MOUNTPOINTS "$dev")"
@@ -74,7 +77,8 @@ format_disk() {
     # fehlgeschlagen ist: dieselbe Platte wurde schon von uns formatiert.
     if [[ -f "$MARKER" ]]; then
         uuid="$(jq -r '.uuid' "$MARKER")"
-        if jq -e --arg u "$uuid" '[.. | objects | select(.uuid? == $u)] | length > 0' <<<"$child_info" >/dev/null; then
+        if [[ "$(blkid -o value -s UUID "$dev" 2>/dev/null)" == "$uuid" ]] \
+            || jq -e --arg u "$uuid" '[.. | objects | select(.uuid? == $u)] | length > 0' <<<"$child_info" >/dev/null; then
             warn "$dev wurde bereits formatiert (UUID $uuid). Es wird NICHT erneut gelöscht."
             warn "Bitte 'Löschen und formatieren' in der Konfiguration ausschalten."
             return 0
@@ -82,24 +86,26 @@ format_disk() {
     fi
 
     log "LÖSCHE $dev ($(jq -r '"\(.size) \(.model // "") SERIAL \(.serial // "-")"' <<<"$info")) ..."
+    # Lesbare Partitionen zuerst von Signaturen befreien
     while IFS= read -r p; do
-        if [[ "$p" != "$dev" ]]; then wipefs -a -q "$p" || die "wipefs auf $p fehlgeschlagen."; fi
+        [[ "$p" == "$dev" ]] && continue
+        can_read "$p" || continue
+        wipefs -a -q "$p" || die "wipefs auf $p fehlgeschlagen."
     done < <(lsblk -lnpo NAME "$dev")
-    wipefs -a -q "$dev"
-    sgdisk --zap-all "$dev" >/dev/null
-    sgdisk -n 1:0:0 -t 1:8300 -c "1:${label}" "$dev" >/dev/null
+    wipefs -a -q "$dev" || die "wipefs auf $dev fehlgeschlagen."
+    sgdisk --zap-all "$dev" >/dev/null 2>&1 || true
+    # Anfang und Ende der Platte nullen: entfernt alte Partitionstabellen und
+    # Boot-Sektoren (auch Sicherungskopien am Ende), die blkid sonst irritieren
+    size="$(blockdev --getsize64 "$dev")"
+    dd if=/dev/zero of="$dev" bs=1M count=32 conv=fsync status=none || die "Nullen des Plattenanfangs fehlgeschlagen."
+    dd if=/dev/zero of="$dev" bs=1M seek=$(( size / 1048576 - 32 )) count=32 conv=fsync status=none \
+        || die "Nullen des Plattenendes fehlgeschlagen."
     blockdev --rereadpt "$dev" 2>/dev/null || true
-    # Falls der Kernel die neue Tabelle nicht selbst übernimmt
-    partx -a "$dev" 2>/dev/null || partx -u "$dev" 2>/dev/null || true
 
-    part="$(part_of "$dev")"
-    for _ in $(seq 1 20); do
-        ensure_node "$part" && break
-        sleep 1
-    done
-    [[ -b "$part" ]] || die "Partition $part erscheint nicht."
-
-    log "Lege $fs mit Label '$label' auf $part an ..."
+    # Dateisystem direkt auf die ganze Platte, ohne Partitionstabelle. So
+    # reicht der Zugriff auf das ausgewählte Gerät (auch im Schutzmodus).
+    part="$dev"
+    log "Lege $fs mit Label '$label' direkt auf $dev an (ohne Partitionstabelle) ..."
     case "$fs" in
         ext4)  mkfs.ext4 -q -F -L "$label" -m 0 -T largefile "$part" ;;
         xfs)   mkfs.xfs -q -f -L "$label" "$part" ;;
