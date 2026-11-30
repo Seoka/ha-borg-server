@@ -1,6 +1,6 @@
 #!/bin/bash
 # End-to-End-Test ohne Home Assistant: Loop-Device als Platte, Mosquitto als
-# Broker, echter borg-Client. Clients werden über die API angelegt.
+# Broker, echte borg-Clients über SSH gegen das gemeinsame Repo mit Wächter.
 set -euo pipefail
 work="$(mktemp -d)"
 net="borgtest-$$"
@@ -18,7 +18,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-truncate -s 2G "$work/disk.img"
+truncate -s 3G "$work/disk.img"
 mkfs.ext4 -q -L borgbackup "$work/disk.img"
 loop="$(losetup -f --show "$work/disk.img")"
 mkdir -p "$work/client" "$work/data"
@@ -26,6 +26,15 @@ for k in good evil; do
     docker run --rm --entrypoint ssh-keygen -v "$work/client:/k" "$TAG" -q -t ed25519 -N '' -f "/k/$k" -C "test-$k"
 done
 chmod 0600 "$work/client/"*
+
+# Altes Einzel-Repo (Aufbau bis 0.4.6) mit einem rückdatierten Archiv: wird übernommen
+docker run --rm --privileged -v /dev:/dev --entrypoint sh "$TAG" -c "
+    mkdir -p /backup-disk && mount $loop /backup-disk && mkdir -p /backup-disk/repos/seoka /src \
+    && chown borg /backup-disk/repos/seoka && echo alt > /src/alt.txt \
+    && su-exec borg env BORG_BASE_DIR=/tmp/b borg init --encryption=none /backup-disk/repos/seoka \
+    && su-exec borg env BORG_BASE_DIR=/tmp/b borg create --timestamp 2020-12-31T23:45:37 \
+        /backup-disk/repos/seoka::regularBackup_20-12-31_23-45 /src \
+    && umount /backup-disk" >/dev/null 2>&1 || fail "altes Repo anlegen"
 
 docker network create "$net" >/dev/null
 docker run -d --name "$mq" --network "$net" eclipse-mosquitto:2 \
@@ -35,7 +44,13 @@ opts="$(jq -n --arg d "$loop" '{disk: $d, hdd_idle_minutes: 0, maintenance_time:
 start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5
 wait_log "sshd läuft" || fail "sshd startet nicht"
 [[ "$(api GET state | jq -r .server.mounted)" == "true" ]] || fail "nicht eingehängt"
-pass "Server gestartet, Platte eingehängt, Oberfläche erreichbar"
+[[ "$(api GET state | jq -r .server.repo)" == "/backup-disk/borg" ]] || fail "kein gemeinsames Repo"
+pass "Server gestartet, Platte eingehängt, gemeinsames Repo vorhanden"
+
+arch() { api GET archives | jq -r '.archives[].name' | sort | tr '\n' ' '; }
+[[ "$(arch)" == "seoka-2021-01-01-00-45-37 " ]] || fail "Übernahme altes Repo: $(arch)"
+docker exec "$srv" test ! -e /backup-disk/repos/seoka || fail "altes Repo liegt noch da"
+pass "altes Repo übernommen, Archiv nach Schema umbenannt (Ortszeit)"
 
 # --- API: Schutz und Prüfungen ---------------------------------------------
 out="$(docker exec "$srv" curl -s -o /dev/null -w '%{http_code}' -X POST --data '{}' http://127.0.0.1:8099/api/clients)"
@@ -44,66 +59,146 @@ api POST clients '{"name":"x","public_key":"ssh-ed25519 kaputt"}' >/dev/null
 [[ "$(http_status)" == "400" ]] || fail "ungültiger Key nicht abgelehnt"
 api POST clients "$(jq -n --arg k "$(cat "$work/client/good.pub")" '{name:"Gross", public_key:$k}')" >/dev/null
 [[ "$(http_status)" == "400" ]] || fail "ungültiger Name nicht abgelehnt"
+api POST clients "$(jq -n --arg k "$(cat "$work/client/good.pub")" '{name:"homeassistant", public_key:$k}')" >/dev/null
+[[ "$(http_status)" == "400" ]] || fail "reservierter Name nicht abgelehnt"
 api POST clients "$(jq -n --arg k "$(cat "$work/client/good.pub")" '{name:"y", public_key:$k, retention:"custom"}')" >/dev/null
 [[ "$(http_status)" == "400" ]] || fail "eigene Aufbewahrung ohne Regel nicht abgelehnt"
-pass "API lehnt fehlenden Header, ungültige Keys/Namen und leere Aufbewahrung ab"
+api POST settings '{"archive_template":"{clientname}-YYYY-MM-DD"}' >/dev/null
+[[ "$(http_status)" == "400" ]] || fail "Schema ohne Uhrzeit angenommen"
+pass "API lehnt fehlenden Header, ungültige Keys/Namen, reservierte Namen und unvollständige Schemata ab"
 
 # --- Clients anlegen --------------------------------------------------------
 r="$(api POST clients "$(jq -n --arg k "$(cat "$work/client/good.pub")" \
-    '{name:"seoka", public_key:$k, append_only:true, storage_quota:"1G", retention:"custom", keep:{daily:1}, check:"never"}')")"
+    '{name:"seoka", public_key:$k, retention:"custom", keep:{daily:1}}')")"
 [[ "$(http_status)" == "200" ]] || fail "Client seoka: $r"
-[[ "$(jq -r .setup.script <<<"$r")" == *"ssh://borg@"*"/backup-disk/repos/seoka"* ]] || fail "Einrichtungsblock ohne Repo-URL"
+[[ "$(jq -r .setup.script <<<"$r")" == *"ssh://borg@"*"/borg"* ]] || fail "Einrichtungsblock ohne Repo-URL"
+[[ "$(jq -r .setup.script <<<"$r")" == *"kein borg init"* ]] || fail "Einrichtungsblock ohne Hinweis zu borg init"
 [[ "$(jq -r .setup.known_hosts <<<"$r")" == *"ssh-ed25519 "* ]] || fail "known_hosts fehlt"
-[[ "$(jq -r 'has("passphrase")' <<<"$r")" == "false" ]] || fail "Passphrase in der Antwort"
-api POST clients "$(jq -n --arg k "$(cat "$work/client/evil.pub")" \
-    '{name:"other", public_key:$k, append_only:false, retention:"client", check:"never"}')" >/dev/null
+api POST clients "$(jq -n --arg k "$(cat "$work/client/evil.pub")" '{name:"other", public_key:$k, retention:"alle"}')" >/dev/null
 [[ "$(http_status)" == "200" ]] || fail "Client other"
+api POST clients "$(jq -n --arg k "$(cat "$work/client/evil.pub")" '{name:"other", public_key:$k}')" >/dev/null
+[[ "$(http_status)" == "400" ]] || fail "doppelter Name angenommen"
 api POST clients "$(jq -n --arg k "$(cut -d' ' -f1,2 "$work/client/good.pub") anderer-kommentar" '{name:"dup", public_key:$k}')" >/dev/null
 [[ "$(http_status)" == "400" ]] || fail "doppelter Key angenommen"
-pass "zwei Clients über die API angelegt, Einrichtungsblock mit Repo-URL und Host-Key, doppelter Key abgelehnt"
+pass "zwei Clients angelegt, Einrichtungsblock ohne borg init, doppelte Namen und Keys abgelehnt"
 
 # --- borg über SSH ----------------------------------------------------------
 docker run -d --name "$cli" --network "$net" --entrypoint sleep -v "$work/client:/keys:ro" "${TAG}-client" infinity >/dev/null
 bc() {
     local key="$1"; shift
     docker exec -e BORG_RSH="ssh -i /keys/$key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR" \
-        -e BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes -e BORG_BASE_DIR=/tmp/borg "$cli" "$@"
+        -e BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes -e BORG_RELOCATED_REPO_ACCESS_IS_OK=yes \
+        -e BORG_BASE_DIR="/tmp/borg-$key" "$cli" "$@"
 }
-R="ssh://borg@$srv/backup-disk/repos"
-bc good sh -c 'mkdir -p /tmp/src && head -c 5M /dev/urandom >/tmp/src/a && borg init --encryption=none '"$R/seoka"' >/dev/null && borg create '"$R/seoka"'::one /tmp/src && borg create '"$R/seoka"'::two /tmp/src' \
-    || fail "borg seoka"
-bc evil sh -c 'borg init --encryption=none '"$R/other"' >/dev/null && borg create '"$R/other"'::a /tmp/src && borg create '"$R/other"'::b /tmp/src' \
-    || fail "borg other"
-pass "borg init/create über SSH für beide Clients"
+R="ssh://borg@$srv/borg"
+bc good sh -c 'mkdir -p /tmp/src && head -c 5M /dev/urandom >/tmp/src/a && borg create '"$R"'::eins /tmp/src && sleep 1 && borg create '"$R"'::zwei /tmp/src' \
+    2>/dev/null || fail "borg seoka"
+used1="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
+bc evil sh -c 'borg create '"$R"'::a /tmp/src && sleep 1 && borg create '"$R"'::b /tmp/src' 2>/dev/null || fail "borg other"
+used2="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
+(( used2 - used1 < 1024 * 1024 )) || fail "keine Deduplizierung zwischen Clients ($used1 → $used2)"
+own_good="$(bc good borg list --short "$R" | tr '\n' ' ')"
+own_evil="$(bc evil borg list --short "$R" | tr '\n' ' ')"
+[[ "$own_good" =~ ^seoka-2021-01-01-00-45-37\ seoka-20[0-9-]{17}\ seoka-20[0-9-]{17}\ $ ]] || fail "seoka sieht: $own_good"
+[[ "$own_evil" =~ ^other-20[0-9-]{17}\ other-20[0-9-]{17}\ $ ]] || fail "other sieht: $own_evil"
+pass "borg create über SSH, Namen nach Schema, jeder Client sieht nur seine Archive, Deduplizierung über Clients"
 
-if bc good borg list "$R/other" >/dev/null 2>&1; then fail "Zugriff auf fremdes Repo"; fi
+before="$(arch)"
+first="${own_good%% *}"
+if bc good borg delete "$R::$first" >/dev/null 2>&1; then fail "Löschen erlaubt"; fi
+if bc good borg prune --keep-last 1 "$R" >/dev/null 2>&1; then fail "prune erlaubt"; fi
+if bc good borg rename "$R::$first" neu >/dev/null 2>&1; then fail "Umbenennen erlaubt"; fi
+if bc good borg check "$R" >/dev/null 2>&1; then fail "check erlaubt"; fi
+if bc good borg break-lock "$R" >/dev/null 2>&1; then fail "break-lock erlaubt"; fi
+if bc good borg init --encryption=none "ssh://borg@$srv/anderes" >/dev/null 2>&1; then fail "init erlaubt"; fi
+if bc evil borg extract "$R::$first" >/dev/null 2>&1; then fail "fremdes Archiv lesbar"; fi
+[[ "$(arch)" == "$before" ]] || fail "Archive verändert: $before → $(arch)"
 out="$(docker exec "$cli" ssh -i /keys/good -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR "borg@$srv" id 2>&1 || true)"
 [[ "$out" == *uid=* ]] && fail "Shell möglich"
-if bc good sh -c 'head -c 1200M /dev/urandom >/tmp/src/big && borg create '"$R/seoka"'::big /tmp/src' >/dev/null 2>&1; then fail "Quota wirkt nicht"; fi
-docker exec "$cli" rm -f /tmp/src/big
-pass "Isolation, keine Shell, Speicherlimit"
+second="$(awk '{print $2}' <<<"$own_good")"
+bc good sh -c 'mkdir -p /tmp/x && cd /tmp/x && borg extract '"$R::$second"' && test -f /tmp/x/tmp/src/a' >/dev/null \
+    || fail "eigenes Archiv nicht wiederherstellbar"
+pass "Löschen, prune, Umbenennen, check, break-lock, init und fremde Archive gesperrt; eigenes extract geht; keine Shell"
+
+# Abgebrochenes Backup: Checkpoint nach Schema, nächster Lauf setzt fort
+# shellcheck disable=SC2016  # $i expandiert im Container
+bc good sh -c 'mkdir -p /tmp/big && for i in 1 2 3 4 5 6; do head -c 15M /dev/urandom >/tmp/big/f$i; done'
+docker exec -d -e BORG_RSH="ssh -i /keys/good -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR" \
+    -e BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes -e BORG_BASE_DIR=/tmp/borg-good "$cli" \
+    borg create --checkpoint-interval 1 --upload-ratelimit 4000 "$R::gross" /tmp/big
+sleep 6
+docker exec "$cli" pkill -INT -f "borg create --checkpoint-interval" || true
+sleep 4
+[[ "$(arch)" == *"seoka-20"*".checkpoint "* ]] || fail "kein Checkpoint nach Schema: $(arch)"
+out="$(bc good borg create --stats "$R::gross" /tmp/big 2>&1)" || fail "Fortsetzen: $out"
+pass "abgebrochenes Backup bleibt als Checkpoint, nächster Lauf setzt fort"
+docker exec "$srv" su-exec borg env BORG_BASE_DIR=/backup-disk/.borg-home BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes \
+    borg check --bypass-lock /backup-disk/borg >/dev/null 2>&1 || fail "Repo nach den Client-Tests nicht konsistent"
 
 # --- Status -----------------------------------------------------------------
 api POST refresh '{}' >/dev/null
 st="$(api GET state)"
-[[ "$(jq -r '.repos.seoka.archives' <<<"$st")" == "2" ]] || fail "Archive seoka: $(jq -c .repos.seoka <<<"$st")"
+[[ "$(jq -r '.repos.seoka.archives' <<<"$st")" == "4" ]] || fail "Archive seoka: $(jq -c .repos.seoka <<<"$st")"
+[[ "$(jq -r '.repos.seoka.checkpoints' <<<"$st")" == "1" ]] || fail "Checkpoint nicht gezählt"
 [[ "$(jq -r '.repos.seoka.last_backup' <<<"$st")" == 20* ]] || fail "letztes Backup fehlt"
-[[ "$(jq -r '.repos.seoka.last_archive' <<<"$st")" == "two" ]] || fail "letztes Archiv falsch"
+[[ "$(jq -r '.repos.other.archives' <<<"$st")" == "2" ]] || fail "Archive other"
 [[ "$(jq -r '.repos.seoka.overdue' <<<"$st")" == "false" ]] || fail "fälschlich überfällig"
-pass "Status: 2 Archive, letztes Backup als echter Zeitstempel, nicht überfällig"
+pass "Status je Client aus dem gemeinsamen Repo"
 
-# --- Wartung pro Client -----------------------------------------------------
+# --- Wartung ----------------------------------------------------------------
 id="$(api POST run '{"action":"maintenance"}' | jq -r .id)"
 [[ "$(wait_job "$id")" == "ok" ]] || fail "Wartung: $(job_message "$id")"
 st="$(api GET state)"
-[[ "$(jq -r '.repos.seoka.archives' <<<"$st")" == "1" ]] || fail "seoka nicht ausgedünnt"
+[[ "$(jq -r '.repos.seoka.archives' <<<"$st")" == "1" && "$(jq -r '.repos.seoka.checkpoints' <<<"$st")" == "0" ]] \
+    || fail "seoka nicht ausgedünnt: $(jq -c .repos.seoka <<<"$st")"
 [[ "$(jq -r '.repos.other.archives' <<<"$st")" == "2" ]] || fail "other wurde ausgedünnt"
-[[ "$(jq -c '.repos.seoka.maintenance.steps' <<<"$st")" == '["prune","compact"]' ]] || fail "Schritte seoka $(jq -c .repos.seoka.maintenance <<<"$st")"
-[[ "$(jq -c '.repos.other.maintenance.steps' <<<"$st")" == '["compact"]' ]] || fail "Schritte other"
-id="$(api POST run '{"action":"check","name":"seoka"}' | jq -r .id)"
+[[ "$(jq -r '.server.maintenance_repo.steps | join(",")' <<<"$st")" == compact* ]] || fail "compact fehlt"
+id="$(api POST run '{"action":"check"}' | jq -r .id)"
 [[ "$(wait_job "$id")" == "ok" ]] || fail "Prüfung: $(job_message "$id")"
-[[ "$(api GET state | jq -c '.repos.seoka.maintenance.steps')" == '["check"]' ]] || fail "Prüfung nicht gelaufen"
-pass "Wartung pro Client (seoka prune+compact, other nur compact), Prüfung einzeln"
+pass "Wartung: prune nur im eigenen Namensraum (seoka 1 behalten, other alles), compact, check"
+
+# --- Backupliste und Downloads ----------------------------------------------
+l="$(api GET archives)"
+[[ "$(jq -r '.archives | length' <<<"$l")" == "3" ]] || fail "Archivliste: $l"
+[[ "$(jq -r '[.archives[].time] == ([.archives[].time] | sort | reverse)' <<<"$l")" == "true" ]] || fail "nicht nach Datum sortiert"
+[[ "$(jq -r '[.archives[].client] | unique | join(",")' <<<"$l")" == "other,seoka" ]] || fail "Clients in der Liste"
+target="$(jq -r '[.archives[] | select(.client=="seoka")][0].name' <<<"$l")"
+dl() {   # dl FORMAT [PASSWORT] -> Datei im Client-Container
+    local d tok
+    d="$(api POST downloads "$(jq -n --arg a "$target" --arg f "$1" --arg p "${2:-}" '{archive:$a, format:$f, password:$p}')")"
+    tok="$(jq -r .token <<<"$d")"
+    for _ in $(seq 1 60); do
+        [[ "$(jq -r .state <<<"$d")" == "bereit" ]] && break
+        [[ "$(jq -r .state <<<"$d")" == "fehler" ]] && fail "Download $1: $(jq -r .message <<<"$d")"
+        sleep 1; d="$(api GET "downloads/$tok")"
+    done
+    docker exec "$srv" curl -sf -o "/tmp/dl.$1" "http://127.0.0.1:8099/api/downloads/$tok/file" || fail "Download $1 holen"
+    docker cp "$srv:/tmp/dl.$1" "$work/dl.$1"
+}
+dl tar.gz
+[[ "$(tar tzf "$work/dl.tar.gz")" == *tmp/big/f1* ]] || fail "tar.gz ohne Inhalt"
+dl zip geheim
+docker run --rm -v "$work:/w" --entrypoint 7z "$TAG" t -pgeheim /w/dl.zip >/dev/null || fail "zip mit Passwort nicht lesbar"
+if docker run --rm -v "$work:/w" --entrypoint 7z "$TAG" t -pfalsch /w/dl.zip >/dev/null 2>&1; then fail "zip ohne Schutz"; fi
+dl 7z geheim
+if docker run --rm -v "$work:/w" --entrypoint 7z "$TAG" l -p /w/dl.7z >/dev/null 2>&1; then fail "7z-Inhalt ohne Passwort lesbar"; fi
+[[ "$(docker run --rm -v "$work:/w" --entrypoint 7z "$TAG" l -pgeheim /w/dl.7z)" == *f1* ]] || fail "7z mit Passwort nicht lesbar"
+api POST downloads "$(jq -n --arg a "$target" '{archive:$a, format:"ha"}')" >/dev/null
+[[ "$(http_status)" == "400" ]] || fail "HA-Format für Client-Archiv angenommen"
+pass "Backupliste nach Datum; Download als tar.gz, zip und 7z mit Passwort (AES)"
+
+# --- Namensschema ändern ----------------------------------------------------
+api POST settings '{"archive_template":"bk_{clientname}_YYYYMMDD-HHmmss"}' >/dev/null
+[[ "$(http_status)" == "200" ]] || fail "Schema speichern"
+for _ in $(seq 1 30); do [[ "$(arch)" == bk_* ]] && break; sleep 1; done
+[[ "$(arch)" =~ ^bk_other_[0-9]{8}-[0-9]{6}\ bk_other_[0-9]{8}-[0-9]{6}\ bk_seoka_[0-9]{8}-[0-9]{6}\ $ ]] || fail "nicht umbenannt: $(arch)"
+[[ "$(bc good borg list --short "$R" | wc -l)" == "1" ]] || fail "Client sieht nach Umbenennen nicht sein Archiv"
+bc good borg create "$R::neu" /tmp/src >/dev/null || fail "Backup nach Schemawechsel"
+[[ "$(bc good borg list --short "$R" | tail -1)" =~ ^bk_seoka_[0-9]{8}-[0-9]{6}$ ]] || fail "neues Schema nicht angewendet"
+api POST settings '{"archive_template":"{clientname}-YYYY-MM-DD-HH-mm-ss"}' >/dev/null
+for _ in $(seq 1 30); do [[ "$(arch)" != *bk_* ]] && break; sleep 1; done
+[[ "$(arch)" != *bk_* ]] || fail "zurück umbenennen: $(arch)"
+pass "Namensschema änderbar: vorhandene Archive umbenannt, neue Backups nach neuem Schema"
 
 # --- MQTT -------------------------------------------------------------------
 sub() { docker exec "$cli" mosquitto_sub -h "$mq" -t "$1" -v -W "${2:-3}" 2>/dev/null || true; }
@@ -115,29 +210,12 @@ done
 [[ "$(sub borg_server/availability)" == *"online"* ]] || fail "nicht online"
 sleep 6
 rs="$(sub borg_server/repo/seoka | cut -d' ' -f2-)"
-[[ "$(jq -r .archives <<<"$rs")" == "1" && "$(jq -r .overdue <<<"$rs")" == "false" ]] || fail "Repo-Zustand per MQTT: $rs"
+[[ "$(jq -r .archives <<<"$rs")" == "2" && "$(jq -r .overdue <<<"$rs")" == "false" ]] || fail "Repo-Zustand per MQTT: $rs"
 [[ "$(sub borg_server/state | cut -d' ' -f2- | jq -r .mounted)" == "true" ]] || fail "Server-Zustand per MQTT"
 docker exec "$cli" mosquitto_pub -h "$mq" -t borg_server/cmd/check -m PRESS
 sleep 3
 [[ "$(api GET state | jq -r '.jobs[0].label')" == "Prüfung" ]] || fail "Button per MQTT löst nichts aus"
 pass "MQTT: Geräte per Discovery, Zustände, online, Button löst Prüfung aus"
-
-# --- Zugang entfernen -------------------------------------------------------
-api DELETE clients/other >/dev/null
-[[ "$(http_status)" == "200" ]] || fail "Löschen"
-if bc evil borg list "$R/other" >/dev/null 2>&1; then fail "entfernter Client kommt noch rein"; fi
-docker exec "$srv" test -f /backup-disk/repos/other/config || fail "Repo-Daten wurden gelöscht"
-sleep 7
-[[ "$(sub homeassistant/sensor/borg_other_archives/config)" != *"{"* ]] || fail "MQTT-Gerät für other nicht entfernt"
-pass "Zugang entfernt: kein Login mehr, Daten bleiben, MQTT-Entitäten entfernt"
-
-# --- Neustart: Clients bleiben ----------------------------------------------
-docker restart -t 20 "$srv" >/dev/null
-wait_web || fail "nach Neustart"
-sleep 3
-[[ "$(api GET state | jq -r '.clients[].name')" == "seoka" ]] || fail "Clients nach Neustart"
-bc good borg list --short "$R/seoka" >/dev/null || fail "Login nach Neustart"
-pass "Neustart: Clients und Zugang bleiben erhalten"
 
 # --- Backup-Speicherort für Home Assistant ----------------------------------
 tok="$(api GET ha-agent | jq -r .token)"
@@ -148,42 +226,117 @@ code() { docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' "$@"; }
 [[ "$(hc "$H/info" | jq -r .ok)" == "true" ]] || fail "HA-Agent info"
 [[ "$(code "$H/backups")" == "401" ]] || fail "HA-Agent ohne Token"
 [[ "$(code -H 'Authorization: Bearer falsch' "$H/backups")" == "401" ]] || fail "HA-Agent mit falschem Token"
-# Tar wie ein HA-Backup: zufällige Daten, zweites Backup fast gleich (Deduplizierung)
-docker exec "$cli" sh -c 'mkdir -p /tmp/ha/a /tmp/ha/b && head -c 40M /dev/urandom >/tmp/ha/a/data && cp /tmp/ha/a/data /tmp/ha/b/data \
-    && echo neu >/tmp/ha/b/extra && tar cf /tmp/ha/one.tar -C /tmp/ha/a . && tar cf /tmp/ha/two.tar -C /tmp/ha/b .'
-meta() {  # meta ID DATEI
+# Aufbau wie ein echtes HA-Backup: backup.json + innere tar.gz mit ./-Pfaden; zweites fast gleich
+docker exec -i "$cli" python3 - <<'PY'
+import io, json, os, tarfile
+def inner(path, files):
+    with tarfile.open(path, "w:gz") as t:
+        ti = tarfile.TarInfo("."); ti.type = tarfile.DIRTYPE; ti.mode = 0o755; t.addfile(ti)
+        for name, data in files.items():
+            ti = tarfile.TarInfo("./" + name); ti.size = len(data); ti.mode = 0o644; ti.mtime = 1700000000
+            t.addfile(ti, io.BytesIO(data))
+def outer(path, extra):
+    os.makedirs("/tmp/hab", exist_ok=True)
+    big = open("/tmp/hab/big", "rb").read() if os.path.exists("/tmp/hab/big") else None
+    if big is None:
+        big = os.urandom(30 * 2**20); open("/tmp/hab/big", "wb").write(big)
+    inner("/tmp/hab/homeassistant.tar.gz", {"data/home-assistant_v2.db": big + extra, "data/configuration.yaml": b"default_config:\n"})
+    inner("/tmp/hab/share.tar.gz", {"notes.txt": b"hallo\n" + extra})
+    with tarfile.open(path, "w") as t:
+        meta = json.dumps({"slug": "x", "compressed": True, "homeassistant": {"version": "2026.11.3"}}).encode()
+        ti = tarfile.TarInfo("./backup.json"); ti.size = len(meta); t.addfile(ti, io.BytesIO(meta))
+        t.add("/tmp/hab/homeassistant.tar.gz", arcname="./homeassistant.tar.gz")
+        t.add("/tmp/hab/share.tar.gz", arcname="./share.tar.gz")
+outer("/tmp/ha1.tar", b"eins")
+outer("/tmp/ha2.tar", b"zwei")
+PY
+meta() {  # meta ID DATEI DATUM
     local n; n="$(docker exec "$cli" stat -c %s "$2")"
-    jq -nc --arg id "$1" --argjson n "$n" '{backup_id:$id, name:("Test " + $id), date:"2026-11-30T12:00:00.000000+01:00",
-        size:$n, protected:false, addons:[], folders:["ssl"], database_included:true, homeassistant_included:true,
+    jq -nc --arg id "$1" --argjson n "$n" --arg d "$3" '{backup_id:$id, name:("Test " + $id), date:$d,
+        size:$n, protected:false, addons:[], folders:["share"], database_included:true, homeassistant_included:true,
         homeassistant_version:"2026.11.3", extra_metadata:{"instance_id":"test"}}' | base64 -w0
 }
-up() {  # up ID DATEI [curl-Argumente]
-    local id="$1" f="$2"; shift 2
-    hc -o /dev/null -w '%{http_code}' -X PUT -H "X-Backup-Metadata: $(meta "$id" "$f")" "$@" -T "$f" "$H/backups/$id"
+up() {  # up ID DATEI DATUM [curl-Argumente]
+    local id="$1" f="$2" d="$3"; shift 3
+    hc -o /dev/null -w '%{http_code}' -X PUT -H "X-Backup-Metadata: $(meta "$id" "$f" "$d")" "$@" -T "$f" "$H/backups/$id"
 }
-[[ "$(up abc123 /tmp/ha/one.tar)" == "200" ]] || fail "HA-Backup hochladen"
-used1="$(docker exec "$srv" du -sb /backup-disk/repos/homeassistant | cut -f1)"
-[[ "$(up def456 /tmp/ha/two.tar -H 'Transfer-Encoding: chunked')" == "200" ]] || fail "HA-Backup hochladen (chunked)"
-used2="$(docker exec "$srv" du -sb /backup-disk/repos/homeassistant | cut -f1)"
-(( used2 - used1 < 5 * 1024 * 1024 )) || fail "keine Deduplizierung ($used1 → $used2)"
-[[ "$(up abc123 /tmp/ha/one.tar)" == "200" ]] || fail "HA-Backup erneut hochladen"
+[[ "$(up abc123 /tmp/ha1.tar 2026-11-29T03:00:00.000000+01:00)" == "200" ]] || fail "HA-Backup hochladen"
+[[ "$(hc "$H/backups" | jq -r '.backups[].backup_id')" == "abc123" ]] || fail "hochgeladenes Backup fehlt in der Liste"
+wait_ha() {   # wait_ha ARCHIVNAME: bis es im Repo ist und nichts mehr wartet
+    for _ in $(seq 1 60); do
+        api POST refresh '{}' >/dev/null
+        [[ "$(api GET state | jq -r .ha_backups.pending)" == "0" && "$(arch)" == *"$1 "* ]] && return 0
+        sleep 1
+    done
+    return 1
+}
+wait_ha homeassistant-2026-11-29-03-00-00 || fail "HA-Backup nicht ins Repo übernommen: $(srvlog | tail -3)"
+used1="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
+[[ "$(up def456 /tmp/ha2.tar 2026-11-30T03:00:00.000000+01:00 -H 'Transfer-Encoding: chunked')" == "200" ]] || fail "zweites HA-Backup (chunked)"
+wait_ha homeassistant-2026-11-30-03-00-00 || fail "zweites HA-Backup nicht übernommen"
+used2="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
+(( used2 - used1 < 3 * 1024 * 1024 )) || fail "HA-Backups nicht dedupliziert ($used1 → $used2)"
+[[ "$(arch)" == *"homeassistant-2026-11-29-03-00-00 homeassistant-2026-11-30-03-00-00 "* ]] || fail "HA-Archivnamen: $(arch)"
+files="$(docker exec "$srv" su-exec borg env BORG_BASE_DIR=/backup-disk/.borg-home BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes \
+    borg list --bypass-lock --short /backup-disk/borg::homeassistant-2026-11-30-03-00-00)"
+[[ $'\n'"$files"$'\n' == *$'\n'homeassistant/data/home-assistant_v2.db$'\n'* ]] || fail "HA-Backup nicht entpackt gespeichert: $files"
 l="$(hc "$H/backups")"
-[[ "$(jq -r '[.backups[].backup_id] | sort | join(",")' <<<"$l")" == "abc123,def456" ]] || fail "Liste: $l"
-[[ "$(jq -r '.backups[] | select(.backup_id=="abc123") | .homeassistant_version' <<<"$l")" == "2026.11.3" ]] || fail "Metadaten"
-want="$(docker exec "$cli" sha256sum /tmp/ha/two.tar | cut -d' ' -f1)"
-got="$(docker exec "$cli" sh -c "curl -s -H 'Authorization: Bearer $tok' $H/backups/def456/download | sha256sum" | cut -d' ' -f1)"
-[[ "$want" == "$got" ]] || fail "heruntergeladenes Backup weicht ab"
+[[ "$(jq -r '[.backups[].backup_id] | join(",")' <<<"$l")" == "abc123,def456" ]] || fail "Liste: $l"
+[[ "$(jq -r '.backups[] | select(.backup_id=="def456") | .homeassistant_version' <<<"$l")" == "2026.11.3" ]] || fail "Metadaten"
+# Wieder zusammengebaut: gleiche Einträge, gleiche Dateien in den inneren Archiven
+hc -o /tmp/back.tar "$H/backups/def456/download"
+docker exec -i "$cli" python3 - <<'PY' || fail "zusammengebautes Backup weicht ab"
+import hashlib, tarfile
+def content(path):
+    out = {}
+    with tarfile.open(path) as t:
+        names = [m.name for m in t]
+        for m in t:
+            data = t.extractfile(m).read() if m.isfile() else b""
+            if m.name.endswith(".tar.gz"):
+                import io
+                with tarfile.open(fileobj=io.BytesIO(data)) as i:
+                    for im in i:
+                        if im.isfile():
+                            out[m.name + ":" + im.name] = hashlib.sha256(i.extractfile(im).read()).hexdigest()
+            else:
+                out[m.name] = hashlib.sha256(data).hexdigest()
+    return names, out
+a, b = content("/tmp/ha2.tar"), content("/tmp/back.tar")
+assert a[0] == b[0], (a[0], b[0])
+assert a[1] == b[1], set(a[1].items()) ^ set(b[1].items())
+PY
 [[ "$(code -H "Authorization: Bearer $tok" "$H/backups/gibtsnicht")" == "404" ]] || fail "unbekanntes Backup"
 [[ "$(code -H "Authorization: Bearer $tok" "$H/backups/a.b/download")" == "400" ]] || fail "ungültige ID"
-pass "HA-Speicherort: Token nötig, Hoch-/Herunterladen bitgenau, Liste mit Metadaten, Deduplizierung"
+pass "HA-Speicherort: Warteschlange, entpackt gespeichert und dedupliziert, Name nach Schema, Rückbau gleichwertig"
 
 [[ "$(hc -o /dev/null -w '%{http_code}' -X DELETE "$H/backups/abc123")" == "200" ]] || fail "HA-Backup löschen"
 [[ "$(hc "$H/backups" | jq -r '[.backups[].backup_id] | join(",")')" == "def456" ]] || fail "nach dem Löschen"
+for _ in $(seq 1 30); do [[ "$(arch)" != *homeassistant-2026-11-29* ]] && break; sleep 1; done
+[[ "$(arch)" != *homeassistant-2026-11-29* ]] || fail "HA-Archiv nicht gelöscht"
+target="homeassistant-2026-11-30-03-00-00"
+dl ha
+[[ "$(tar tf "$work/dl.ha")" == *homeassistant.tar.gz* ]] || fail "Download als HA-Backup"
 api POST refresh '{}' >/dev/null
 [[ "$(api GET state | jq -r .ha_backups.backups)" == "1" ]] || fail "Übersicht zählt HA-Backups falsch"
-api POST clients "$(jq -n --arg k "$(cat "$work/client/evil.pub")" '{name:"homeassistant", public_key:$k}')" >/dev/null
-[[ "$(http_status)" == "400" ]] || fail "Client-Name homeassistant nicht reserviert"
-pass "HA-Speicherort: Löschen, Übersicht, reservierter Name"
+pass "HA-Speicherort: Löschen, Download als HA-Backup über die Oberfläche, Übersicht"
+
+# --- Zugang entfernen -------------------------------------------------------
+api DELETE clients/other >/dev/null
+[[ "$(http_status)" == "200" ]] || fail "Löschen"
+if bc evil borg list "$R" >/dev/null 2>&1; then fail "entfernter Client kommt noch rein"; fi
+[[ "$(arch)" == *other-* ]] || fail "Archive von other wurden gelöscht"
+sleep 7
+[[ "$(sub homeassistant/sensor/borg_other_archives/config)" != *"{"* ]] || fail "MQTT-Gerät für other nicht entfernt"
+pass "Zugang entfernt: kein Login mehr, Archive bleiben, MQTT-Entitäten entfernt"
+
+# --- Neustart: Clients bleiben ----------------------------------------------
+docker restart -t 20 "$srv" >/dev/null
+wait_web || fail "nach Neustart"
+sleep 3
+[[ "$(api GET state | jq -r '.clients[].name')" == "seoka" ]] || fail "Clients nach Neustart"
+bc good borg list --short "$R" >/dev/null || fail "Login nach Neustart"
+pass "Neustart: Clients und Zugang bleiben erhalten"
 
 # --- Ohne Platte: Oberfläche ja, sshd nein ----------------------------------
 start_srv "$(jq -n '{disk: "/dev/disk/by-id/gibt-es-nicht", maintenance_time: "05:00"}')" --network "$net" --privileged -v /dev:/dev

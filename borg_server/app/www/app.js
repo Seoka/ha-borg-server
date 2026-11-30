@@ -37,7 +37,7 @@ function when(iso) {
 }
 
 const CHECK = { never: "nie", daily: "täglich", mon: "montags", tue: "dienstags", wed: "mittwochs", thu: "donnerstags", fri: "freitags", sat: "samstags", sun: "sonntags" };
-const RETENTION = { standard: "Standard", lang: "Lang", client: "Client räumt selbst auf", custom: "Eigene Regeln" };
+const RETENTION = { standard: "Standard", lang: "Lang", alle: "Alles behalten", custom: "Eigene Regeln" };
 
 function badge(text, cls) { return `<span class="badge ${cls || ""}">${esc(text)}</span>`; }
 
@@ -61,6 +61,7 @@ function show(tab) {
   document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
   document.querySelectorAll(".tab").forEach((s) => s.classList.toggle("hidden", s.id !== "tab-" + tab));
   if (tab === "disk") loadDisks();
+  if (tab === "backups") loadBackups();
   load().then(() => { if (tab === "settings") loadSettings(); });
 }
 
@@ -101,9 +102,12 @@ function renderServer() {
     <div class="kv">
       <div><span>SMART</span><b>${badge(s.smart || "unbekannt", smartCls)}${sm.sleeping ? " (schläft)" : ""}</b></div>
       <div><span>Temperatur</span><b>${s.temperature != null ? s.temperature + " °C" : "–"}</b></div>
+      <div><span>Repo</span><b>${s.repo ? size(s.repo_size) : "fehlt"}</b></div>
       <div><span>Letzte Wartung</span><b>${when(s.last_maintenance)}</b></div>
       <div><span>Nächste Wartung</span><b>täglich ${esc(state.maintenance_time)}</b></div>
-    </div>`;
+    </div>
+    ${s.repo_error ? `<div class="error">${esc(s.repo_error)}</div>` : ""}
+    ${s.maintenance_repo && s.maintenance_repo.state === "fehler" ? `<div class="error">Wartung: ${esc(s.maintenance_repo.message)}</div>` : ""}`;
 }
 
 function renderHa() {
@@ -113,7 +117,7 @@ function renderHa() {
   $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant</h2><span>${h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn")}</span></div>
     <div class="kv">
       <div><span>Letztes Backup</span><b title="${esc(when(h.last_backup))}">${ago(h.last_backup)}</b></div>
-      <div><span>Backups</span><b>${h.backups ?? 0}</b></div>
+      <div><span>Backups</span><b>${h.backups ?? 0}${h.pending ? ` (${h.pending} in Warteschlange)` : ""}</b></div>
       <div><span>Belegt</span><b>${size(h.size)}</b></div>
     </div>
     ${h.error ? `<div class="error">${esc(h.error)}</div>` : ""}
@@ -144,7 +148,7 @@ function renderRepos() {
     const r = state.repos[c.name] || {};
     const m = r.maintenance || {};
     let st;
-    if (r.state === "leer") st = badge("wartet auf erstes Backup", "warn");
+    if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : "wartet auf erstes Backup", "warn");
     else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
     else if (r.overdue) st = badge("überfällig", "bad");
     else st = badge("ok", "ok");
@@ -153,19 +157,21 @@ function renderRepos() {
       <div class="row"><h2>${esc(c.name)}</h2><span>${st}</span></div>
       <div class="kv">
         <div><span>Letztes Backup</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
-        <div><span>Archive</span><b>${r.archives ?? 0}</b></div>
-        <div><span>Belegt</span><b>${size(r.size)}</b></div>
-        <div><span>Wartung</span><b>${m.at ? esc(m.state) + ", " + when(m.at) : "noch nicht"}</b></div>
+        <div><span>Archive</span><b>${r.archives ?? 0}${r.checkpoints ? ` + ${r.checkpoints} unvollst.` : ""}</b></div>
+        <div><span>Größe letztes</span><b>${size(r.size)}</b></div>
+        <div><span>Aufräumen</span><b>${m.at ? esc(m.state) + ", " + when(m.at) : "noch nicht"}</b></div>
       </div>
       ${r.last_archive ? `<small>Letztes Archiv: <code>${esc(r.last_archive)}</code></small>` : ""}
       ${err ? `<div class="error">${esc(err)}</div>` : ""}
       <div class="actions">
-        <button class="small ghost" data-run="maintenance" data-name="${esc(c.name)}">Wartung</button>
-        <button class="small ghost" data-run="check" data-name="${esc(c.name)}">Prüfen</button>
+        <button class="small ghost" data-run="maintenance" data-name="${esc(c.name)}">Aufräumen</button>
+        <button class="small ghost" data-backups="${esc(c.name)}">Backups</button>
       </div></div>`;
   }).join("");
   list.querySelectorAll("[data-run]").forEach((b) =>
     b.addEventListener("click", () => run(b.dataset.run, b.dataset.name)));
+  list.querySelectorAll("[data-backups]").forEach((b) =>
+    b.addEventListener("click", () => { bkFilter = b.dataset.backups; show("backups"); }));
 }
 
 function renderJobs() {
@@ -189,11 +195,10 @@ let editing = null;
 function renderClients() {
   $("#client-list").innerHTML = state.clients.map((c) => `
     <div class="card">
-      <div class="row"><h2>${esc(c.name)}</h2>
-        <span>${c.append_only ? badge("nur hinzufügen", "ok") : badge("darf löschen", "warn")}</span></div>
+      <div class="row"><h2>${esc(c.name)}</h2></div>
       <div class="kv">
         <div><span>Aufbewahrung</span><b>${esc(RETENTION[c.retention] || c.retention)}</b></div>
-        <div><span>Prüfung</span><b>${esc(CHECK[c.check] || c.check)}</b></div>
+        <div><span>Erlaubt von</span><b>${esc(c.allowed_from || "überall")}</b></div>
         <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
         <div><span>Key</span><b><code>${esc(c.fingerprint)}</code></b></div>
       </div>
@@ -221,18 +226,11 @@ function openClientForm(name) {
     const c = state.clients.find((x) => x.name === editing);
     F("name").value = c.name;
     form.public_key.value = c.public_key;
-    form.append_only.checked = c.append_only;
     form.retention.value = c.retention;
     for (const k of ["hourly", "daily", "weekly", "monthly", "yearly"]) form["keep_" + k].value = (c.keep || {})[k] || "";
     form.keep_within.value = c.keep_within || "";
-    form.check.value = c.check;
     form.overdue_hours.value = c.overdue_hours;
-    form.storage_quota.value = c.storage_quota || "";
     form.allowed_from.value = c.allowed_from || "";
-    form.prune_glob.value = c.prune_glob || "";
-    form.compact.checked = c.compact;
-    form.check_data.checked = c.check_data;
-    form.passphrase.placeholder = c.has_passphrase ? "gesetzt – leer = unverändert" : "keine";
   }
   updateRetention();
   $("#client-form-card").classList.remove("hidden");
@@ -247,10 +245,8 @@ function closeClientForm() {
 
 function updateRetention() {
   $("#custom-keep").classList.toggle("hidden", form.retention.value !== "custom");
-  $("#retention-warning").classList.toggle("hidden", !(form.append_only.checked && form.retention.value === "client"));
 }
 form.retention.addEventListener("change", updateRetention);
-form.append_only.addEventListener("change", updateRetention);
 $("#btn-add-client").addEventListener("click", () => openClientForm());
 $("#btn-cancel-client").addEventListener("click", closeClientForm);
 
@@ -260,11 +256,9 @@ form.addEventListener("submit", async (ev) => {
   const keep = {};
   for (const k of ["hourly", "daily", "weekly", "monthly", "yearly"]) if (f["keep_" + k].value) keep[k] = +f["keep_" + k].value;
   const body = {
-    name: F("name").value.trim(), public_key: f.public_key.value.trim(), append_only: f.append_only.checked,
-    retention: f.retention.value, keep, keep_within: f.keep_within.value.trim(), check: f.check.value,
-    overdue_hours: +f.overdue_hours.value || 0, storage_quota: f.storage_quota.value.trim(),
-    allowed_from: f.allowed_from.value.trim(), prune_glob: f.prune_glob.value.trim(),
-    compact: f.compact.checked, check_data: f.check_data.checked, passphrase: f.passphrase.value,
+    name: F("name").value.trim(), public_key: f.public_key.value.trim(),
+    retention: f.retention.value, keep, keep_within: f.keep_within.value.trim(),
+    overdue_hours: +f.overdue_hours.value || 0, allowed_from: f.allowed_from.value.trim(),
   };
   try {
     const c = editing ? await api("clients/" + encodeURIComponent(editing), "POST", body) : await api("clients", "POST", body);
@@ -288,9 +282,89 @@ $("#btn-copy-setup").addEventListener("click", (e) => copyText($("#setup-script"
 $("#btn-close-setup").addEventListener("click", () => $("#setup-card").classList.add("hidden"));
 
 async function deleteClient(name) {
-  if (!confirm(`Zugang für „${name}“ entfernen?\n\nDer Client kann sich danach nicht mehr verbinden. Die Backups bleiben auf der Platte.`)) return;
+  if (!confirm(`Zugang für „${name}“ entfernen?\n\nDer Client kann sich danach nicht mehr verbinden. Seine Backups bleiben im Repo, werden aber nicht mehr aufgeräumt.`)) return;
   try { await api("clients/" + encodeURIComponent(name), "DELETE"); load(); } catch (e) { alert(e.message); }
 }
+
+
+// Backups --------------------------------------------------------------
+let bkFilter = "";
+let bkData = null;
+
+async function loadBackups() {
+  try {
+    bkData = await api("archives");
+  } catch (e) {
+    $("#bk-list").innerHTML = `<div class="error">${esc(e.message)}</div>`;
+    return;
+  }
+  const sel = $("#bk-filter");
+  const names = [...new Set([...bkData.clients, ...bkData.archives.map((a) => a.client).filter(Boolean)])].sort();
+  sel.innerHTML = `<option value="">alle</option>` + names.map((n) => `<option>${esc(n)}</option>`).join("");
+  sel.value = names.includes(bkFilter) ? bkFilter : "";
+  renderBackups();
+}
+
+function renderBackups() {
+  const list = bkData.archives.filter((a) => !bkFilter || a.client === bkFilter);
+  const done = list.filter((a) => !a.checkpoint);
+  $("#bk-info").textContent = `${done.length} Backup(s)` + (list.length > done.length ? `, ${list.length - done.length} unvollständig` : "") +
+    ". Neueste zuerst.";
+  $("#bk-list").innerHTML = list.map((a) => `<div class="bk">
+      <div><b>${when(a.time)}</b> · ${esc(a.client || "?")}${a.checkpoint ? " " + badge("unvollständig", "warn") : ""}
+        <div class="sub"><code>${esc(a.name)}</code>${a.ha_name ? " · " + esc(a.ha_name) : ""} · ${size(a.size)}${a.nfiles != null ? " · " + a.nfiles + " Dateien" : ""}</div></div>
+      <div>${a.checkpoint ? "" : `<button class="small ghost" data-dl="${esc(a.name)}">Herunterladen</button>`}</div>
+    </div>`).join("") || `<div class="muted">Keine Backups.</div>`;
+  $("#bk-list").querySelectorAll("[data-dl]").forEach((b) => b.addEventListener("click", () => openDownload(b.dataset.dl)));
+}
+$("#bk-filter").addEventListener("change", (e) => { bkFilter = e.target.value; renderBackups(); });
+
+let dlArchive = null;
+function openDownload(name) {
+  dlArchive = bkData.archives.find((a) => a.name === name);
+  $("#dl-name").textContent = name;
+  $("#dl-format").querySelector('[value="ha"]').disabled = dlArchive.client !== "homeassistant";
+  $("#dl-format").value = "tar.gz";
+  $("#dl-password").value = "";
+  $("#dl-status").textContent = "";
+  $("#dl-error").classList.add("hidden");
+  $("#dl-link").classList.add("hidden");
+  $("#btn-dl-start").disabled = false;
+  updateDlForm();
+  $("#dl-card").classList.remove("hidden");
+  $("#dl-card").scrollIntoView({ behavior: "smooth" });
+}
+function updateDlForm() {
+  const f = $("#dl-format").value;
+  $("#dl-password").disabled = !["zip", "7z"].includes(f);
+  if ($("#dl-password").disabled) $("#dl-password").value = "";
+}
+$("#dl-format").addEventListener("change", updateDlForm);
+$("#btn-dl-close").addEventListener("click", () => $("#dl-card").classList.add("hidden"));
+$("#btn-dl-start").addEventListener("click", async () => {
+  $("#dl-error").classList.add("hidden");
+  $("#btn-dl-start").disabled = true;
+  try {
+    let d = await api("downloads", "POST", { archive: dlArchive.name, format: $("#dl-format").value, password: $("#dl-password").value });
+    while (d.state === "läuft") {
+      $("#dl-status").textContent = "Wird vorbereitet … (bei großen Backups dauert das)";
+      await new Promise((r) => setTimeout(r, 3000));
+      d = await api("downloads/" + d.token);
+    }
+    if (d.state !== "bereit") throw new Error(d.message || "Fehlgeschlagen");
+    const link = $("#dl-link");
+    link.href = "api/downloads/" + d.token + "/file";
+    link.setAttribute("download", d.filename);
+    link.classList.remove("hidden");
+    $("#dl-status").textContent = `${d.filename} ist bereit${d.fmt === "tar.gz" ? "" : " (" + size(d.size) + ", 24 Stunden lang)"}.`;
+    link.click();
+  } catch (e) {
+    $("#dl-error").textContent = e.message;
+    $("#dl-error").classList.remove("hidden");
+  } finally {
+    $("#btn-dl-start").disabled = false;
+  }
+});
 
 // Platte ---------------------------------------------------------------
 let diskInfo = null;
@@ -387,9 +461,21 @@ async function waitJob(id, done) {
 
 // Einstellungen --------------------------------------------------------
 const sform = $("#settings-form");
+function updateTemplateExample() {
+  const d = new Date(); const p = (n) => String(n).padStart(2, "0");
+  const ex = sform.archive_template.value
+    .replace("{clientname}", "seoka-dev").replace("YYYY", d.getFullYear()).replace("MM", p(d.getMonth() + 1))
+    .replace("DD", p(d.getDate())).replace("HH", p(d.getHours())).replace("mm", p(d.getMinutes())).replace("ss", p(d.getSeconds()));
+  $("#template-example").textContent = "Beispiel: " + ex;
+}
+sform.archive_template.addEventListener("input", updateTemplateExample);
 async function loadSettings() {
   const s = await api("settings");
   sform.client_host.value = s.client_host || "";
+  sform.archive_template.value = s.archive_template || "";
+  sform.check.value = s.check || "sun";
+  sform.check_data.checked = !!s.check_data;
+  updateTemplateExample();
   sform.client_host.placeholder = (s.detected_hosts || [])[0] || "automatisch";
   $("#detected-hosts").textContent = s.detected_hosts && s.detected_hosts.length
     ? "Erkannt: " + s.detected_hosts.join(", ") + ". Leer lassen für die erste." : "";
@@ -405,7 +491,13 @@ async function loadSettings() {
 sform.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {
-    await api("settings", "POST", { client_host: sform.client_host.value.trim() });
+    const tpl = sform.archive_template.value.trim();
+    if (state && tpl !== state.server.archive_template &&
+        !confirm("Neues Namensschema: Alle vorhandenen Archive werden umbenannt. Weiter?")) return;
+    await api("settings", "POST", {
+      client_host: sform.client_host.value.trim(), archive_template: tpl,
+      check: sform.check.value, check_data: sform.check_data.checked,
+    });
     $("#settings-error").classList.add("hidden");
     loadSettings();
   } catch (e) {
@@ -414,5 +506,5 @@ sform.addEventListener("submit", async (ev) => {
   }
 });
 
-show(["overview", "clients", "disk", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
+show(["overview", "backups", "clients", "disk", "settings"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview");
 setInterval(() => { if (current === "overview") load(); }, 15000);

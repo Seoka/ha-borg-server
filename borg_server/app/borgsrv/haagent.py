@@ -1,41 +1,54 @@
 """Borg als Backup-Speicherort für Home Assistant.
 
-Die Integration custom_components/borg_server meldet in HA einen Backup-
-Speicherort an und spricht diese API an. Jedes HA-Backup wird ein Archiv
-``ha-<backup_id>`` im lokalen Repo ``repos/homeassistant`` (unverschlüsselt,
-HA verwaltet die Aufbewahrung). Die Metadaten von HA (AgentBackup) stehen
-als JSON (base64) im Archiv-Kommentar.
+Die Integration custom_components/borg_server spricht diese API an. Ablauf:
 
-Erreichbar nur im internen Netz der Apps (kein Host-Port) und nur mit dem
-Token, das die App beim Start erzeugt und per Supervisor-Erkennung an HA
-übergibt.
+1. HA lädt ein Backup hoch -> es landet sofort als Datei in der Warteschlange
+   auf der Platte (das gemeinsame Repo kann gerade von einem Client belegt sein).
+2. Ein Hintergrund-Thread übernimmt es, sobald das Repo frei ist: Das äußere
+   tar und alle inneren ``*.tar.gz`` werden entpackt und als ein Dateibaum per
+   ``borg import-tar`` gespeichert (dedupliziert), Name nach Schema mit dem
+   Client ``homeassistant``. Metadaten und Aufbau stehen im Archiv-Kommentar.
+3. Zum Herunterladen/Wiederherstellen baut die App das Backup wieder
+   zusammen (gleiche Dateinamen, innere Archive neu gepackt).
+
+Verschlüsselte HA-Backups lassen sich nicht entpacken und werden unverändert
+gespeichert. Erreichbar nur im internen Netz von Home Assistant und mit dem
+Token, das die App per Supervisor-Erkennung übergibt.
 """
 
 import base64
+import copy
+import datetime as dt
 import hmac
 import ipaddress
 import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
+import tarfile
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import supervisor, util
+from . import naming, repo, supervisor, util
 
 PORT = int(os.environ.get("HA_AGENT_PORT", "8775"))
-REPO_NAME = "homeassistant"
-REPO = os.path.join(util.REPO_ROOT, REPO_NAME)
+CLIENT = "homeassistant"
 TOKEN_FILE = os.path.join(util.DATA_DIR, "ha_agent_token")
 COMPRESSION = "auto,zstd,10"
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 INTERNAL_NET = ipaddress.ip_network("172.30.32.0/23")
 CHUNK = 1024 * 1024
 MAX_META = 256 * 1024
+COMMENT_PREFIX = "ha1:"
+RETRY_SECONDS = 600
+TAR_EXTS = (".tar.gz", ".tgz", ".tar")
 
-_lock = threading.Lock()          # ein Schreibvorgang gleichzeitig
-_cache = {"list": None, "stale": None}
+_cfg = {"template": lambda: naming.DEFAULT_TEMPLATE, "on_change": lambda: None}
+_wake = threading.Event()
+_state_lock = threading.Lock()
 
 
 class AgentError(Exception):
@@ -44,157 +57,396 @@ class AgentError(Exception):
         self.status = status
 
 
+def configure(template_fn, on_change):
+    _cfg["template"] = template_fn
+    _cfg["on_change"] = on_change
+
+
+def _template():
+    return _cfg["template"]()
+
+
 def token():
     if not os.path.exists(TOKEN_FILE):
         util.write_json(TOKEN_FILE, {"token": secrets.token_urlsafe(32)})
     return util.read_json(TOKEN_FILE, {})["token"]
 
 
-def archive(backup_id):
+def check_id(backup_id):
     if not ID_RE.match(backup_id or ""):
         raise AgentError(400, "Ungültige Backup-ID.")
-    return f"ha-{backup_id}"
+    return backup_id
 
 
-def _borg(args, **kw):
-    return util.borg(args, **kw)
-
-
-def ensure_repo():
-    if not util.is_mounted():
+def _need_disk():
+    if not util.is_mounted() or not repo.exists():
         raise AgentError(503, "Backup-Platte nicht eingehängt.")
-    if os.path.isfile(os.path.join(REPO, "config")):
-        return
-    with _lock:
-        if os.path.isfile(os.path.join(REPO, "config")):
-            return
-        os.makedirs(REPO, exist_ok=True)
-        import pwd
-        p = pwd.getpwnam(util.BORG_USER)
-        os.chown(REPO, p.pw_uid, p.pw_gid)
-        os.chmod(REPO, 0o700)
-        r = _borg(["init", "--encryption=none", REPO], timeout=120)
-        if r.returncode != 0:
-            raise AgentError(500, f"Repo anlegen fehlgeschlagen: {r.stderr.strip()[-300:]}")
-        util.log.info("Repo für Home-Assistant-Backups angelegt.")
 
 
-def list_backups():
-    """Alle HA-Backups mit Metadaten (aus dem Archiv-Kommentar)."""
-    ensure_repo()
-    if _cache["list"] is not None:
-        return _cache["list"]
-    if _lock.locked() and _cache["stale"] is not None:
-        # Während ein Backup hochgeladen wird, hält borg die Sperre: alten Stand liefern.
-        return _cache["stale"]
-    r = _borg(["list", "--lock-wait", "600", "--format", "{name}{TAB}{comment}{NUL}", REPO], timeout=900)
-    if r.returncode != 0:
-        raise AgentError(500, f"borg list: {r.stderr.strip()[-300:]}")
-    out = []
-    for rec in r.stdout.split("\0"):
-        if not rec.strip() or "\t" not in rec:
-            continue
-        name, comment = rec.split("\t", 1)
-        if not name.startswith("ha-") or name.endswith(".checkpoint"):
-            continue
-        try:
-            meta = json.loads(base64.b64decode(comment.strip()))
-        except ValueError:
-            continue
-        out.append(meta)
-    _cache["list"] = _cache["stale"] = out
+# Warteschlange und Löschliste ----------------------------------------------------
+
+def spool_dir():
+    return repo.workdir("ha-spool")
+
+
+def _spool(backup_id, ext):
+    return os.path.join(spool_dir(), f"{backup_id}.{ext}")
+
+
+def _spooled():
+    """Hochgeladen, aber noch nicht im Repo: {id: meta}."""
+    out = {}
+    for f in sorted(os.listdir(spool_dir())):
+        if f.endswith(".json"):
+            bid = f[:-5]
+            if os.path.exists(_spool(bid, "tar")):
+                out[bid] = util.read_json(os.path.join(spool_dir(), f), {}).get("meta", {})
     return out
 
 
+def _deletions_file():
+    return os.path.join(repo.workdir(), "ha-delete.json")
+
+
+def _deletions():
+    return util.read_json(_deletions_file(), [])
+
+
+def _set_deletions(names):
+    util.write_json(_deletions_file(), sorted(set(names)))
+
+
+# Archive im Repo -----------------------------------------------------------------
+
+def decode_comment(comment):
+    if not comment or not comment.startswith(COMMENT_PREFIX):
+        return None
+    try:
+        return json.loads(base64.b64decode(comment[len(COMMENT_PREFIX):]))
+    except ValueError:
+        return None
+
+
+def _archived():
+    """Im Repo: {backup_id: (archivname, info)}; zum Löschen vorgemerkte fehlen."""
+    if not repo.exists():
+        return {}
+    gone = set(_deletions())
+    out = {}
+    for a in repo.archives(template=_template()):
+        if a.get("client") != CLIENT or a["checkpoint"] or a["name"] in gone:
+            continue
+        info = decode_comment(a.get("comment"))
+        if info and info.get("meta", {}).get("backup_id"):
+            out[info["meta"]["backup_id"]] = (a["name"], info)
+    return out
+
+
+def list_backups():
+    _need_disk()
+    items = {bid: info["meta"] for bid, (_, info) in _archived().items()}
+    items.update(_spooled())
+    return sorted(items.values(), key=lambda m: m.get("date") or "")
+
+
 def get_backup(backup_id):
-    archive(backup_id)
-    for b in list_backups():
-        if b.get("backup_id") == backup_id:
-            return b
+    check_id(backup_id)
+    for m in list_backups():
+        if m.get("backup_id") == backup_id:
+            return m
     raise AgentError(404, "Backup nicht gefunden.")
 
 
-def delete_backup(backup_id, compact=True):
-    name = archive(backup_id)
-    get_backup(backup_id)
-    with _lock:
-        r = _borg(["delete", "--lock-wait", "600", f"{REPO}::{name}"], timeout=3600)
-        _cache["list"] = None
-        if r.returncode != 0:
-            raise AgentError(500, f"borg delete: {r.stderr.strip()[-300:]}")
-    util.log.info(f"HA-Backup {backup_id} gelöscht.")
-    if compact:
-        threading.Thread(target=lambda: _borg(["compact", "--lock-wait", "600", REPO], timeout=6 * 3600),
-                         daemon=True).start()
+def delete_backup(backup_id):
+    check_id(backup_id)
+    _need_disk()
+    found = False
+    with _state_lock:
+        for ext in ("tar", "json"):
+            if os.path.exists(_spool(backup_id, ext)):
+                os.unlink(_spool(backup_id, ext))
+                found = True
+        arch = _archived().get(backup_id)
+        if arch:
+            _set_deletions(_deletions() + [arch[0]])
+            found = True
+    if not found:
+        raise AgentError(404, "Backup nicht gefunden.")
+    util.log.info(f"HA-Backup {backup_id} gelöscht (im Repo zum Löschen vorgemerkt).")
+    _wake.set()
 
 
 def upload(backup_id, meta, read, length):
-    """Tar-Stream aus read() als Archiv sichern. length=None: chunked."""
-    name = archive(backup_id)
-    ensure_repo()
-    # base64: borg ersetzt {Platzhalter} im Kommentar, JSON würde zerlegt
-    comment = base64.b64encode(json.dumps(meta, separators=(",", ":")).encode()).decode()
-    with _lock:
-        _cache["list"] = None
-        exists = _borg(["info", "--lock-wait", "600", f"{REPO}::{name}"], timeout=600).returncode == 0
-        if exists:
-            r = _borg(["delete", "--lock-wait", "600", f"{REPO}::{name}"], timeout=3600)
-            if r.returncode != 0:
-                raise AgentError(500, f"Altes Archiv nicht ersetzbar: {r.stderr.strip()[-300:]}")
-        cmd = ["su-exec", util.BORG_USER, "borg", "create", "--lock-wait", "600", "--compression", COMPRESSION,
-               "--comment", comment, "--stdin-name", f"{name}.tar", f"{REPO}::{name}", "-"]
-        env = dict(os.environ, **util.borg_env())
-        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
-        received = 0
-        try:
+    """Tar-Stream in die Warteschlange schreiben (die Übernahme folgt im Hintergrund)."""
+    check_id(backup_id)
+    _need_disk()
+    part = _spool(backup_id, "part")
+    received = 0
+    try:
+        with open(part, "wb") as f:
             for chunk in read():
-                proc.stdin.write(chunk)
+                f.write(chunk)
                 received += len(chunk)
-            proc.stdin.close()
-        except (BrokenPipeError, ConnectionError, OSError) as e:
-            proc.kill()
-            _, err = proc.communicate()
-            _borg(["delete", "--lock-wait", "60", f"{REPO}::{name}.checkpoint"], timeout=600)
-            reason = err.decode(errors="replace").strip()[-300:] if isinstance(e, BrokenPipeError) and err else e
-            raise AgentError(500, f"Übertragung abgebrochen: {reason}") from e
-        _, err = proc.communicate()
-        _cache["list"] = None
-        if proc.returncode not in (0, 1):
-            raise AgentError(500, f"borg create: {err.decode(errors='replace').strip()[-300:]}")
-        if length is not None and received != length:
-            _borg(["delete", "--lock-wait", "600", f"{REPO}::{name}"], timeout=3600)
-            raise AgentError(400, f"Unvollständig: {received} von {length} Bytes.")
-    util.log.info(f"HA-Backup {backup_id} gesichert ({received / 2**20:.0f} MiB).")
+            f.flush()
+            os.fsync(f.fileno())
+    except (ConnectionError, OSError) as e:
+        if os.path.exists(part):
+            os.unlink(part)
+        raise AgentError(500, f"Übertragung abgebrochen: {e}") from e
+    if length is not None and received != length:
+        os.unlink(part)
+        raise AgentError(400, f"Unvollständig: {received} von {length} Bytes.")
+    with _state_lock:
+        arch = _archived().get(backup_id)
+        if arch:   # erneut hochgeladen: altes Archiv ersetzen
+            _set_deletions(_deletions() + [arch[0]])
+        os.replace(part, _spool(backup_id, "tar"))
+        util.write_json(_spool(backup_id, "json"), {"meta": meta, "received": util.iso(util.now())})
+    util.log.info(f"HA-Backup {backup_id} angenommen ({received / 2**20:.0f} MiB), Übernahme ins Repo folgt.")
+    _wake.set()
     return received
 
 
-def download(backup_id):
-    """Prozess, dessen stdout das Tar liefert."""
-    name = archive(backup_id)
-    get_backup(backup_id)
-    cmd = ["su-exec", util.BORG_USER, "borg", "extract", "--lock-wait", "600", "--stdout", f"{REPO}::{name}"]
-    env = dict(os.environ, **util.borg_env())
-    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+# Entpacken und Zusammenbauen -----------------------------------------------------------
+
+def _plain(name):
+    return name[2:] if name.startswith("./") else name
+
+
+def _split(name):
+    base = _plain(name)
+    for ext in TAR_EXTS:
+        if base.endswith(ext):
+            return base[: -len(ext)], ext
+    return base, ""
+
+
+def _open_inner(outer, member):
+    """Inneres tar als Stream öffnen; (None, None), wenn es keins ist (z. B. verschlüsselt)."""
+    try:
+        t = tarfile.open(fileobj=outer.extractfile(member), mode="r|*")
+        return t, t.next()
+    except (tarfile.TarError, OSError, EOFError, ValueError):
+        return None, None
+
+
+def layout(spool_path):
+    """Aufbau des HA-Backups: äußere Einträge, welche davon entpackbare tars sind."""
+    out = []
+    with tarfile.open(spool_path, mode="r:") as outer:
+        for m in outer:
+            e = {"name": m.name, "mode": m.mode, "mtime": m.mtime, "uid": m.uid, "gid": m.gid,
+                 "uname": m.uname, "gname": m.gname}
+            stem, ext = _split(m.name)
+            if m.isdir():
+                e["kind"] = "dir"
+            elif m.isfile() and ext:
+                inner, first = _open_inner(outer, m)
+                if inner is not None:
+                    e.update(kind="tar", dir=stem, gzip=ext != ".tar",
+                             dot=bool(first and (first.name == "." or first.name.startswith("./"))))
+                    inner.close()
+                else:
+                    e.update(kind="file", path=f"_raw/{stem}{ext}")
+            elif m.isfile():
+                e.update(kind="file", path=stem)
+            else:
+                continue
+            out.append(e)
+    return out
+
+
+def flatten(spool_path, lay, out):
+    """Äußeres und innere tars als einen Dateibaum in das tar ``out`` schreiben."""
+    by_name = {e["name"]: e for e in lay}
+    with tarfile.open(spool_path, mode="r:") as outer:
+        for m in outer:
+            e = by_name.get(m.name)
+            if not e or e["kind"] == "dir":
+                continue
+            if e["kind"] == "file":
+                n = copy.copy(m)
+                n.name = e["path"]
+                out.addfile(n, outer.extractfile(m))
+                continue
+            inner, im = _open_inner(outer, m)
+            if inner is None:
+                raise RuntimeError(f"{m.name} lässt sich nicht mehr öffnen.")
+            prefix = e["dir"] + "/"
+            while im is not None:
+                rel = _plain(im.name)
+                if rel not in (".", ""):
+                    n = copy.copy(im)
+                    n.name = prefix + rel
+                    if im.islnk():
+                        n.linkname = prefix + _plain(im.linkname)
+                    out.addfile(n, inner.extractfile(im) if im.isfile() else None)
+                im = inner.next()
+            inner.close()
+
+
+def _import(backup_id):
+    meta = util.read_json(_spool(backup_id, "json"), {}).get("meta") or {}
+    when = util.parse_time(meta.get("date")) or util.now()
+    names = {a["name"] for a in repo.archives(template=_template())}
+    name = naming.unique_name(_template(), CLIENT, when, names)
+    src = _spool(backup_id, "tar")
+    lay = layout(src)
+    comment = COMMENT_PREFIX + base64.b64encode(json.dumps(
+        {"meta": meta, "layout": lay}, separators=(",", ":")).encode()).decode()
+    stamp = when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + "+00:00"
+    errors = {}
+    rd, wr = os.pipe()
+
+    def producer():
+        try:
+            with os.fdopen(wr, "wb") as w, tarfile.open(fileobj=w, mode="w|", format=tarfile.PAX_FORMAT) as out:
+                flatten(src, lay, out)
+        except Exception as e:  # noqa: BLE001 - an den Importer melden
+            errors["flatten"] = e
+
+    t = threading.Thread(target=producer, daemon=True)
+    t.start()
+    cmd = ["su-exec", util.BORG_USER, "borg", "import-tar", "--lock-wait", repo.LOCK_WAIT,
+           "--compression", COMPRESSION, "--timestamp", stamp, "--comment", comment, f"{repo.REPO}::{name}", "-"]
+    with os.fdopen(rd, "rb") as r:
+        proc = subprocess.run(cmd, stdin=r, capture_output=True, env={**os.environ, **util.borg_env()},
+                              timeout=24 * 3600)
+    t.join()
+    if errors or proc.returncode not in (0, 1):
+        repo.write(["delete", f"{repo.REPO}::{name}"], timeout=3600)
+        err = errors.get("flatten") or proc.stderr.decode(errors="replace").strip()[-300:]
+        raise RuntimeError(f"Übernahme fehlgeschlagen: {err}")
+    return name
+
+
+def rebuild(backup_id, dest):
+    """Backup aus dem Repo wieder als HA-Backup-tar nach ``dest`` schreiben."""
+    arch = _archived().get(backup_id)
+    if not arch:
+        raise AgentError(404, "Backup nicht gefunden.")
+    name, info = arch
+    tmpdir = repo.workdir("tmp", f"rebuild-{backup_id}-{secrets.token_hex(4)}")
+    try:
+        with repo.gate.read():
+            proc = subprocess.Popen(["su-exec", util.BORG_USER, "borg", "export-tar", "--bypass-lock",
+                                     f"{repo.REPO}::{name}", "-"], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, env={**os.environ, **util.borg_env()})
+            members = tarfile.open(fileobj=proc.stdout, mode="r|")
+            pending = members.next()
+            with tarfile.open(dest, mode="w", format=tarfile.PAX_FORMAT) as out:
+                for e in info["layout"]:
+                    ti = tarfile.TarInfo(e["name"])
+                    for k in ("mode", "mtime", "uid", "gid", "uname", "gname"):
+                        setattr(ti, k, e[k])
+                    if e["kind"] == "dir":
+                        ti.type = tarfile.DIRTYPE
+                        out.addfile(ti)
+                        continue
+                    if e["kind"] == "file":
+                        if pending is None or pending.name.rstrip("/") != e["path"]:
+                            raise AgentError(500, f"Archiv passt nicht zum Aufbau ({e['path']}).")
+                        ti.size = pending.size
+                        out.addfile(ti, members.extractfile(pending))
+                        pending = members.next()
+                        continue
+                    inner_path = os.path.join(tmpdir, "inner")
+                    prefix = e["dir"] + "/"
+                    dot = "./" if e.get("dot") else ""
+                    kw = {"compresslevel": 6} if e["gzip"] else {}
+                    with tarfile.open(inner_path, mode="w:gz" if e["gzip"] else "w",
+                                      format=tarfile.PAX_FORMAT, **kw) as it:
+                        while pending is not None and pending.name.startswith(prefix):
+                            n = copy.copy(pending)
+                            n.name = dot + pending.name[len(prefix):]
+                            if pending.islnk() and pending.linkname.startswith(prefix):
+                                n.linkname = dot + pending.linkname[len(prefix):]
+                            it.addfile(n, members.extractfile(pending) if pending.isfile() else None)
+                            pending = members.next()
+                    ti.size = os.path.getsize(inner_path)
+                    with open(inner_path, "rb") as f:
+                        out.addfile(ti, f)
+                    os.unlink(inner_path)
+            members.close()
+            proc.stdout.close()
+            proc.wait()
+            if proc.returncode not in (0, 1):
+                raise AgentError(500, f"export-tar: {proc.stderr.read().decode(errors='replace')[-300:]}")
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    return dest
+
+
+# Hintergrund: übernehmen und löschen ----------------------------------------------------
+
+def _process(failed):
+    changed = False
+    for name in _deletions():
+        with repo.write_lock:
+            r = repo.write(["delete", f"{repo.REPO}::{name}"], timeout=6 * 3600)
+        if r.returncode == 0 or "does not exist" in (r.stdout + r.stderr):
+            with _state_lock:
+                _set_deletions([n for n in _deletions() if n != name])
+            util.log.info(f"HA-Archiv {name} gelöscht.")
+            changed = True
+        else:
+            util.log.warning(f"HA-Archiv {name} löschen: {repo.short_error(r)}")
+    for bid in list(_spooled()):
+        if failed.get(bid, 0) > time.time():
+            continue
+        try:
+            with repo.write_lock:
+                name = _import(bid)
+            repo.invalidate()
+            with _state_lock:
+                if os.path.exists(_spool(bid, "json")):
+                    for ext in ("tar", "json"):
+                        if os.path.exists(_spool(bid, ext)):
+                            os.unlink(_spool(bid, ext))
+                else:   # während der Übernahme in HA gelöscht
+                    _set_deletions(_deletions() + [name])
+                    _wake.set()
+            util.log.info(f"HA-Backup {bid} entpackt im Repo gesichert: {name}")
+            changed = True
+            failed.pop(bid, None)
+        except Exception as e:  # noqa: BLE001 - später erneut versuchen
+            failed[bid] = time.time() + RETRY_SECONDS
+            util.log.warning(f"HA-Backup {bid}: {e}")
+    return changed
+
+
+def worker():
+    failed = {}
+    while True:
+        if util.is_mounted() and repo.exists():
+            try:
+                if _process(failed):
+                    repo.invalidate()
+                    _cfg["on_change"]()
+            except Exception as e:  # noqa: BLE001 - Thread am Leben halten
+                util.log.warning(f"HA-Warteschlange: {e}")
+        _wake.wait(RETRY_SECONDS)
+        _wake.clear()
 
 
 def status():
     """Kurzübersicht für Oberfläche und MQTT."""
-    if not util.is_mounted() or not os.path.isfile(os.path.join(REPO, "config")):
-        return {"enabled": True, "backups": 0, "last_backup": None, "size": 0}
+    if not util.is_mounted() or not repo.exists():
+        return {"enabled": True, "backups": 0, "pending": 0, "last_backup": None, "size": 0}
     try:
-        items = list_backups()
-    except AgentError as e:
+        arch = _archived()
+        pending = _spooled()
+    except (repo.RepoError, OSError) as e:
         return {"enabled": True, "error": str(e)}
-    last = max((b.get("date") for b in items if b.get("date")), default=None)
-    r = util.run(["du", "-sb", REPO], timeout=600)
-    size = int(r.stdout.split()[0]) if r.returncode == 0 and r.stdout else None
-    return {"enabled": True, "backups": len(items), "last_backup": last, "size": size}
+    metas = [info["meta"] for _, info in arch.values()] + list(pending.values())
+    last = max((m.get("date") for m in metas if m.get("date")), default=None)
+    return {"enabled": True, "backups": len(metas), "pending": len(pending), "last_backup": last,
+            "size": sum(m.get("size") or 0 for m in metas)}
 
 
 def announce():
     """Zugang per Supervisor-Erkennung an Home Assistant geben."""
-    info = supervisor.self_info()
-    host = info.get("hostname")
+    host = supervisor.self_info().get("hostname")
     if not host:
         return
     res = supervisor.api("/discovery", method="POST", body={
@@ -265,6 +517,18 @@ class Handler(BaseHTTPRequestHandler):
                 yield part
         return fixed, length
 
+    def _send_file(self, path, delete_after=False):
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-tar")
+            self.send_header("Content-Length", str(os.path.getsize(path)))
+            self.end_headers()
+            with open(path, "rb") as f:
+                shutil.copyfileobj(f, self.wfile, CHUNK)
+        finally:
+            if delete_after and os.path.exists(path):
+                os.unlink(path)
+
     def _route(self, method):
         try:
             self._auth()
@@ -273,13 +537,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise AgentError(404, "Unbekannt.")
             parts = parts[2:]
             if method == "GET" and parts == ["info"]:
-                st = os.statvfs(util.MOUNT_POINT) if util.is_mounted() else None
-                return self._json(200, {"ok": util.is_mounted(), "version": os.environ.get("APP_VERSION", "dev"),
+                ok = util.is_mounted() and repo.exists()
+                st = os.statvfs(util.MOUNT_POINT) if ok else None
+                return self._json(200, {"ok": ok, "version": os.environ.get("APP_VERSION", "dev"),
                                         "free": st.f_bavail * st.f_frsize if st else None})
             if method == "GET" and parts == ["backups"]:
                 return self._json(200, {"backups": list_backups()})
             if len(parts) == 2 and parts[0] == "backups":
-                bid = parts[1]
+                bid = check_id(parts[1])
                 if method == "GET":
                     return self._json(200, get_backup(bid))
                 if method == "DELETE":
@@ -299,25 +564,13 @@ class Handler(BaseHTTPRequestHandler):
                     n = upload(bid, meta, read, length)
                     return self._json(200, {"ok": True, "bytes": n})
             if len(parts) == 3 and parts[0] == "backups" and parts[2] == "download" and method == "GET":
-                meta = get_backup(parts[1])
-                proc = download(parts[1])
-                self.send_response(200)
-                self.send_header("Content-Type", "application/x-tar")
-                self.send_header("Content-Length", str(meta.get("size")))
-                self.end_headers()
-                try:
-                    while True:
-                        part = proc.stdout.read(CHUNK)
-                        if not part:
-                            break
-                        self.wfile.write(part)
-                finally:
-                    proc.stdout.close()
-                    proc.wait()
-                    if proc.returncode not in (0, 1):
-                        util.log.warning(f"HA-Backup {parts[1]} herunterladen: {proc.stderr.read().decode()[-200:]}")
-                        self.close_connection = True
-                return None
+                bid = check_id(parts[1])
+                get_backup(bid)
+                if os.path.exists(_spool(bid, "tar")):
+                    return self._send_file(_spool(bid, "tar"))
+                dest = os.path.join(repo.workdir("tmp"), f"ha-{bid}-{secrets.token_hex(4)}.tar")
+                rebuild(bid, dest)
+                return self._send_file(dest, delete_after=True)
             raise AgentError(404, "Unbekannt.")
         except AgentError as e:
             self.close_connection = method in ("PUT",)
@@ -341,5 +594,10 @@ def serve():
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True, name="ha-agent").start()
+    threading.Thread(target=worker, daemon=True, name="ha-worker").start()
     util.log.info(f"Backup-Speicherort für Home Assistant bereit (interner Port {PORT}).")
     return srv
+
+
+def wake():
+    _wake.set()

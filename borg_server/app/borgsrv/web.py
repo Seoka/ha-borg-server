@@ -8,11 +8,12 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
-from . import borgops, disks, haagent, sshd, store, supervisor, util
+from . import disks, downloads, haagent, naming, sshd, store, supervisor, util
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
 WWW = os.environ.get("WWW_DIR", os.path.join(os.path.dirname(__file__), "..", "www"))
@@ -35,24 +36,40 @@ def _client_view(app, c):
 def setup_info(app, c):
     host = app.store.settings().get("client_host") or (supervisor.host_addresses() or ["<ha-adresse>"])[0]
     port = supervisor.ssh_port()
-    repo = f"ssh://borg@{host}:{port}{borgops.repo_path(c['name'])}"
+    url = f"ssh://borg@{host}:{port}/borg"
     known = f"[{host}]:{port} {sshd.host_key_pub()}"
-    archive = f"{c['name']}-{{now}}"
+    example = naming.format_name(app.template(), c["name"], util.now())
     lines = [
         "# 1. Host-Key des Borg Servers eintragen (einmalig)",
         f"echo '{known}' >> ~/.ssh/known_hosts",
         "",
         "# 2. Verbindung (z. B. in ~/.profile oder im Backup-Skript)",
         "export BORG_RSH='ssh -i ~/.ssh/borg_ha'",
-        f"export BORG_REPO='{repo}'",
+        f"export BORG_REPO='{url}'",
         "",
-        "# 3. Repo einmalig anlegen",
-        "borg init --encryption=none",
+        "# 3. Backup. Der Server benennt das Archiv selbst, z. B.",
+        f"#    {example}",
+        "#    (kein borg init nötig; abgebrochene Backups setzt der nächste Lauf fort)",
+        "borg create --stats --compression zstd ::backup /pfad/zu/daten",
         "",
-        "# 4. Backup",
-        f"borg create --stats --compression zstd ::'{archive}' /pfad/zu/daten",
+        "# Wiederherstellen: nur eigene Archive sind sichtbar",
+        "#   borg list    /    borg extract ::<archiv> [pfad]",
+        "# Löschen und prune sind gesperrt; die Aufbewahrung regelt die App.",
     ]
-    return {"host": host, "port": port, "repo": repo, "known_hosts": known, "script": "\n".join(lines)}
+    return {"host": host, "port": port, "repo": url, "known_hosts": known, "script": "\n".join(lines),
+            "example_name": example}
+
+
+def archive_list(app):
+    """Alle Archive, neueste zuerst, mit Client und (bei HA) dem Backup-Namen."""
+    out = []
+    for a in reversed(app.repos.items):
+        e = {k: a.get(k) for k in ("name", "client", "time", "time_end", "size", "nfiles", "checkpoint", "hostname")}
+        info = haagent.decode_comment(a.get("comment")) if a.get("client") == haagent.CLIENT else None
+        if info:
+            e["ha_name"] = info["meta"].get("name")
+        out.append(e)
+    return out
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -92,6 +109,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": "Nur über Home Assistant erreichbar."})
         path = urlparse(self.path).path
         try:
+            m = re.match(r"^/api/downloads/([A-Za-z0-9_-]{10,40})/file$", path)
+            if m and method == "GET":
+                return self._download(m.group(1))
             if path.startswith("/api/"):
                 if method in ("POST", "PUT", "DELETE") and self.headers.get("X-Requested-With") != "borg-ui":
                     raise ApiError(403, "Fehlender Anfrage-Header.")
@@ -107,6 +127,32 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:  # noqa: BLE001 - Fehler in die Oberfläche geben
             util.log.warning(f"API {method} {path}: {e}")
             return self._send(500, {"error": str(e)})
+
+    def _download(self, tok):
+        it = downloads.get(tok)
+        if not it or it["state"] != "bereit":
+            raise ApiError(404, "Download nicht (mehr) vorhanden.")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Disposition", f'attachment; filename="{it["filename"]}"')
+        self.send_header("Cache-Control", "no-store")
+        if it["fmt"] == "tar.gz":
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.close_connection = True
+            try:
+                downloads.stream_targz(it["archive"], self.wfile)
+            except (BrokenPipeError, ConnectionError):
+                pass
+            return None
+        self.send_header("Content-Length", str(os.path.getsize(it["path"])))
+        self.end_headers()
+        with open(it["path"], "rb") as f:
+            try:
+                shutil.copyfileobj(f, self.wfile, 1024 * 1024)
+            except (BrokenPipeError, ConnectionError):
+                pass
+        return None
 
     def _static(self, path):
         name = "index.html" if path in ("", "/") else path.lstrip("/")
@@ -150,6 +196,24 @@ def route(app, method, path, body):
             "ha_backups": app.ha_status,
         }
 
+    if parts == ["archives"] and method == "GET":
+        app.repos.refresh()
+        return {"archives": archive_list(app), "clients": [c["name"] for c in app.store.clients()]
+                + [haagent.CLIENT]}
+
+    if parts == ["downloads"] and method == "POST":
+        try:
+            return downloads.start(str(body.get("archive") or ""), str(body.get("format") or ""),
+                                   str(body.get("password") or ""), app.repos.items)
+        except downloads.DownloadError as e:
+            raise ApiError(400, str(e)) from e
+
+    if len(parts) == 2 and parts[0] == "downloads" and method == "GET":
+        v = downloads.view(parts[1])
+        if not v:
+            raise ApiError(404, "Download nicht (mehr) vorhanden.")
+        return v
+
     if parts == ["ha-agent"] and method == "GET":
         return {"host": supervisor.self_info().get("hostname"), "port": haagent.PORT, "token": haagent.token()}
 
@@ -164,7 +228,12 @@ def route(app, method, path, body):
         if method == "GET":
             return {**app.store.settings(), "detected_hosts": supervisor.host_addresses()}
         if method == "POST":
-            return app.store.set_settings(body)
+            old = app.template()
+            s = app.store.set_settings(body)
+            if s["archive_template"] != old:
+                app.apply_clients()
+                app.start_job("rename", "Archive umbenennen", lambda: app.rename_archives(old))
+            return s
 
     if parts and parts[0] == "clients":
         if len(parts) == 1 and method == "POST":
@@ -180,9 +249,6 @@ def route(app, method, path, body):
             if method == "GET":
                 return _client_view(app, c)
             if method == "POST":
-                body = dict(body)
-                if body.get("passphrase") == "":
-                    body["passphrase"] = None if not body.get("clear_passphrase") else ""
                 c = app.store.upsert({**body, "name": parts[1]}, original_name=parts[1])
                 app.apply_clients()
                 app.refresh_status()
@@ -192,7 +258,7 @@ def route(app, method, path, body):
                 app.store.delete(parts[1])
                 app.apply_clients()
                 app.refresh_status()
-                util.log.info(f"Zugang für Client '{parts[1]}' entfernt (Repo-Daten bleiben auf der Platte).")
+                util.log.info(f"Zugang für Client '{parts[1]}' entfernt (seine Archive bleiben im Repo).")
                 return {"ok": True}
 
     if parts == ["run"] and method == "POST":

@@ -3,7 +3,6 @@
 
 OPTIONS_FILE="${OPTIONS_FILE:-/data/options.json}"
 MOUNT_POINT="${MOUNT_POINT:-/backup-disk}"
-export REPO_ROOT="${MOUNT_POINT}/repos"
 STATE_DIR="${STATE_DIR:-/data/state}"
 export BORG_USER="borg"
 

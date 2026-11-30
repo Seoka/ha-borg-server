@@ -1,8 +1,9 @@
-# Bewusst ohne HA-Base-Image: schlankes Alpine. Dienst in Python (nur Standardbibliothek + paho-mqtt),
-# Platten-Schritte in scripts/disk.sh.
+# Bewusst ohne HA-Base-Image: schlankes Alpine. Dienst in Python (Standardbibliothek, paho-mqtt,
+# borg selbst für den Serve-Wächter), Platten-Schritte in scripts/disk.sh.
 FROM alpine:3.24
 
 RUN apk add --no-cache \
+        7zip \
         bash \
         borgbackup \
         coreutils \
@@ -26,7 +27,7 @@ RUN apk add --no-cache \
     && adduser -D -u 2000 -h /home/borg -s /bin/sh borg \
     # Konto entsperren (sonst lehnt sshd ohne PAM den Login ab), aber ohne Passwort
     && sed -i -E 's/^borg:!*:/borg:*:/' /etc/shadow \
-    && mkdir -p /etc/ssh/authorized_keys /backup-disk \
+    && mkdir -p /etc/ssh/authorized_keys /etc/borgsrv /backup-disk \
     && rm -f /etc/ssh/ssh_host_*
 
 ARG BUILD_VERSION=dev
@@ -35,7 +36,11 @@ ENV APP_VERSION=${BUILD_VERSION} PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 COPY sshd_config /etc/ssh/sshd_config
 COPY scripts/ /opt/borg-server/scripts/
 COPY app/ /opt/borg-server/app/
-RUN chmod 0755 /opt/borg-server/scripts/*.sh
+RUN chmod 0755 /opt/borg-server/scripts/*.sh \
+    # Erzwungenes SSH-Kommando je Client: borg serve mit Wächter (borgsrv/serve.py)
+    && printf '#!/bin/sh\ncd /\nexec env PYTHONPATH=/opt/borg-server/app python3 -B -m borgsrv.serve "$@"\n' \
+        > /usr/local/bin/borgsrv-serve \
+    && chmod 0755 /usr/local/bin/borgsrv-serve
 
 WORKDIR /opt/borg-server/app
 CMD ["python3", "-m", "borgsrv.main"]

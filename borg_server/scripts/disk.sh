@@ -176,8 +176,7 @@ mount_disk() {
     mount -t "$fstype" -o "$opts" "$src" "$MOUNT_POINT"
     log "$src ($fstype, $(blkid -o value -s LABEL "$src" 2>/dev/null || echo ohne Label)) eingehängt unter $MOUNT_POINT [$opts]."
 
-    mkdir -p "$REPO_ROOT" "$BORG_BASE_DIR" "$BORG_CACHE_DIR"
-    chown root:root "$REPO_ROOT" && chmod 0755 "$REPO_ROOT"
+    mkdir -p "$BORG_BASE_DIR" "$BORG_CACHE_DIR"
     chown "$BORG_USER:$BORG_USER" "$BORG_BASE_DIR" "$BORG_CACHE_DIR"
     chmod 0700 "$BORG_BASE_DIR" "$BORG_CACHE_DIR"
 }

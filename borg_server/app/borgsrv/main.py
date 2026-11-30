@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from . import borgops, disks, haagent, mqtt, smart, sshd, store, supervisor, util, web
+from . import borgops, disks, downloads, haagent, mqtt, repo, smart, sshd, store, supervisor, util, web
 
 VERSION = os.environ.get("APP_VERSION", "dev")
 STATUS_INTERVAL = int(os.environ.get("STATUS_INTERVAL", "600"))
@@ -39,6 +39,7 @@ class App:
         self.disk_error = None
         self.disk_lock = threading.Lock()     # Einhängen/Formatieren
         self.maint_lock = threading.Lock()    # Wartung
+        self.repo_error = None
         self.jobs = {}
         self.stopping = threading.Event()
         self.wake = threading.Event()
@@ -61,9 +62,25 @@ class App:
             util.log.warning(f"Platte nicht eingehängt: {e}")
             return False
 
+    def template(self):
+        return self.store.settings()["archive_template"]
+
+    def prepare_repo(self):
+        """Gemeinsames Repo anlegen bzw. alte Repos übernehmen (vor sshd)."""
+        self.repo_error = None
+        if not util.is_mounted():
+            return
+        try:
+            with repo.write_lock:
+                repo.ensure(self.template())
+        except Exception as e:  # noqa: BLE001 - in der Oberfläche zeigen
+            self.repo_error = str(e)
+            util.log.warning(f"Repo: {e}")
+
     def apply_clients(self):
-        """authorized_keys schreiben; sshd nur mit eingehängter Platte."""
-        mounted = util.is_mounted()
+        """authorized_keys schreiben; sshd nur mit eingehängter Platte und Repo."""
+        repo.write_serve_config(self.template())
+        mounted = util.is_mounted() and repo.exists()
         store.write_authorized_keys(self.store.clients(), mounted)
         if mounted and not self.sshd.running:
             self.sshd.start()
@@ -90,6 +107,7 @@ class App:
                 disks.format_disk(self.disk_value, unchecked, filesystem, label)
             finally:
                 self.mount()
+                self.prepare_repo()
                 self.apply_clients()
             self.repos.refresh(force=True)
 
@@ -119,18 +137,43 @@ class App:
         return job
 
     def maintenance(self, names=None, only_check=False, force_check=False):
+        """prune je Client nach seinen Regeln, danach compact und (am Prüftag) check des Repos."""
         with self.maint_lock:
-            if not util.is_mounted():
-                raise RuntimeError("Platte nicht eingehängt.")
+            if not util.is_mounted() or not repo.exists():
+                raise RuntimeError("Platte oder Repo fehlt.")
+            settings = self.store.settings()
             clients = [c for c in self.store.clients() if names is None or c["name"] in names]
-            results = []
-            for c in clients:
-                results.append(borgops.maintain(c, force_check=force_check, only_check=only_check))
-            data = borgops.save_maintenance(results)
+            results, problems, steps = [], [], []
+            with repo.write_lock:
+                if not only_check:
+                    for c in clients:
+                        results.append(borgops.prune(c, settings["archive_template"]))
+                    err = borgops.compact()
+                    if err:
+                        problems.append(err)
+                    else:
+                        steps.append("compact")
+                today = util.now().strftime("%a").lower()[:3]
+                if only_check or force_check or settings["check"] in ("daily", today):
+                    err = borgops.check(settings["check_data"])
+                    if err:
+                        problems.append(err)
+                    else:
+                        steps.append("check")
+            repo.invalidate()
+            repo_result = {"state": "fehler" if problems else "ok", "message": "; ".join(problems),
+                           "steps": steps, "at": util.iso(util.now())}
+            data = borgops.save_maintenance(results, repo_result)
             self.repos.refresh(force=True)
-            bad = [r["name"] for r in results if r["state"] == "fehler"]
+            bad = [r["name"] for r in results if r["state"] == "fehler"] + (["Repo"] if problems else [])
             util.log.info(f"Wartung beendet: {data['state']}")
-            return f"Fehler bei: {', '.join(bad)}" if bad else f"{len(results)} Repo(s) ok"
+            return f"Fehler bei: {', '.join(bad)}" if bad else "ok"
+
+    def rename_archives(self, old_template):
+        with repo.write_lock:
+            n = repo.rename_all(self.template(), old_template=old_template)
+        self.refresh_status(force=True)
+        return f"{n} Archiv(e) umbenannt"
 
     def on_command(self, cmd):
         if cmd == "maintenance":
@@ -160,7 +203,12 @@ class App:
             "disk_problem": (sm.get("state") in ("Warnung", "FEHLER")) or not util.is_mounted(),
             "last_maintenance": m.get("last_run"),
             "maintenance_state": m.get("state"),
+            "maintenance_repo": m.get("repo"),
             "sshd": self.sshd.running,
+            "repo": repo.REPO if repo.exists() else None,
+            "repo_size": self.repos.size,
+            "repo_error": self.repo_error or self.repos.error,
+            "archive_template": self.template(),
         }
 
     def publish(self):
@@ -215,10 +263,13 @@ class App:
         util.log.info(f"Host-Key: {sshd.host_key_fingerprint()}")
 
         web.serve(self)
-        haagent.serve()
         self.mount()
+        self.prepare_repo()
         self.apply_clients()
+        haagent.configure(self.template, self.refresh_status)
+        haagent.serve()
         haagent.announce()
+        downloads.cleanup()
 
         cfg = supervisor.mqtt()
         if cfg:
