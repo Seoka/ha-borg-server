@@ -1,0 +1,64 @@
+#!/bin/bash
+# End-to-End mit echtem Home Assistant (Container): Erkennung, Backup in Borg,
+# Download, Löschen. Die Supervisor-Erkennung spielt eine Test-Integration nach.
+set -euo pipefail
+HA_IMAGE="${HA_IMAGE:-ghcr.io/home-assistant/home-assistant:2026.11.3}"
+work="$(mktemp -d)"
+net="borgha-$$"
+srv="srv-$$"; ha="ha-$$"
+loop=""
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=lib.sh
+source "$(dirname "$0")/lib.sh"
+
+cleanup() {
+    [[ -n "${KEEP:-}" ]] && return 0
+    docker rm -f "$srv" "$ha" >/dev/null 2>&1 || true
+    docker network rm "$net" >/dev/null 2>&1 || true
+    [[ -n "$loop" ]] && losetup -d "$loop" 2>/dev/null || true
+    rm -rf "$work"
+}
+trap cleanup EXIT
+
+truncate -s 2G "$work/disk.img"
+mkfs.ext4 -q -L borgbackup "$work/disk.img"
+loop="$(losetup -f --show "$work/disk.img")"
+mkdir -p "$work/data" "$work/ha/custom_components"
+docker network create "$net" >/dev/null
+
+start_srv "$(jq -n --arg d "$loop" '{disk: $d, hdd_idle_minutes: 0, maintenance_time: "05:00"}')" \
+    --network "$net" --privileged -v /dev:/dev
+wait_log "eingehängt" || fail "Platte nicht eingehängt"
+tok="$(api GET ha-agent | jq -r .token)"
+
+cp -r "$here/../custom_components/borg_server" "$here/ha/borg_discovery_test" "$work/ha/custom_components/"
+cat >"$work/ha/configuration.yaml" <<YAML
+homeassistant:
+  name: Test
+  time_zone: Europe/Berlin
+default_config:
+logger:
+  default: warning
+  logs:
+    custom_components.borg_server: debug
+    homeassistant.components.backup: info
+borg_discovery_test:
+  host: $srv
+  port: 8775
+  token: $tok
+YAML
+head -c 30M /dev/urandom >"$work/ha/gross.bin"   # damit das Backup in Stücken fließt
+docker run -d --name "$ha" --network "$net" -v "$work/ha:/config" -v "$here/ha:/e2e:ro" "$HA_IMAGE" >/dev/null
+if ! docker exec "$ha" python3 /e2e/e2e.py; then
+    docker logs "$ha" 2>&1 | grep -iE "borg|backup|error" | tail -40
+    fail "Home Assistant E2E"
+fi
+[[ "$(srvlog)" == *"HA-Backup "*" gesichert"* ]] || fail "App hat kein Backup angenommen"
+[[ "$(srvlog)" == *"HA-Backup "*" gelöscht"* ]] || fail "App hat nichts gelöscht"
+if docker logs "$ha" 2>&1 | grep -E "ERROR.*(borg_server|custom_components)"; then fail "Fehler im HA-Log"; fi
+
+# Neustart von HA: Eintrag lädt wieder, Speicherort ist sofort da
+docker restart "$ha" >/dev/null
+docker exec "$ha" python3 /e2e/e2e.py --nach-neustart || fail "nach HA-Neustart"
+pass "Home Assistant $(docker exec "$ha" python3 -c 'from homeassistant.const import __version__; print(__version__)'): Backup in Borg, Download, Löschen"
+echo "Alle Tests bestanden."

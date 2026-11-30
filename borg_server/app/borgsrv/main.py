@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from . import borgops, disks, mqtt, smart, sshd, store, supervisor, util, web
+from . import borgops, disks, haagent, mqtt, smart, sshd, store, supervisor, util, web
 
 VERSION = os.environ.get("APP_VERSION", "dev")
 STATUS_INTERVAL = int(os.environ.get("STATUS_INTERVAL", "600"))
@@ -43,6 +43,7 @@ class App:
         self.stopping = threading.Event()
         self.wake = threading.Event()
         self.smart = {"state": "unbekannt"}
+        self.ha_status = {}
 
     # Platte --------------------------------------------------------------
     def mount(self):
@@ -174,6 +175,10 @@ class App:
             self.repos.refresh(force=force)
         except Exception as e:  # noqa: BLE001
             util.log.warning(f"Status: {e}")
+        try:
+            self.ha_status = haagent.status()
+        except Exception as e:  # noqa: BLE001
+            util.log.warning(f"Status HA-Backups: {e}")
         self.publish()
 
     # Zeitpläne -----------------------------------------------------------
@@ -210,8 +215,10 @@ class App:
         util.log.info(f"Host-Key: {sshd.host_key_fingerprint()}")
 
         web.serve(self)
+        haagent.serve()
         self.mount()
         self.apply_clients()
+        haagent.announce()
 
         cfg = supervisor.mqtt()
         if cfg:

@@ -139,6 +139,52 @@ sleep 3
 bc good borg list --short "$R/seoka" >/dev/null || fail "Login nach Neustart"
 pass "Neustart: Clients und Zugang bleiben erhalten"
 
+# --- Backup-Speicherort für Home Assistant ----------------------------------
+tok="$(api GET ha-agent | jq -r .token)"
+[[ ${#tok} -ge 32 ]] || fail "kein Token für den HA-Speicherort"
+H="http://$srv:8775/api/ha"
+hc() { docker exec "$cli" curl -s -H "Authorization: Bearer $tok" "$@"; }
+code() { docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' "$@"; }
+[[ "$(hc "$H/info" | jq -r .ok)" == "true" ]] || fail "HA-Agent info"
+[[ "$(code "$H/backups")" == "401" ]] || fail "HA-Agent ohne Token"
+[[ "$(code -H 'Authorization: Bearer falsch' "$H/backups")" == "401" ]] || fail "HA-Agent mit falschem Token"
+# Tar wie ein HA-Backup: zufällige Daten, zweites Backup fast gleich (Deduplizierung)
+docker exec "$cli" sh -c 'mkdir -p /tmp/ha/a /tmp/ha/b && head -c 40M /dev/urandom >/tmp/ha/a/data && cp /tmp/ha/a/data /tmp/ha/b/data \
+    && echo neu >/tmp/ha/b/extra && tar cf /tmp/ha/one.tar -C /tmp/ha/a . && tar cf /tmp/ha/two.tar -C /tmp/ha/b .'
+meta() {  # meta ID DATEI
+    local n; n="$(docker exec "$cli" stat -c %s "$2")"
+    jq -nc --arg id "$1" --argjson n "$n" '{backup_id:$id, name:("Test " + $id), date:"2026-11-30T12:00:00.000000+01:00",
+        size:$n, protected:false, addons:[], folders:["ssl"], database_included:true, homeassistant_included:true,
+        homeassistant_version:"2026.11.3", extra_metadata:{"instance_id":"test"}}' | base64 -w0
+}
+up() {  # up ID DATEI [curl-Argumente]
+    local id="$1" f="$2"; shift 2
+    hc -o /dev/null -w '%{http_code}' -X PUT -H "X-Backup-Metadata: $(meta "$id" "$f")" "$@" -T "$f" "$H/backups/$id"
+}
+[[ "$(up abc123 /tmp/ha/one.tar)" == "200" ]] || fail "HA-Backup hochladen"
+used1="$(docker exec "$srv" du -sb /backup-disk/repos/homeassistant | cut -f1)"
+[[ "$(up def456 /tmp/ha/two.tar -H 'Transfer-Encoding: chunked')" == "200" ]] || fail "HA-Backup hochladen (chunked)"
+used2="$(docker exec "$srv" du -sb /backup-disk/repos/homeassistant | cut -f1)"
+(( used2 - used1 < 5 * 1024 * 1024 )) || fail "keine Deduplizierung ($used1 → $used2)"
+[[ "$(up abc123 /tmp/ha/one.tar)" == "200" ]] || fail "HA-Backup erneut hochladen"
+l="$(hc "$H/backups")"
+[[ "$(jq -r '[.backups[].backup_id] | sort | join(",")' <<<"$l")" == "abc123,def456" ]] || fail "Liste: $l"
+[[ "$(jq -r '.backups[] | select(.backup_id=="abc123") | .homeassistant_version' <<<"$l")" == "2026.11.3" ]] || fail "Metadaten"
+want="$(docker exec "$cli" sha256sum /tmp/ha/two.tar | cut -d' ' -f1)"
+got="$(docker exec "$cli" sh -c "curl -s -H 'Authorization: Bearer $tok' $H/backups/def456/download | sha256sum" | cut -d' ' -f1)"
+[[ "$want" == "$got" ]] || fail "heruntergeladenes Backup weicht ab"
+[[ "$(code -H "Authorization: Bearer $tok" "$H/backups/gibtsnicht")" == "404" ]] || fail "unbekanntes Backup"
+[[ "$(code -H "Authorization: Bearer $tok" "$H/backups/a.b/download")" == "400" ]] || fail "ungültige ID"
+pass "HA-Speicherort: Token nötig, Hoch-/Herunterladen bitgenau, Liste mit Metadaten, Deduplizierung"
+
+[[ "$(hc -o /dev/null -w '%{http_code}' -X DELETE "$H/backups/abc123")" == "200" ]] || fail "HA-Backup löschen"
+[[ "$(hc "$H/backups" | jq -r '[.backups[].backup_id] | join(",")')" == "def456" ]] || fail "nach dem Löschen"
+api POST refresh '{}' >/dev/null
+[[ "$(api GET state | jq -r .ha_backups.backups)" == "1" ]] || fail "Übersicht zählt HA-Backups falsch"
+api POST clients "$(jq -n --arg k "$(cat "$work/client/evil.pub")" '{name:"homeassistant", public_key:$k}')" >/dev/null
+[[ "$(http_status)" == "400" ]] || fail "Client-Name homeassistant nicht reserviert"
+pass "HA-Speicherort: Löschen, Übersicht, reservierter Name"
+
 # --- Ohne Platte: Oberfläche ja, sshd nein ----------------------------------
 start_srv "$(jq -n '{disk: "/dev/disk/by-id/gibt-es-nicht", maintenance_time: "05:00"}')" --network "$net" --privileged -v /dev:/dev
 sleep 2
@@ -154,6 +200,8 @@ docker run -d --name "$srv" --network "$net" -v "$work/data:/data" "$TAG" >/dev/
 sleep 3
 out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' "http://$srv:8099/api/state")"
 [[ "$out" == "403" ]] || fail "Oberfläche ohne Ingress erreichbar ($out)"
-pass "Oberfläche nur über den Ingress-Proxy erreichbar"
+out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $tok" "http://$srv:8775/api/ha/info")"
+[[ "$out" == "403" ]] || fail "HA-Speicherort außerhalb des HA-Netzes erreichbar ($out)"
+pass "Oberfläche nur über den Ingress-Proxy, HA-Speicherort nur aus dem HA-Netz erreichbar"
 
 echo "Alle Tests bestanden."

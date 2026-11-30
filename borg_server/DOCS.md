@@ -95,17 +95,39 @@ Mit einem MQTT-Broker (z. B. Mosquitto) legt die App per Discovery Geräte an:
 Beispiel-Automation: Benachrichtigen, wenn `binary_sensor.borg_seoka_overdue`
 auf „Problem“ springt.
 
-## Home-Assistant-Backups auf derselben Platte
+## Home-Assistant-Backups in Borg
 
-Home Assistant kann die Platte zusätzlich selbst als Speicherort für seine
-Backups nutzen: Einstellungen → System → Speicher → Speicher hinzufügen →
-die Platte wählen, Verwendung „Backup“. Danach unter Einstellungen →
-System → Backups als Speicherort auswählen.
+Die App stellt die Platte als **Backup-Speicherort für Home Assistant**
+bereit. Jedes HA-Backup wird ein Borg-Archiv im Repo `repos/homeassistant`
+(dedupliziert, komprimiert). Dafür braucht Home Assistant die Integration
+**Borg Server** aus diesem Repository:
 
-Die Backup-Dateien von Home Assistant liegen dann im Hauptordner der
-Platte, die Borg-Repos in `repos/`. Beide teilen sich den Platz. Die App
-überspringt in diesem Fall die Dateisystemprüfung beim Start und lässt
-sich nicht formatieren, solange Home Assistant die Platte eingebunden hat.
+1. HACS → ⋮ → Benutzerdefinierte Repositories →
+   `https://github.com/Seoka/ha-borg-server`, Typ **Integration**, dann
+   „Borg Server“ herunterladen und Home Assistant neu starten.
+2. Die laufende App meldet sich bei Home Assistant: Einstellungen →
+   Geräte & Dienste → „Entdeckt: Borg Server“ → Hinzufügen. Zugangsdaten
+   muss man nicht eintippen.
+3. Einstellungen → System → Backups → Backup-Einstellungen: Speicherort
+   **Borg Server** anhaken und für ihn die **Verschlüsselung ausschalten**.
+   Verschlüsselte Backups sehen für Borg bei jedem Lauf völlig anders aus
+   und lassen sich nicht deduplizieren. Die Platte hängt lokal am Host.
+
+Wie viele Backups bleiben, regelt Home Assistant (Backup-Einstellungen).
+Die App löscht Archive, wenn Home Assistant sie löscht, und gibt den Platz
+danach mit `borg compact` frei. Die Übersicht der App zeigt Anzahl, letztes
+Backup und Belegung.
+
+Die Schnittstelle (Port 8775) ist nur im internen Netz von Home Assistant
+erreichbar und verlangt ein Token, das die App selbst erzeugt und über die
+Supervisor-Erkennung übergibt. Falls die Erkennung nicht greift: Übersicht →
+Home Assistant → „Von Hand einrichten“ zeigt Host, Port und Token für die
+manuelle Einrichtung der Integration.
+
+Home Assistant kann die Platte unabhängig davon auch als normalen
+Netzwerk-/Plattenspeicher einbinden (Einstellungen → System → Speicher).
+Die App kommt damit zurecht, überspringt dann aber die Dateisystemprüfung
+und verweigert das Formatieren.
 
 ## Wichtig zu append-only
 
