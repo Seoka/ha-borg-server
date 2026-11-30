@@ -2,8 +2,24 @@
 
 Macht eine am Home-Assistant-Host angeschlossene Festplatte zum
 BorgBackup-Ziel. Andere Rechner (z. B. ein Server) sichern per SSH mit
-`borg` dorthin. Jeder Client bekommt sein eigenes Repo und kann nur
-`borg serve` ausführen: keine Shell, kein Zugriff auf andere Repos.
+`borg` dorthin, Home Assistant selbst über die Integration „Borg Server“.
+Alle Backups liegen in **einem gemeinsamen Repo** (`/borg` auf der Platte,
+unverschlüsselt) und werden über alle Clients hinweg dedupliziert.
+
+Ein Wächter vor `borg serve` sorgt dafür, dass ein Client
+
+- **nur seine eigenen Backups sieht** (fremde Archive sind für ihn unsichtbar
+  und nicht lesbar),
+- **nur neue Backups schreiben** kann: Löschen, prune, Umbenennen, check,
+  `borg init` und Sperren brechen sind gesperrt; ein abgebrochenes Backup
+  bleibt als `….checkpoint` und der nächste Lauf setzt darauf auf,
+- fremde Daten nicht verfälschen kann (jedes Datenstück wird gegen seine
+  SHA-256-ID geprüft, vorhandene Daten werden nie überschrieben),
+- keine Shell bekommt.
+
+Jedes Archiv heißt nach einem festen Schema, Standard
+`{clientname}-YYYY-MM-DD-HH-mm-ss` (Startzeit des Backups, Ortszeit),
+egal welchen Namen der Client angibt.
 
 Bedient wird die App über **„Borg Backup“ in der Seitenleiste**. In der
 App-Konfiguration stehen nur drei Dinge.
@@ -22,25 +38,50 @@ Der **Schutzmodus** kann an bleiben.
 
 ### Übersicht
 
-- Platte: eingehängt, Belegung, SMART-Zustand, Temperatur, letzte Wartung.
-- Je Client: **letztes Backup** (Zeitpunkt des neuesten Archivs), Anzahl
-  Archive, belegter Platz, Ergebnis der letzten Wartung, ob das Backup
+- Platte: eingehängt, Belegung, Größe des Repos, SMART-Zustand,
+  Temperatur, letzte Wartung.
+- Home Assistant: Anzahl Backups, letztes Backup, Warteschlange.
+- Je Client: **letztes Backup**, Anzahl Archive (und unvollständige),
+  Größe des letzten Backups, letztes Aufräumen, ob das Backup
   **überfällig** ist.
-- Buttons „Wartung jetzt“ und „Prüfung jetzt“, auch je Client.
+- Buttons „Wartung jetzt“ (prune je Client, compact, am Prüftag check) und
+  „Prüfung jetzt“; je Client „Aufräumen“.
+
+### Backups
+
+Alle Archive aller Clients, neueste zuerst, wahlweise nach Client
+gefiltert. Jedes Archiv lässt sich herunterladen:
+
+| Format | |
+|---|---|
+| tar.gz | wird beim Herunterladen erzeugt |
+| zip, 7z | wird vorher auf der Platte gebaut, optional mit **Passwort** (AES-256; bei 7z sind auch die Dateinamen verschlüsselt) |
+| HA-Backup (.tar) | nur für Archive von Home Assistant: wieder zusammengebautes Backup zum Hochladen und Wiederherstellen in HA |
+
+Vorbereitete Dateien bleiben 24 Stunden bzw. bis zum Neustart der App
+liegen. Für zip und 7z braucht die App vorübergehend etwa doppelt so viel
+freien Platz wie das Backup groß ist.
 
 ### Clients
 
-**Client hinzufügen**: Name, Public-Key und Aufbewahrung wählen. Danach
-zeigt die App einen fertigen Block zum Kopieren für den Client: Host-Key
-für `known_hosts`, `BORG_RSH`, `BORG_REPO`, `borg init`, `borg create`.
+**Client hinzufügen**: Name, Public-Key und Aufbewahrung wählen. Der
+Name muss eindeutig sein, steckt in jedem Archivnamen und lässt sich
+später nicht ändern (`homeassistant` ist reserviert). Danach zeigt die App
+einen fertigen Block zum Kopieren für den Client: Host-Key für
+`known_hosts`, `BORG_RSH`, `BORG_REPO`, `borg create`. Ein `borg init`
+ist nicht nötig; der Pfad in `BORG_REPO` spielt keine Rolle.
 
 | Einstellung | Bedeutung |
 |---|---|
-| Nur hinzufügen | append-only: Der Client kann nichts endgültig löschen, auch nicht bei einem Angriff. Empfohlen. |
-| Aufbewahrung | **Standard** (7 Tage, 4 Wochen, 12 Monate), **Lang** (14 Tage, 8 Wochen, 24 Monate, 5 Jahre), **Client räumt selbst auf** (die App löscht nie) oder **Eigene Regeln**. |
-| Prüfung | Wochentag oder täglich für `borg check`. |
+| Aufbewahrung | **Standard** (7 Tage, 4 Wochen, 12 Monate), **Lang** (14 Tage, 8 Wochen, 24 Monate, 5 Jahre), **Alles behalten** oder **Eigene Regeln**. Die App räumt nur Archive dieses Clients auf. |
 | Überfällig nach | Nach so vielen Stunden ohne neues Archiv meldet die App „überfällig“ (0 = nie). |
-| Erweitert | Speicherlimit, erlaubte Quelladressen, Archiv-Filter fürs Aufräumen, compact, vollständige Prüfung (`--verify-data`), Passphrase für verschlüsselte Repos. |
+| Erlaubte Adressen | Nur von diesen IPs/Netzen (z. B. die VPN-Adresse des Clients). |
+
+Wiederherstellen auf dem Client: `borg list` und `borg extract ::<archiv>`
+(nur eigene Archive), oder über „Backups“ herunterladen.
+
+In ein Borg-Repo schreibt immer nur einer gleichzeitig. Ein Client wartet
+deshalb bis zu 12 Stunden, wenn gerade ein anderer sichert.
 
 Jeder Client braucht einen **eigenen** Schlüssel. Schlüssel erzeugen auf dem Client:
 
@@ -49,15 +90,8 @@ ssh-keygen -t ed25519 -N '' -f ~/.ssh/borg_ha
 cat ~/.ssh/borg_ha.pub
 ```
 
-**Zugang entfernen** sperrt den Client aus. Seine Backups bleiben auf der Platte.
-
-„Nur hinzufügen“ zusammen mit „Client räumt selbst auf“ ergibt ein
-unbegrenzt wachsendes Repo, weil der Client dann nichts löschen kann. Die
-Oberfläche weist darauf hin.
-
-Ist ein Repo verschlüsselt, braucht die App die Passphrase, um Archive zu
-lesen (letztes Backup) und aufzuräumen. Ohne Passphrase zeigt sie den
-letzten Schreibzeitpunkt und räumt nicht auf.
+**Zugang entfernen** sperrt den Client aus. Seine Backups bleiben im Repo
+(und werden nicht mehr aufgeräumt).
 
 ### Platte
 
@@ -82,6 +116,14 @@ Löschen ohne Inhaltsprüfung zusätzlich angehakt werden.
 **Adresse für Clients**: Hostname oder IP, unter der Clients den Server
 erreichen (z. B. die VPN-Adresse). Leer = erste erkannte Adresse des HA-Hosts.
 
+**Archivnamen**: Schema mit genau einmal `{clientname}`, `YYYY`, `MM`,
+`DD`, `HH`, `mm`, `ss`; sonst nur Buchstaben, Ziffern, `.`, `-`, `_`.
+Ändern benennt alle vorhandenen Archive um. Fallen zwei Backups eines
+Clients in dieselbe Sekunde, bekommt das zweite eine Sekunde mehr.
+
+**Prüfung des Repos**: Wochentag (oder täglich/nie) für `borg check` in
+der Wartung, optional vollständig (`--verify-data`, liest alles).
+
 ## Home Assistant
 
 Mit einem MQTT-Broker (z. B. Mosquitto) legt die App per Discovery Geräte an:
@@ -97,10 +139,8 @@ auf „Problem“ springt.
 
 ## Home-Assistant-Backups in Borg
 
-Die App stellt die Platte als **Backup-Speicherort für Home Assistant**
-bereit. Jedes HA-Backup wird ein Borg-Archiv im Repo `repos/homeassistant`
-(dedupliziert, komprimiert). Dafür braucht Home Assistant die Integration
-**Borg Server** aus diesem Repository:
+Die App ist auch **Backup-Speicherort für Home Assistant**. Dafür braucht
+Home Assistant die Integration **Borg Server** aus diesem Repository:
 
 1. HACS → ⋮ → Benutzerdefinierte Repositories →
    `https://github.com/Seoka/ha-borg-server`, Typ **Integration**, dann
@@ -110,32 +150,40 @@ bereit. Jedes HA-Backup wird ein Borg-Archiv im Repo `repos/homeassistant`
    muss man nicht eintippen.
 3. Einstellungen → System → Backups → Backup-Einstellungen: Speicherort
    **Borg Server** anhaken und für ihn die **Verschlüsselung ausschalten**.
-   Verschlüsselte Backups sehen für Borg bei jedem Lauf völlig anders aus
-   und lassen sich nicht deduplizieren. Die Platte hängt lokal am Host.
 
-Wie viele Backups bleiben, regelt Home Assistant (Backup-Einstellungen).
-Die App löscht Archive, wenn Home Assistant sie löscht, und gibt den Platz
-danach mit `borg compact` frei. Die Übersicht der App zeigt Anzahl, letztes
-Backup und Belegung.
+So läuft ein Backup:
+
+- HA lädt das Backup hoch; die App legt es sofort in eine **Warteschlange**
+  auf der Platte, damit HA nicht warten muss, falls gerade ein Client
+  sichert.
+- Sobald das Repo frei ist, **entpackt** die App das Backup (äußeres tar und
+  alle inneren `.tar.gz`) und speichert den Dateibaum als Archiv
+  `homeassistant-…` im gemeinsamen Repo. Erst entpackt kann Borg
+  deduplizieren; die Datenbank ändert sich zwar laufend, alles andere
+  kostet bei jedem weiteren Backup kaum Platz.
+- Zum Herunterladen oder Wiederherstellen baut die App das Backup wieder
+  zusammen (gleiche Einträge, gleiche Dateien, innere Archive neu gepackt).
+- Verschlüsselte HA-Backups lassen sich nicht entpacken; sie werden
+  unverändert gespeichert und kaum dedupliziert.
+
+Wie viele Backups bleiben, regelt Home Assistant. Löscht HA ein Backup,
+entfernt die App das Archiv; den Platz gibt die nächste Wartung frei.
 
 Die Schnittstelle (Port 8775) ist nur im internen Netz von Home Assistant
 erreichbar und verlangt ein Token, das die App selbst erzeugt und über die
 Supervisor-Erkennung übergibt. Falls die Erkennung nicht greift: Übersicht →
-Home Assistant → „Von Hand einrichten“ zeigt Host, Port und Token für die
-manuelle Einrichtung der Integration.
+Home Assistant → „Von Hand einrichten“ zeigt Host, Port und Token.
 
-Home Assistant kann die Platte unabhängig davon auch als normalen
-Netzwerk-/Plattenspeicher einbinden (Einstellungen → System → Speicher).
-Die App kommt damit zurecht, überspringt dann aber die Dateisystemprüfung
-und verweigert das Formatieren.
+## Umstieg von 0.4.6 und älter
 
-## Wichtig zu append-only
-
-Mit „Nur hinzufügen“ kann ein kompromittierter Client Archive zwar
-scheinbar löschen, die Daten bleiben aber erhalten. **Die Wartung der App
-(prune/compact) macht solche Löschungen jedoch endgültig.** Wer einen
-Angriff vermutet: App stoppen und das Repo nach der Borg-Doku
-(„append-only mode“) auf eine frühere Transaktion zurücksetzen.
+Beim ersten Start übernimmt die App das bisherige Repo mit den meisten
+Archiven aus `repos/<client>` als gemeinsames Repo (ohne Kopieren) und
+benennt dessen Archive nach dem Schema um. Weitere alte Repos bleiben
+unverändert unter `repos/` liegen (Hinweis im Log). Clients müssen nichts
+ändern: Ihr bisheriger `BORG_REPO` funktioniert weiter. Clients dürfen
+nicht mehr selbst prunen; `borg prune`/`borg delete` in Client-Skripten
+schlagen fehl und gehören entfernt. Speicherlimit und Passphrase je
+Client gibt es nicht mehr.
 
 ## Netzwerk
 
@@ -149,3 +197,9 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
   Umstecken die App neu starten.
 - Clients und Einstellungen liegen im Datenordner der App und sind in
   ihren Home-Assistant-Backups enthalten.
+- Ein Repo, ein Schreiber: Während ein Client sichert, warten andere
+  Clients, die Wartung und die Übernahme von HA-Backups. Lesen
+  (Liste, Downloads) geht trotzdem.
+- Wer Zugriff auf die Platte selbst hat, kann alles lesen (unverschlüsselt).
+- Der Wächter arbeitet mit Borg 1.4 und unverschlüsselten Repos; bei einem
+  Borg-Update in der App prüfen die Tests, ob er noch passt.

@@ -11,6 +11,7 @@
   <h1>Borg Backup</h1>
   <nav>
     <button data-tab="overview" class="active">Übersicht</button>
+    <button data-tab="backups">Backups</button>
     <button data-tab="clients">Clients</button>
     <button data-tab="disk">Platte</button>
     <button data-tab="settings">Einstellungen</button>
@@ -34,6 +35,41 @@
     <div class="card" id="jobs-card"></div>
   </section>
 
+  <!-- Backups -->
+  <section id="tab-backups" class="tab hidden">
+    <div class="card">
+      <div class="row"><h2>Alle Backups</h2>
+        <label class="inline">Client <select id="bk-filter"><option value="">alle</option></select></label></div>
+      <p class="muted" id="bk-info"></p>
+      <div id="bk-list"><div class="muted">Lade …</div></div>
+    </div>
+
+    <div class="card hidden" id="dl-card">
+      <h2>Herunterladen: <span id="dl-name"></span></h2>
+      <div class="grid">
+        <label>Format
+          <select id="dl-format">
+            <option value="tar.gz">tar.gz</option>
+            <option value="zip">zip</option>
+            <option value="7z">7z</option>
+            <option value="ha">HA-Backup (.tar, zum Wiederherstellen)</option>
+          </select>
+        </label>
+        <label>Passwort (optional)
+          <input type="password" id="dl-password" autocomplete="new-password" placeholder="ohne">
+          <small>nur bei zip und 7z (AES-256)</small>
+        </label>
+      </div>
+      <div class="muted" id="dl-status"></div>
+      <div class="error hidden" id="dl-error"></div>
+      <div class="actions">
+        <button id="btn-dl-start">Herunterladen</button>
+        <a class="button hidden" id="dl-link" href="#">Datei speichern</a>
+        <button class="ghost" id="btn-dl-close">Schließen</button>
+      </div>
+    </div>
+  </section>
+
   <!-- Clients -->
   <section id="tab-clients" class="tab hidden">
     <div id="client-list"></div>
@@ -44,7 +80,7 @@
       <form id="client-form" autocomplete="off">
         <label>Name
           <input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" placeholder="z. B. seoka">
-          <small>Kleinbuchstaben, Ziffern, - und _. Wird der Name des Repos.</small>
+          <small>Eindeutig; Kleinbuchstaben, Ziffern, - und _. Steckt im Namen jedes Archivs und lässt sich später nicht ändern.</small>
         </label>
 
         <label>Public-Key
@@ -54,20 +90,16 @@
 cat ~/.ssh/borg_ha.pub</pre>
         </label>
 
-        <label class="check">
-          <input type="checkbox" name="append_only" checked>
-          <span><b>Nur hinzufügen</b> (append-only, empfohlen): Der Client kann nichts endgültig löschen, auch nicht bei einem Angriff.</span>
-        </label>
+        <p class="note">Clients schreiben nur neue Backups (abgebrochene setzt der nächste Lauf fort) und sehen nur ihre eigenen. Löschen geht nur über die Aufbewahrung hier.</p>
 
         <label>Aufbewahrung
           <select name="retention">
             <option value="standard">Standard: 7 Tage, 4 Wochen, 12 Monate</option>
             <option value="lang">Lang: 14 Tage, 8 Wochen, 24 Monate, 5 Jahre</option>
-            <option value="client">Client räumt selbst auf (App löscht nichts)</option>
+            <option value="alle">Alles behalten</option>
             <option value="custom">Eigene Regeln …</option>
           </select>
         </label>
-        <div id="retention-warning" class="note warn hidden">Mit „Nur hinzufügen“ kann der Client selbst nichts löschen. Die Aufbewahrung sollte dann hier laufen, sonst wächst das Repo unbegrenzt.</div>
         <div id="custom-keep" class="grid hidden">
           <label>Stündlich<input type="number" min="0" name="keep_hourly"></label>
           <label>Täglich<input type="number" min="0" name="keep_daily"></label>
@@ -78,34 +110,15 @@ cat ~/.ssh/borg_ha.pub</pre>
         </div>
 
         <div class="grid">
-          <label>Prüfung
-            <select name="check">
-              <option value="sun">Sonntags</option><option value="mon">Montags</option>
-              <option value="tue">Dienstags</option><option value="wed">Mittwochs</option>
-              <option value="thu">Donnerstags</option><option value="fri">Freitags</option>
-              <option value="sat">Samstags</option><option value="daily">Täglich</option>
-              <option value="never">Nie</option>
-            </select>
-          </label>
           <label>Überfällig nach (Stunden)
             <input type="number" min="0" max="2160" name="overdue_hours" value="26">
             <small>0 = nie melden</small>
           </label>
-        </div>
-
-        <details>
-          <summary>Erweitert</summary>
-          <div class="grid">
-            <label>Speicherlimit<input name="storage_quota" placeholder="z. B. 2T"></label>
-            <label>Erlaubte Adressen<input name="allowed_from" placeholder="z. B. 10.8.0.2"></label>
-          </div>
-          <label>Nur Archive mit diesem Namen aufräumen<input name="prune_glob" placeholder="z. B. nextcloud-*"></label>
-          <label class="check"><input type="checkbox" name="compact" checked><span>Nach dem Aufräumen Platz freigeben (compact)</span></label>
-          <label class="check"><input type="checkbox" name="check_data"><span>Vollständige Prüfung (liest alle Daten, langsam)</span></label>
-          <label>Passphrase (nur bei verschlüsseltem Repo)
-            <input type="password" name="passphrase" autocomplete="new-password" placeholder="leer = unverändert">
+          <label>Erlaubte Adressen
+            <input name="allowed_from" placeholder="z. B. 10.8.0.2">
+            <small>leer = von überall</small>
           </label>
-        </details>
+        </div>
 
         <div class="error hidden" id="client-form-error"></div>
         <div class="actions">
@@ -154,18 +167,37 @@ cat ~/.ssh/borg_ha.pub</pre>
 
   <!-- Einstellungen -->
   <section id="tab-settings" class="tab hidden">
-    <div class="card">
+    <form id="settings-form" class="card">
       <h2>Adresse für Clients</h2>
       <p class="muted">Unter dieser Adresse erreichen die Clients den Borg Server, z. B. die VPN-Adresse des HA-Hosts. Sie erscheint in den Einrichtungsbefehlen.</p>
-      <form id="settings-form">
-        <label>Hostname oder IP
-          <input name="client_host" placeholder="automatisch">
-          <small id="detected-hosts"></small>
+      <label>Hostname oder IP
+        <input name="client_host" placeholder="automatisch">
+        <small id="detected-hosts"></small>
+      </label>
+
+      <h2>Archivnamen</h2>
+      <p class="muted">Jedes Archiv heißt nach diesem Schema, egal welchen Namen der Client angibt. Pflicht: <code>{clientname}</code>, <code>YYYY</code>, <code>MM</code>, <code>DD</code>, <code>HH</code>, <code>mm</code>, <code>ss</code> (Ortszeit). Ändern benennt alle vorhandenen Archive um.</p>
+      <label>Schema
+        <input name="archive_template" spellcheck="false" autocapitalize="off">
+        <small id="template-example"></small>
+      </label>
+
+      <h2>Prüfung des Repos</h2>
+      <div class="grid">
+        <label>Prüftag
+          <select name="check">
+            <option value="sun">Sonntags</option><option value="mon">Montags</option>
+            <option value="tue">Dienstags</option><option value="wed">Mittwochs</option>
+            <option value="thu">Donnerstags</option><option value="fri">Freitags</option>
+            <option value="sat">Samstags</option><option value="daily">Täglich</option>
+            <option value="never">Nie</option>
+          </select>
         </label>
-        <div class="error hidden" id="settings-error"></div>
-        <button type="submit">Speichern</button>
-      </form>
-    </div>
+        <label class="check"><input type="checkbox" name="check_data"><span>Vollständig (liest alle Daten, langsam)</span></label>
+      </div>
+      <div class="error hidden" id="settings-error"></div>
+      <button type="submit">Speichern</button>
+    </form>
     <div class="card">
       <h2>Server</h2>
       <dl id="server-info"></dl>

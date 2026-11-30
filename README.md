@@ -3,9 +3,11 @@
 Home-Assistant-App-Repository mit einer App und der passenden Integration:
 
 - **[Borg Server](borg_server/)** (App): macht eine am HA-Host
-  angeschlossene Festplatte zum BorgBackup-Ziel (`borg serve` über SSH, ein
-  Repo je Client, append-only, Wartung, Oberfläche in der Seitenleiste,
-  MQTT-Geräte) und zum Backup-Speicherort von Home Assistant.
+  angeschlossene Festplatte zum BorgBackup-Ziel: ein gemeinsames Repo für
+  alle Clients mit Deduplizierung, ein Wächter vor `borg serve` (jeder
+  Client sieht nur seine Backups und kann nur neue schreiben), festes
+  Namensschema, Downloads als tar.gz/zip/7z, Wartung, Oberfläche in der
+  Seitenleiste, MQTT-Geräte und Backup-Speicherort von Home Assistant.
 - **[Borg Server](custom_components/borg_server/)** (Integration, HACS):
   meldet die Platte in Home Assistant als Speicherort für Backups an.
 
@@ -30,9 +32,13 @@ sudo tests/protected.sh     # Schutzmodus: nichts löschen, wenn Partitionen nic
 sudo tests/ha_e2e.sh        # echtes Home Assistant: Erkennung, Backup in Borg, Download, Löschen
 ```
 
-Der Integrationstest prüft: Einhängen, `borg init`/`create` über SSH,
-Isolation der Repos, keine Shell, append-only, Quota, Wartung, Sensoren
-und den Abbruch ohne Platte.
+Der Integrationstest prüft unter anderem: Übernahme alter Repos,
+`borg create` über SSH mit echten Clients, Sichtbarkeit nur eigener
+Archive, gesperrtes Löschen/prune/Umbenennen/check, Checkpoint und
+Fortsetzen, Deduplizierung über Clients, Namensschema, Wartung je Client,
+Downloads (zip/7z mit Passwort), HA-Backups entpackt und zurückgebaut,
+MQTT und den Betrieb ohne Platte. Der HA-Test sichert ein echtes
+Home Assistant in Borg und stellt es daraus wieder her.
 
 In dieses Repo gehören keine Geheimnisse. Public-Keys, Passphrasen und
 Adressen stehen nur in der App-Konfiguration in Home Assistant.

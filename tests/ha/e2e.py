@@ -2,12 +2,32 @@
 
 import asyncio
 import hashlib
+import io
+import json
 import sys
+import tarfile
 
 import aiohttp
 
 HA = "http://127.0.0.1:8123"
 CID = "http://127.0.0.1:8123/"
+
+
+def content(path):
+    """Einträge des Backups und Prüfsummen aller Dateien in den inneren Archiven."""
+    out, names = {}, []
+    with tarfile.open(path) as t:
+        for m in t:
+            names.append(m.name)
+            data = t.extractfile(m).read() if m.isfile() else b""
+            if m.name.endswith((".tar.gz", ".tar")):
+                with tarfile.open(fileobj=io.BytesIO(data)) as inner:
+                    for im in inner:
+                        if im.isfile():
+                            out[f"{m.name}:{im.name}"] = hashlib.sha256(inner.extractfile(im).read()).hexdigest()
+            else:
+                out[m.name] = hashlib.sha256(data).hexdigest()
+    return names, out
 
 
 def ok(msg):
@@ -34,8 +54,7 @@ async def wait_ha(s):
     die("HA startet nicht")
 
 
-async def after_restart(s):
-    """Nach einem Neustart: Anmelden, Speicherort muss wieder da sein."""
+async def login(s):
     flow = None
     for _ in range(60):
         try:
@@ -50,7 +69,52 @@ async def after_restart(s):
         code = (await r.json())["result"]
     async with s.post(f"{HA}/auth/token", data={
             "grant_type": "authorization_code", "code": code, "client_id": CID}) as r:
-        token = (await r.json())["access_token"]
+        return (await r.json())["access_token"]
+
+
+async def after_restore(s):
+    """Nach dem Wiederherstellen aus Borg: Stand von vorher da? Dann Backup löschen."""
+    if open("/config/marker.txt").read() != "eins":
+        die("Wiederherstellung aus Borg: alter Stand fehlt")
+    ok("Wiederherstellen aus Borg: HA startet mit dem gesicherten Stand")
+    st = json.load(open("/tmp/e2e.json"))
+    token = await login(s)
+    async with s.ws_connect(f"{HA}/api/websocket") as ws:
+        await ws.receive_json()
+        await ws.send_json({"type": "auth", "access_token": token})
+        await ws.receive_json()
+        n = 0
+
+        async def call(msg):
+            nonlocal n
+            n += 1
+            await ws.send_json({"id": n, **msg})
+            while True:
+                m = await ws.receive_json()
+                if m.get("id") == n and m["type"] == "result":
+                    if not m["success"]:
+                        die(f"{msg['type']}: {m['error']}")
+                    return m["result"]
+
+        for _ in range(90):   # Speicherort meldet sich nach dem Start an und listet das Backup
+            info = await call({"type": "backup/info"})
+            if any(b["backup_id"] == st["bid"] and st["agent"] in b.get("agents", {}) for b in info["backups"]):
+                break
+            await asyncio.sleep(1)
+        else:
+            die("Backup nach dem Wiederherstellen nicht im Speicherort gelistet")
+        await call({"type": "backup/delete", "backup_id": st["bid"]})
+        info = await call({"type": "backup/info"})
+        if any(b["backup_id"] == st["bid"] for b in info["backups"]):
+            die("nach dem Löschen noch da")
+        if info.get("agent_errors"):
+            die(f"Fehler der Speicherorte: {info['agent_errors']}")
+        ok("Löschen über HA entfernt das Archiv")
+
+
+async def after_restart(s):
+    """Nach einem Neustart: Anmelden, Speicherort muss wieder da sein."""
+    token = await login(s)
     async with s.ws_connect(f"{HA}/api/websocket") as ws:
         await ws.receive_json()
         await ws.send_json({"type": "auth", "access_token": token})
@@ -85,6 +149,9 @@ async def main():
         if RESTART:
             await wait_ha(s)
             return await after_restart(s)
+        if "--nach-restore" in sys.argv:
+            await wait_ha(s)
+            return await after_restore(s)
         await wait_ha(s)
         async with s.post(f"{HA}/api/onboarding/users", json={
             "client_id": CID, "name": "Test", "username": "test", "password": "test-test-test", "language": "de"}) as r:
@@ -138,6 +205,8 @@ async def main():
                 die(f"Speicherort fehlt: {agents}")
             ok(f"Speicherort in HA: {agent}")
 
+            with open("/config/marker.txt", "w") as f:
+                f.write("eins")
             job = await call({"type": "backup/generate", "agent_ids": ["backup.local", agent],
                               "name": "E2E", "password": None, "include_database": True})
             backup = None
@@ -157,27 +226,32 @@ async def main():
                 die("Backup verschlüsselt")
             ok(f"Backup {bid} in Borg gesichert ({backup['agents'][agent]['size']} Bytes)")
 
-            async def digest(agent_id):
-                h = hashlib.sha256()
+            async def fetch(agent_id, path):
                 async with s.get(f"{HA}/api/backup/download/{bid}", params={"agent_id": agent_id}, headers=hdr) as r:
                     if r.status != 200:
                         die(f"Download {agent_id}: {r.status}")
-                    async for chunk in r.content.iter_chunked(1 << 20):
-                        h.update(chunk)
-                return h.hexdigest()
+                    with open(path, "wb") as f:
+                        async for chunk in r.content.iter_chunked(1 << 20):
+                            f.write(chunk)
 
-            if await digest(agent) != await digest("backup.local"):
-                die("Backup aus Borg weicht vom lokalen ab")
-            ok("Download aus Borg bitgenau gleich dem lokalen Backup")
+            # Erst wenn die App das Backup entpackt ins Repo übernommen hat, wird es zusammengebaut
+            await asyncio.sleep(15)
+            await fetch("backup.local", "/tmp/local.tar")
+            await fetch(agent, "/tmp/borg.tar")
+            if content("/tmp/local.tar") != content("/tmp/borg.tar"):
+                die("Backup aus Borg weicht inhaltlich vom lokalen ab")
+            ok("Download aus Borg inhaltlich gleich dem lokalen Backup (gleiche Einträge und Dateien)")
 
-            await call({"type": "backup/delete", "backup_id": bid})
-            info = await call({"type": "backup/info"})
-            if any(b["backup_id"] == bid for b in info["backups"]):
-                die("nach dem Löschen noch da")
-            errs = info.get("agent_errors") or {}
-            if errs:
-                die(f"Fehler der Speicherorte: {errs}")
-            ok("Löschen über HA entfernt das Archiv")
+            # Wiederherstellen aus Borg (HA startet danach neu)
+            with open("/config/marker.txt", "w") as f:
+                f.write("zwei")
+            json.dump({"bid": bid, "agent": agent}, open("/tmp/e2e.json", "w"))
+            try:
+                await call({"type": "backup/restore", "backup_id": bid, "agent_id": agent,
+                            "restore_database": True, "restore_homeassistant": True})
+            except Exception:  # noqa: BLE001 - HA beendet die Verbindung für den Neustart
+                pass
+            ok("Wiederherstellen aus Borg gestartet")
 
 
 asyncio.run(main())

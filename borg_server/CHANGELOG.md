@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.4.7
+
+Neu aufgebaut: **ein gemeinsames Repo** für alle Clients, abgesichert durch
+einen Wächter vor `borg serve`.
+
+- **Ein Repo, Deduplizierung über alle Clients** (`/borg` auf der Platte).
+  Das bisherige Repo wird beim Start übernommen, nicht kopiert.
+- **Clients sehen nur ihre eigenen Backups** und können **nur neue schreiben**:
+  Löschen, prune, Umbenennen, check, init und Sperre brechen sind gesperrt.
+  Abgebrochene Backups bleiben als Checkpoint, der nächste Lauf setzt fort.
+  Hochgeladene Daten werden gegen ihre ID geprüft und vorhandene nie
+  überschrieben.
+- **Festes Namensschema** für alle Archive, einstellbar, Standard
+  `{clientname}-YYYY-MM-DD-HH-mm-ss`; Ändern benennt vorhandene Archive um.
+- **Clientnamen sind eindeutig** und nicht änderbar.
+- **Tab „Backups“**: alle Archive nach Datum, Filter nach Client, Download
+  als tar.gz, zip oder 7z (optional mit Passwort, AES-256) und für
+  HA-Archive als wiederherstellbares HA-Backup.
+- **HA-Backups werden entpackt gespeichert** (äußeres tar und alle inneren
+  tar.gz), dadurch dedupliziert; Upload über eine Warteschlange auf der
+  Platte, Wiederherstellen aus Borg getestet.
+- Wartung: prune je Client nur in dessen Archiven, danach einmal compact,
+  Prüfung des Repos am eingestellten Tag.
+- Entfallen: append-only-Schalter (immer geschützt), Speicherlimit und
+  Passphrase je Client, „Client räumt selbst auf“ (jetzt „Alles behalten“).
+
 ## 0.4.6
 
 - **Home-Assistant-Backups in Borg:** Die App stellt die Platte als

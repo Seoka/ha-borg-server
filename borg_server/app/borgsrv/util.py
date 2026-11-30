@@ -11,8 +11,8 @@ DATA_DIR = os.environ.get("DATA_DIR", "/data")
 OPTIONS_FILE = os.environ.get("OPTIONS_FILE", os.path.join(DATA_DIR, "options.json"))
 STATE_DIR = os.path.join(DATA_DIR, "state")
 MOUNT_POINT = os.environ.get("MOUNT_POINT", "/backup-disk")
-REPO_ROOT = os.path.join(MOUNT_POINT, "repos")
 SCRIPTS = os.environ.get("SCRIPTS_DIR", "/opt/borg-server/scripts")
+APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BORG_USER = "borg"
 TEST_MODE = os.environ.get("BORG_SERVER_TEST") == "1"
 
@@ -95,6 +95,14 @@ def iso(ts):
     if isinstance(ts, (int, float)):
         ts = dt.datetime.fromtimestamp(ts).astimezone()
     return ts.isoformat(timespec="seconds")
+
+
+def parse_time(s):
+    """ISO-Zeit -> aware datetime; ohne Zone gilt Ortszeit (so liefert borg list)."""
+    if not s:
+        return None
+    t = dt.datetime.fromisoformat(s) if isinstance(s, str) else s
+    return t if t.tzinfo else t.astimezone()
 
 
 def options():
