@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.5
+
+- Die Platte kann gleichzeitig in Home Assistant als **Speicherort für
+  Backups** eingebunden sein (Einstellungen → System → Speicher). Ist das
+  Dateisystem dort schon eingehängt, überspringt die App die
+  Dateisystemprüfung und hängt es trotzdem ein.
+- Formatieren wird verweigert, solange die Platte anderswo eingehängt ist.
+
 ## 0.4.4
 
 Neu aufgebaut: Bedienung über eine eigene Oberfläche, Status als echte Geräte in Home Assistant.

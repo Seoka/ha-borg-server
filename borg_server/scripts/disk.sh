@@ -59,6 +59,7 @@ format_disk() {
     [[ "$(dev_type "$dev")" == "disk" ]] || die "$dev ist keine Platte."
     can_read "$dev" || die "$dev ist nicht lesbar. $PROTECTION_HINT"
     is_system_disk "$dev" && die "$dev ist die Home-Assistant-Systemplatte. Abbruch."
+    in_use "$dev" && die "$dev wird noch verwendet (z. B. in Home Assistant als Speicherort für Backups eingebunden). Dort zuerst entfernen."
     # Nicht lesbare Partitionen (Schutzmodus): Inhalt unbekannt. Nur mit
     # ausdrücklicher Bestätigung "ERASE UNGEPRUEFT" löschen.
     bad="$(unreadable_parts "$dev")"
@@ -120,6 +121,17 @@ format_disk() {
     log "Platte formatiert: $part, $fs, Label '$label', UUID $uuid."
 }
 
+# Gerät exklusiv geöffnet? Ein eingehängtes Dateisystem hält das Gerät exklusiv,
+# auch wenn es in einem anderen Mount-Namensraum (dem Host) eingehängt ist.
+in_use() {
+    python3 -c 'import os,sys
+try:
+    os.close(os.open(sys.argv[1], os.O_RDONLY | os.O_EXCL))
+except OSError:
+    sys.exit(0)
+sys.exit(1)' "$1"
+}
+
 mount_disk() {
     local value="$1" extra_opts="$2" sel src fstype rc opts
 
@@ -134,11 +146,17 @@ mount_disk() {
 
     case "$fstype" in
         ext4)
-            log "Prüfe ext4 auf $src ..."
-            rc=0
-            e2fsck -p "$src" || rc=$?
-            # 0 = sauber, 1 = repariert; ab 4 kritisch
-            (( rc < 4 )) || die "e2fsck meldet Fehler (Code $rc). Bitte Platte manuell prüfen."
+            # Ist das Dateisystem schon anderswo eingehängt (z. B. von Home Assistant als
+            # Speicherort für Backups), ist es in Benutzung: dann nicht prüfen, nur mit einhängen.
+            if in_use "$src"; then
+                log "$src wird schon verwendet (z. B. als Backup-Speicher von Home Assistant), Prüfung übersprungen."
+            else
+                log "Prüfe ext4 auf $src ..."
+                rc=0
+                e2fsck -p "$src" || rc=$?
+                # 0 = sauber, 1 = repariert; ab 4 kritisch
+                (( rc < 4 )) || die "e2fsck meldet Fehler (Code $rc). Bitte Platte manuell prüfen."
+            fi
             ;;
         xfs)
             # XFS repariert beim Einhängen über das Journal; kein automatisches xfs_repair

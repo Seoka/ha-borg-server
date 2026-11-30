@@ -95,6 +95,18 @@ Mit einem MQTT-Broker (z. B. Mosquitto) legt die App per Discovery Geräte an:
 Beispiel-Automation: Benachrichtigen, wenn `binary_sensor.borg_seoka_overdue`
 auf „Problem“ springt.
 
+## Home-Assistant-Backups auf derselben Platte
+
+Home Assistant kann die Platte zusätzlich selbst als Speicherort für seine
+Backups nutzen: Einstellungen → System → Speicher → Speicher hinzufügen →
+die Platte wählen, Verwendung „Backup“. Danach unter Einstellungen →
+System → Backups als Speicherort auswählen.
+
+Die Backup-Dateien von Home Assistant liegen dann im Hauptordner der
+Platte, die Borg-Repos in `repos/`. Beide teilen sich den Platz. Die App
+überspringt in diesem Fall die Dateisystemprüfung beim Start und lässt
+sich nicht formatieren, solange Home Assistant die Platte eingebunden hat.
+
 ## Wichtig zu append-only
 
 Mit „Nur hinzufügen“ kann ein kompromittierter Client Archive zwar
