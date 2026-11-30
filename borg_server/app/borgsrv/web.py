@@ -12,7 +12,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlparse
 
-from . import borgops, disks, sshd, store, supervisor, util
+from . import borgops, disks, haagent, sshd, store, supervisor, util
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
 WWW = os.environ.get("WWW_DIR", os.path.join(os.path.dirname(__file__), "..", "www"))
@@ -147,7 +147,11 @@ def route(app, method, path, body):
             "port": supervisor.ssh_port(),
             "disk_value": app.disk_value,
             "maintenance_time": app.opts.get("maintenance_time") or "05:00",
+            "ha_backups": app.ha_status,
         }
+
+    if parts == ["ha-agent"] and method == "GET":
+        return {"host": supervisor.self_info().get("hostname"), "port": haagent.PORT, "token": haagent.token()}
 
     if parts == ["refresh"] and method == "POST":
         app.refresh_status(force=True)

@@ -92,6 +92,8 @@ def validate(data, existing=None):
     c.update({k: v for k, v in data.items() if v is not None})
 
     name = str(c.get("name", "")).strip()
+    if name == "homeassistant":
+        raise ValidationError("Der Name „homeassistant“ ist für die Backups von Home Assistant reserviert.")
     if not NAME_RE.match(name):
         raise ValidationError("Name: nur a–z, 0–9, - und _, beginnt mit Buchstabe/Ziffer, max. 32 Zeichen.")
     c["name"] = name

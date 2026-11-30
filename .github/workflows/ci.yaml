@@ -12,11 +12,14 @@ jobs:
       - name: shellcheck
         run: shellcheck -x -P borg_server/scripts:tests borg_server/scripts/*.sh tests/*.sh
       - name: ruff
-        run: pipx run ruff check --select E,F,W,B --ignore E501 borg_server/app
+        run: pipx run ruff check --select E,F,W,B --ignore E501 borg_server/app custom_components
       - name: YAML parsen
         run: |
           for f in repository.yaml borg_server/config.yaml borg_server/translations/*.yaml; do
             python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f"
+          done
+          for f in hacs.json custom_components/borg_server/*.json custom_components/borg_server/translations/*.json; do
+            python3 -m json.tool "$f" > /dev/null
           done
 
   test:
@@ -32,3 +35,5 @@ jobs:
         run: sudo tests/format.sh
       - name: Schutzmodus-Test
         run: sudo tests/protected.sh
+      - name: Home Assistant End-to-End (Backup-Speicherort)
+        run: sudo tests/ha_e2e.sh

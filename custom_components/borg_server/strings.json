@@ -1,0 +1,28 @@
+{
+  "config": {
+    "step": {
+      "hassio_confirm": {
+        "title": "Borg Server",
+        "description": "The Borg Server app offers its backup disk as a storage location for Home Assistant backups. Add it?"
+      },
+      "user": {
+        "title": "Borg Server",
+        "description": "This is normally set up automatically once the Borg Server app is running. Manual setup: use the values shown in the app (Settings → Home Assistant backups).",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Cannot reach the Borg Server app.",
+      "invalid_auth": "The token is wrong.",
+      "not_mounted": "No backup disk is mounted in the Borg Server app."
+    },
+    "abort": {
+      "already_configured": "Borg Server is already configured.",
+      "reauth_via_app": "Restart the Borg Server app; it hands over the credentials automatically."
+    }
+  }
+}

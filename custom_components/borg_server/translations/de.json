@@ -1,0 +1,28 @@
+{
+  "config": {
+    "step": {
+      "hassio_confirm": {
+        "title": "Borg Server",
+        "description": "Die App Borg Server stellt ihre Backup-Platte als Speicherort für Home-Assistant-Backups bereit. Hinzufügen?"
+      },
+      "user": {
+        "title": "Borg Server",
+        "description": "Normalerweise richtet sich das automatisch ein, sobald die App Borg Server läuft. Von Hand: Werte aus der App (Einstellungen → Home-Assistant-Backups).",
+        "data": {
+          "host": "Host",
+          "port": "Port",
+          "token": "Token"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Die App Borg Server ist nicht erreichbar.",
+      "invalid_auth": "Das Token stimmt nicht.",
+      "not_mounted": "In der App Borg Server ist keine Backup-Platte eingehängt."
+    },
+    "abort": {
+      "already_configured": "Borg Server ist schon eingerichtet.",
+      "reauth_via_app": "Starte die App Borg Server neu, dann übergibt sie den Zugang automatisch."
+    }
+  }
+}

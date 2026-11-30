@@ -70,7 +70,7 @@ let state = null;
 async function load() {
   try {
     state = await api("state");
-    renderBanner(); renderServer(); renderRepos(); renderJobs(); renderClients();
+    renderBanner(); renderServer(); renderHa(); renderRepos(); renderJobs(); renderClients();
   } catch (e) {
     $("#banner").textContent = "Keine Verbindung zur App: " + e.message;
     $("#banner").classList.remove("hidden");
@@ -105,6 +105,33 @@ function renderServer() {
       <div><span>Nächste Wartung</span><b>täglich ${esc(state.maintenance_time)}</b></div>
     </div>`;
 }
+
+function renderHa() {
+  const h = state.ha_backups || {};
+  $("#ha-card").classList.toggle("hidden", !h.enabled);
+  if (!h.enabled) return;
+  $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant</h2><span>${h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn")}</span></div>
+    <div class="kv">
+      <div><span>Letztes Backup</span><b title="${esc(when(h.last_backup))}">${ago(h.last_backup)}</b></div>
+      <div><span>Backups</span><b>${h.backups ?? 0}</b></div>
+      <div><span>Belegt</span><b>${size(h.size)}</b></div>
+    </div>
+    ${h.error ? `<div class="error">${esc(h.error)}</div>` : ""}
+    <small>Speicherort „Borg Server“ in Einstellungen → System → Backups. Aufbewahrung regelt Home Assistant.
+    Dort die Verschlüsselung für diesen Speicherort ausschalten, sonst kann Borg nicht deduplizieren.</small>`;
+}
+
+$("#ha-manual").addEventListener("toggle", async (ev) => {
+  if (!ev.target.open) return;
+  try {
+    const a = await api("ha-agent");
+    $("#ha-manual-kv").innerHTML = `<div><span>Host</span><b><code>${esc(a.host || "?")}</code></b></div>
+      <div><span>Port</span><b><code>${esc(a.port)}</code></b></div>
+      <div><span>Token</span><b><code>${esc(a.token)}</code></b></div>`;
+  } catch (e) {
+    $("#ha-manual-kv").textContent = e.message;
+  }
+});
 
 function renderRepos() {
   const list = $("#repo-list");

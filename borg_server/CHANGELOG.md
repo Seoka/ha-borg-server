@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.6
+
+- **Home-Assistant-Backups in Borg:** Die App stellt die Platte als
+  Backup-Speicherort für Home Assistant bereit. Jedes Backup wird ein
+  Borg-Archiv im Repo `homeassistant` (dedupliziert). Dazu gehört die
+  Integration „Borg Server“ (HACS, dieses Repository); die App meldet sich
+  per Supervisor-Erkennung, ohne dass man Zugangsdaten eintippt.
+- Übersicht zeigt die HA-Backups (Anzahl, letztes Backup, Belegung).
+- Der Client-Name „homeassistant“ ist reserviert.
+
 ## 0.4.5
 
 - Die Platte kann gleichzeitig in Home Assistant als **Speicherort für
