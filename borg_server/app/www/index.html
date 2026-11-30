@@ -176,11 +176,12 @@ cat ~/.ssh/borg_ha.pub</pre>
       </label>
 
       <h2>Archivnamen</h2>
-      <p class="muted">Jedes Archiv heißt nach diesem Schema, egal welchen Namen der Client angibt. Pflicht: <code>{clientname}</code>, <code>YYYY</code>, <code>MM</code>, <code>DD</code>, <code>HH</code>, <code>mm</code>, <code>ss</code> (Ortszeit). Ändern benennt alle vorhandenen Archive um.</p>
-      <label>Schema
-        <input name="archive_template" spellcheck="false" autocapitalize="off">
+      <p class="muted">Jedes Archiv heißt nach diesem Schema, egal welchen Namen der Client angibt. Pflicht: <code>{clientname}</code> und ein Zeitpunkt, z. B. <code>{now:YYYY-MM-DD-HH-mm-ss}</code>. Ändern benennt alle vorhandenen Archive um.</p>
+      <label>Schema <button type="button" class="info-btn" id="btn-template-help" title="Variablen und Formate anzeigen" aria-label="Variablen und Formate anzeigen">i</button>
+        <input name="archive_template" spellcheck="false" autocapitalize="off" autocomplete="off">
         <small id="template-example"></small>
       </label>
+      <div class="help-box hidden" id="template-help"></div>
 
       <h2>Prüfung des Repos</h2>
       <div class="grid">

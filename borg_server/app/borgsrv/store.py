@@ -170,6 +170,10 @@ class Store:
                 out.append(c)
             return out
 
+    def client_names(self):
+        """Alle Clientnamen samt Home Assistant (zum eindeutigen Lesen der Archivnamen)."""
+        return sorted({c["name"] for c in self.clients()} | set(RESERVED))
+
     def get(self, name):
         return next((c for c in self.clients() if c["name"] == name), None)
 
@@ -209,6 +213,8 @@ class Store:
     def settings(self):
         s = dict(DEFAULT_SETTINGS)
         s.update(util.read_json(SETTINGS_FILE, {}))
+        if s.get("archive_template") == naming.OLD_DEFAULT:
+            s["archive_template"] = naming.DEFAULT_TEMPLATE
         return s
 
     def set_settings(self, data):

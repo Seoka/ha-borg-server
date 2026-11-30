@@ -18,7 +18,7 @@ Ein Wächter vor `borg serve` sorgt dafür, dass ein Client
 - keine Shell bekommt.
 
 Jedes Archiv heißt nach einem festen Schema, Standard
-`{clientname}-YYYY-MM-DD-HH-mm-ss` (Startzeit des Backups, Ortszeit),
+`{clientname}-{now:YYYY-MM-DD-HH-mm-ss}` (Startzeit des Backups, Ortszeit),
 egal welchen Namen der Client angibt.
 
 Bedient wird die App über **„Borg Backup“ in der Seitenleiste**. In der
@@ -41,7 +41,9 @@ Der **Schutzmodus** kann an bleiben.
 - Platte: eingehängt, Belegung, Größe des Repos, SMART-Zustand,
   Temperatur, letzte Wartung.
 - Home Assistant: Anzahl Backups, letztes Backup, Warteschlange.
-- Je Client: **letztes Backup**, Anzahl Archive (und unvollständige),
+- Je Client: Zustand (**sichert** blinkt blau, solange ein Backup läuft,
+  mit übertragener Menge; „wartet auf Repo“, wenn gerade ein anderer
+  schreibt), **letztes Backup**, Anzahl Archive (und unvollständige),
   Größe des letzten Backups, letztes Aufräumen, ob das Backup
   **überfällig** ist.
 - Buttons „Wartung jetzt“ (prune je Client, compact, am Prüftag check) und
@@ -116,10 +118,30 @@ Löschen ohne Inhaltsprüfung zusätzlich angehakt werden.
 **Adresse für Clients**: Hostname oder IP, unter der Clients den Server
 erreichen (z. B. die VPN-Adresse). Leer = erste erkannte Adresse des HA-Hosts.
 
-**Archivnamen**: Schema mit genau einmal `{clientname}`, `YYYY`, `MM`,
-`DD`, `HH`, `mm`, `ss`; sonst nur Buchstaben, Ziffern, `.`, `-`, `_`.
-Ändern benennt alle vorhandenen Archive um. Fallen zwei Backups eines
-Clients in dieselbe Sekunde, bekommt das zweite eine Sekunde mehr.
+**Archivnamen**: Schema aus Text und Variablen. Das „i“ neben dem Feld
+zeigt alle Variablen und Datumsformate mit ihrem aktuellen Wert, darunter
+steht eine Vorschau.
+
+| Variable | Bedeutung |
+|---|---|
+| `{clientname}` | Name des Clients (Pflicht, genau einmal, mit Trennzeichen zur nächsten Variable) |
+| `{now:FORMAT}` | Startzeit des Backups, Ortszeit (bei rückdatierten Backups das Originaldatum) |
+| `{utcnow:FORMAT}` | Startzeit in UTC |
+| `{end:FORMAT}` | Endzeit, Ortszeit |
+| `{counter}`, `{counter:4}` | laufende Nummer der Backups dieses Clients, optional mit Nullen auf N Stellen |
+
+Mindestens ein Zeitpunkt ist Pflicht. Datumsformat: `YYYY` `YY` Jahr,
+`Q` Quartal, `MM` `M` Monat, `MMMM` `MMM` Monatsname, `GGGG` `WW` `W`
+Jahr und Kalenderwoche (ISO), `DD` `D` Tag, `DDDD` `DDD` Tag im Jahr,
+`dddd` `ddd` Wochentag, `E` Wochentag 1–7, `HH` `H` Stunde, `mm` `m`
+Minute, `ss` `s` Sekunde, `S` bis `SSSSSS` Bruchteile (`SSS` =
+Millisekunden), `X` Unix-Zeit. Text in `[…]` bleibt wörtlich. Beispiele:
+`{clientname}-{now:YYYY-[Q]Q}`, `{clientname}-{now:GGGG-[KW]WW}`,
+`{clientname}-{counter:5}-{now:YYYYMMDD-HHmmss.SSS}`.
+
+Ist ein Name schon vergeben (z. B. zwei Backups im selben Monat bei
+`{now:YYYY-MM}`), hängt der Server `+2`, `+3`, … an. Ändern benennt alle
+vorhandenen Archive um (laufende Nummern neu in zeitlicher Reihenfolge).
 
 **Prüfung des Repos**: Wochentag (oder täglich/nie) für `borg check` in
 der Wartung, optional vollständig (`--verify-data`, liest alles).

@@ -3,8 +3,9 @@
 import datetime as dt
 import os
 import threading
+from collections import namedtuple
 
-from . import naming, repo, store, util
+from . import repo, store, util
 
 MAINT_FILE = os.path.join(util.STATE_DIR, "maintenance.json")
 
@@ -28,7 +29,8 @@ class Repos:
                 self.items = []
                 return self.status()
             try:
-                self.items = repo.archives(force=force, template=self.store.settings()["archive_template"])
+                self.items = repo.archives(force=force, template=self.store.settings()["archive_template"],
+                                           clients=self.store.client_names())
                 self.error = None
             except repo.RepoError as e:
                 self.error = str(e)
@@ -44,6 +46,7 @@ class Repos:
     def status(self):
         out = {}
         maint = util.read_json(MAINT_FILE, {}).get("repos", {})
+        active = repo.sessions()
         for c in self.store.clients():
             name = c["name"]
             own = self.client_archives(name)
@@ -58,6 +61,7 @@ class Repos:
                 "last_backup": util.iso(util.parse_time(last["time"])) if last else None,
                 "size": last.get("size") if last else None,
                 "maintenance": maint.get(name),
+                "active": active.get(name),
             }
             e["overdue"] = overdue(c, e)
             out[name] = e
@@ -76,8 +80,32 @@ def overdue(c, e):
 
 # Wartung -------------------------------------------------------------------
 
-def prune(c, template):
-    """prune für einen Client nach seinen Regeln (nur seine Archive)."""
+def prune_selection(archives, rules, within):
+    """Wie borg prune, aber auf eine vorgegebene Archivliste (nur die eines Clients).
+
+    archives: Einträge aus repo.archives(); liefert die Namen der zu löschenden Archive.
+    """
+    from borg.helpers.misc import PRUNING_PATTERNS, prune_split, prune_within
+    from borg.helpers.parseformat import interval
+
+    Info = namedtuple("Info", "name id ts")
+    items = sorted((Info(a["name"], a["id"], util.parse_time(a["time"]).astimezone(dt.timezone.utc))
+                    for a in archives), key=lambda x: x.ts, reverse=True)
+    checkpoints = [a for a in items if repo.CHECKPOINT.search(a.name)]
+    keep_cp = checkpoints[:1] if items and checkpoints and items[0] is checkpoints[0] else []
+    done = [a for a in items if a not in checkpoints]
+    keep, because = [], {}
+    if within:
+        keep += prune_within(done, interval(within), because)
+    for rule in PRUNING_PATTERNS:
+        n = rules.get(rule)
+        if n:
+            keep += prune_split(done, rule, n, because)
+    return [a.name for a in items if a not in keep and a not in keep_cp]
+
+
+def prune(c, archives):
+    """Archive eines Clients nach seinen Regeln löschen."""
     name = c["name"]
     res = {"name": name, "state": "ok", "message": "", "steps": [], "at": util.iso(util.now())}
     rules = store.keep_rules(c)
@@ -85,17 +113,16 @@ def prune(c, template):
     if not rules and not within:
         res["message"] = "alles behalten"
         return res
-    args = ["prune", "--glob-archives", naming.glob(template, name)]
-    if within:
-        args.append(f"--keep-within={within}")
-    args += [f"--keep-{k}={v}" for k, v in rules.items()]
-    util.log.info(f"[{name}] prune {' '.join(args[3:])}")
-    r = repo.write(args + [repo.REPO], timeout=6 * 3600)
-    if r.returncode != 0:
-        res.update(state="fehler", message=f"prune: {repo.short_error(r)}")
-        util.log.warning(f"[{name}] {res['message']}")
-    else:
-        res["steps"].append("prune")
+    gone = prune_selection([a for a in archives if a.get("client") == name], rules, within)
+    util.log.info(f"[{name}] prune: {len(gone)} Archiv(e) löschen")
+    for i in range(0, len(gone), 50):
+        r = repo.write(["delete", repo.REPO, *gone[i:i + 50]], timeout=6 * 3600)
+        if r.returncode != 0:
+            res.update(state="fehler", message=f"prune: {repo.short_error(r)}")
+            util.log.warning(f"[{name}] {res['message']}")
+            return res
+    res["steps"].append("prune")
+    res["message"] = f"{len(gone)} gelöscht"
     return res
 
 

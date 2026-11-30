@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.8
+
+- **Laufende Backups** zeigt die Übersicht als „sichert“ (blau, langsam
+  blinkend) mit übertragener Menge, statt als Fehler; „wartet auf Repo“,
+  solange ein anderer schreibt. Neu per MQTT: „Backup läuft“ je Client.
+- **Namensschema mit Variablen**: `{clientname}-{now:YYYY-MM-DD-HH-mm-ss}`,
+  beliebige Datumsformate (Millisekunden bis Quartal/Kalenderwoche,
+  Monats- und Wochentagsnamen), `{utcnow:…}`, `{end:…}`, `{counter:N}`.
+  Das „i“ am Feld zeigt alle Variablen und Formate, darunter eine Vorschau.
+- Doppelte Namen (gleicher Zeitraum) bekommen `+2`, `+3`, ….
+- Aufräumen je Client wählt die Archive selbst aus (wie borg prune), damit
+  auch frei gewählte Schemata sicher nur den eigenen Client treffen.
+
 ## 0.4.7
 
 Neu aufgebaut: **ein gemeinsames Repo** für alle Clients, abgesichert durch

@@ -139,11 +139,14 @@ class Mqtt:
             "name": "Archive", "state_topic": st, "value_template": "{{ value_json.archives }}",
             "state_class": "measurement", "icon": "mdi:archive", "device": dev})
         self._cfg("sensor", f"{uid}_size", {
-            "name": "Größe", "state_topic": st, "value_template": "{{ value_json.size_gib }}",
+            "name": "Größe letztes Backup", "state_topic": st, "value_template": "{{ value_json.size_gib }}",
             "unit_of_measurement": "GiB", "device_class": "data_size", "state_class": "measurement", "device": dev})
         self._cfg("sensor", f"{uid}_maintenance", {
             "name": "Wartung", "state_topic": st, "value_template": "{{ value_json.maintenance }}",
             "icon": "mdi:broom", "device": dev})
+        self._cfg("binary_sensor", f"{uid}_running", {
+            "name": "Backup läuft", "state_topic": st, "value_template": "{{ 'ON' if value_json.running else 'OFF' }}",
+            "device_class": "running", "icon": "mdi:cloud-upload", "device": dev})
         self._cfg("binary_sensor", f"{uid}_overdue", {
             "name": "Backup überfällig", "state_topic": st, "value_template": "{{ 'ON' if value_json.overdue else 'OFF' }}",
             "device_class": "problem", "device": dev})
@@ -156,7 +159,8 @@ class Mqtt:
     def _remove_repo(self, name):
         uid = f"borg_{name.replace('-', '_')}"
         for comp, obj in (("sensor", "last_backup"), ("sensor", "archives"), ("sensor", "size"),
-                          ("sensor", "maintenance"), ("binary_sensor", "overdue"), ("binary_sensor", "error")):
+                          ("sensor", "maintenance"), ("binary_sensor", "overdue"), ("binary_sensor", "error"),
+                          ("binary_sensor", "running")):
             self.c.publish(f"{PREFIX}/{comp}/{uid}_{obj}/config", "", retain=True)
         self.c.publish(f"{BASE}/repo/{name}", "", retain=True)
 
@@ -175,6 +179,7 @@ class Mqtt:
                 "size_gib": round((r.get("size") or 0) / 2**30, 2),
                 "maintenance": m.get("state", "unbekannt"),
                 "overdue": bool(r.get("overdue")),
+                "running": (r.get("active") or {}).get("state") == "sichert",
                 "error_flag": r.get("state") == "fehler" or m.get("state") == "fehler",
                 "error": r.get("error") or m.get("message") or "",
             }), retain=True)

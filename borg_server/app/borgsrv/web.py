@@ -11,7 +11,7 @@ import re
 import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import disks, downloads, haagent, naming, sshd, store, supervisor, util
 
@@ -38,7 +38,7 @@ def setup_info(app, c):
     port = supervisor.ssh_port()
     url = f"ssh://borg@{host}:{port}/borg"
     known = f"[{host}]:{port} {sshd.host_key_pub()}"
-    example = naming.format_name(app.template(), c["name"], util.now())
+    example = naming.format_name(app.template(), c["name"], util.now(), util.now(), 1)
     lines = [
         "# 1. Host-Key des Borg Servers eintragen (einmalig)",
         f"echo '{known}' >> ~/.ssh/known_hosts",
@@ -115,7 +115,8 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/api/"):
                 if method in ("POST", "PUT", "DELETE") and self.headers.get("X-Requested-With") != "borg-ui":
                     raise ApiError(403, "Fehlender Anfrage-Header.")
-                result = route(self.app, method, path[4:], self._body() if method != "GET" else {})
+                result = route(self.app, method, path[4:], self._body() if method != "GET" else {},
+                               parse_qs(urlparse(self.path).query))
                 return self._send(200, result)
             if method != "GET":
                 raise ApiError(405, "Nicht erlaubt.")
@@ -178,7 +179,8 @@ class Handler(BaseHTTPRequestHandler):
         self._dispatch("DELETE")
 
 
-def route(app, method, path, body):
+def route(app, method, path, body, query=None):
+    query = query or {}
     parts = [unquote(p) for p in path.strip("/").split("/") if p]
 
     if parts == ["state"] and method == "GET":
@@ -195,6 +197,15 @@ def route(app, method, path, body):
             "maintenance_time": app.opts.get("maintenance_time") or "05:00",
             "ha_backups": app.ha_status,
         }
+
+    if parts == ["template-help"] and method == "GET":
+        return naming.help_table()
+
+    if parts == ["template-preview"] and method == "GET":
+        try:
+            return {"example": naming.preview(query.get("t", [""])[0]), "error": None}
+        except naming.TemplateError as e:
+            return {"example": None, "error": str(e)}
 
     if parts == ["archives"] and method == "GET":
         app.repos.refresh()

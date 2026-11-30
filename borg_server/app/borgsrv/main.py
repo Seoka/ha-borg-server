@@ -65,6 +65,9 @@ class App:
     def template(self):
         return self.store.settings()["archive_template"]
 
+    def client_names(self):
+        return self.store.client_names()
+
     def prepare_repo(self):
         """Gemeinsames Repo anlegen bzw. alte Repos übernehmen (vor sshd)."""
         self.repo_error = None
@@ -72,14 +75,14 @@ class App:
             return
         try:
             with repo.write_lock:
-                repo.ensure(self.template())
+                repo.ensure(self.template(), self.client_names())
         except Exception as e:  # noqa: BLE001 - in der Oberfläche zeigen
             self.repo_error = str(e)
             util.log.warning(f"Repo: {e}")
 
     def apply_clients(self):
         """authorized_keys schreiben; sshd nur mit eingehängter Platte und Repo."""
-        repo.write_serve_config(self.template())
+        repo.write_serve_config(self.template(), self.client_names())
         mounted = util.is_mounted() and repo.exists()
         store.write_authorized_keys(self.store.clients(), mounted)
         if mounted and not self.sshd.running:
@@ -146,8 +149,10 @@ class App:
             results, problems, steps = [], [], []
             with repo.write_lock:
                 if not only_check:
+                    archives = repo.archives(force=True, template=settings["archive_template"],
+                                             clients=self.client_names())
                     for c in clients:
-                        results.append(borgops.prune(c, settings["archive_template"]))
+                        results.append(borgops.prune(c, archives))
                     err = borgops.compact()
                     if err:
                         problems.append(err)
@@ -171,7 +176,7 @@ class App:
 
     def rename_archives(self, old_template):
         with repo.write_lock:
-            n = repo.rename_all(self.template(), old_template=old_template)
+            n = repo.rename_all(self.template(), old_template=old_template, clients=self.client_names())
         self.refresh_status(force=True)
         return f"{n} Archiv(e) umbenannt"
 
@@ -240,11 +245,19 @@ class App:
         next_maint = self._next_maintenance()
         util.log.info(f"Nächste Wartung: {next_maint:%Y-%m-%d %H:%M}")
         next_status = next_smart = 0.0
+        active = {}
         while not self.stopping.is_set():
             now = time.time()
             if now >= next_smart:
                 self.smart = smart.read(disks.resolve(self.disk_value))
                 next_smart = now + SMART_INTERVAL
+            # Laufende Backups sofort melden; endet eins, neu einlesen
+            cur = {k: v.get("state") for k, v in repo.sessions().items()} if util.is_mounted() else {}
+            if cur != active:
+                if set(active) - set(cur):
+                    next_status = 0
+                active = cur
+                self.publish()
             if now >= next_status:
                 self.refresh_status()
                 next_status = now + STATUS_INTERVAL
@@ -252,7 +265,7 @@ class App:
                 self.start_job("maintenance", "Geplante Wartung", lambda: self.maintenance())
                 next_maint = self._next_maintenance()
                 util.log.info(f"Nächste Wartung: {next_maint:%Y-%m-%d %H:%M}")
-            self.wake.wait(30)
+            self.wake.wait(10)
             self.wake.clear()
 
     # Start/Stopp ---------------------------------------------------------
@@ -266,7 +279,7 @@ class App:
         self.mount()
         self.prepare_repo()
         self.apply_clients()
-        haagent.configure(self.template, self.refresh_status)
+        haagent.configure(self.template, self.refresh_status, self.client_names)
         haagent.serve()
         haagent.announce()
         downloads.cleanup()
