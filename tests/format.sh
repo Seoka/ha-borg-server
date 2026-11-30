@@ -66,6 +66,22 @@ for fs in $FILESYSTEMS; do
     pass "$fs: über die API formatiert, eingehängt, sshd läuft"
 done
 
+# 3b. Dateisystem zusätzlich vom Host eingehängt (wie HA mit der Platte als Backup-Speicher):
+#     App hängt trotzdem ein (ohne fsck), Formatieren wird verweigert
+docker rm -f "$srv" >/dev/null
+mkfs.ext4 -q -F -L borgbackup "$loop"
+hostmnt="$(mktemp -d)"; mount "$loop" "$hostmnt"; echo ha > "$hostmnt/ha-backup.tar"
+run "$loop"
+[[ "$(api GET state | jq -r .server.mounted)" == "true" ]] || { umount "$hostmnt"; fail "bei Host-Mount nicht eingehängt"; }
+[[ "$(srvlog)" == *"Prüfung übersprungen"* ]] || { umount "$hostmnt"; fail "fsck nicht übersprungen"; }
+[[ "$(docker exec "$srv" cat /backup-disk/ha-backup.tar)" == "ha" ]] || { umount "$hostmnt"; fail "Host-Daten nicht sichtbar"; }
+id="$(api POST format "$(jq -n --arg n "$(basename "$loop")" '{confirm:$n, filesystem:"ext4"}')" | jq -r .id)"
+st="$(wait_job "$id")"; msg="$(job_message "$id")"
+[[ -f "$hostmnt/ha-backup.tar" ]] || { umount "$hostmnt"; fail "Formatieren trotz Host-Mount"; }
+docker rm -f "$srv" >/dev/null; umount "$hostmnt"; rmdir "$hostmnt"
+[[ "$st" == "fehler" && "$msg" == *"verwendet"* ]] || fail "Formatieren nicht verweigert: $st $msg"
+pass "vom Host mit eingehängt (HA-Backup-Speicher): App hängt ein ohne fsck, Formatieren verweigert"
+
 # 4. Systemplatte gewählt: weder einhängen noch formatieren
 run "$sysloop"
 [[ "$(api GET state | jq -r .server.disk_error)" == *"Systemplatte"* ]] || fail "Systemplatte eingehängt"
