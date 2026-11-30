@@ -63,8 +63,12 @@ api POST clients "$(jq -n --arg k "$(cat "$work/client/good.pub")" '{name:"homea
 [[ "$(http_status)" == "400" ]] || fail "reservierter Name nicht abgelehnt"
 api POST clients "$(jq -n --arg k "$(cat "$work/client/good.pub")" '{name:"y", public_key:$k, retention:"custom"}')" >/dev/null
 [[ "$(http_status)" == "400" ]] || fail "eigene Aufbewahrung ohne Regel nicht abgelehnt"
-api POST settings '{"archive_template":"{clientname}-YYYY-MM-DD"}' >/dev/null
-[[ "$(http_status)" == "400" ]] || fail "Schema ohne Uhrzeit angenommen"
+api POST settings '{"archive_template":"{clientname}-{counter}"}' >/dev/null
+[[ "$(http_status)" == "400" ]] || fail "Schema ohne Zeitpunkt angenommen"
+[[ "$(api GET 'template-preview?t=%7Bclientname%7D-%7Bnow%3AYYYY-%5BKW%5DWW%7D' | jq -r .example)" =~ ^seoka-dev-20[0-9]{2}-KW[0-9]{2}$ ]] \
+    || fail "Vorschau Namensschema"
+[[ "$(api GET 'template-preview?t=%7Bclientname%7D%7Bcounter%7D-%7Bnow%7D' | jq -r .error)" == *Trennzeichen* ]] || fail "Vorschau-Fehler"
+[[ "$(api GET template-help | jq '.tokens | length')" -gt 20 ]] || fail "Hilfe zum Namensschema"
 pass "API lehnt fehlenden Header, ungültige Keys/Namen, reservierte Namen und unvollständige Schemata ab"
 
 # --- Clients anlegen --------------------------------------------------------
@@ -127,11 +131,14 @@ docker exec -d -e BORG_RSH="ssh -i /keys/good -o StrictHostKeyChecking=no -o Use
     -e BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes -e BORG_BASE_DIR=/tmp/borg-good "$cli" \
     borg create --checkpoint-interval 1 --upload-ratelimit 4000 "$R::gross" /tmp/big
 sleep 6
+[[ "$(api GET state | jq -r .repos.seoka.active.state)" == "sichert" ]] || fail "laufendes Backup nicht als (sichert) gemeldet"
 docker exec "$cli" pkill -INT -f "borg create --checkpoint-interval" || true
 sleep 4
 [[ "$(arch)" == *"seoka-20"*".checkpoint "* ]] || fail "kein Checkpoint nach Schema: $(arch)"
 out="$(bc good borg create --stats "$R::gross" /tmp/big 2>&1)" || fail "Fortsetzen: $out"
-pass "abgebrochenes Backup bleibt als Checkpoint, nächster Lauf setzt fort"
+for _ in $(seq 1 10); do [[ "$(api GET state | jq -r .repos.seoka.active)" == "null" ]] && break; sleep 1; done
+[[ "$(api GET state | jq -r .repos.seoka.active)" == "null" ]] || fail "Status (sichert) bleibt nach dem Ende stehen"
+pass "laufendes Backup als (sichert) gemeldet; abgebrochenes bleibt als Checkpoint, nächster Lauf setzt fort"
 docker exec "$srv" su-exec borg env BORG_BASE_DIR=/backup-disk/.borg-home BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes \
     borg check --bypass-lock /backup-disk/borg >/dev/null 2>&1 || fail "Repo nach den Client-Tests nicht konsistent"
 
@@ -188,29 +195,38 @@ api POST downloads "$(jq -n --arg a "$target" '{archive:$a, format:"ha"}')" >/de
 pass "Backupliste nach Datum; Download als tar.gz, zip und 7z mit Passwort (AES)"
 
 # --- Namensschema ändern ----------------------------------------------------
-api POST settings '{"archive_template":"bk_{clientname}_YYYYMMDD-HHmmss"}' >/dev/null
+api POST settings '{"archive_template":"bk_{clientname}_{now:YYYYMMDD-HHmmss}"}' >/dev/null
 [[ "$(http_status)" == "200" ]] || fail "Schema speichern"
 for _ in $(seq 1 30); do [[ "$(arch)" == bk_* ]] && break; sleep 1; done
 [[ "$(arch)" =~ ^bk_other_[0-9]{8}-[0-9]{6}\ bk_other_[0-9]{8}-[0-9]{6}\ bk_seoka_[0-9]{8}-[0-9]{6}\ $ ]] || fail "nicht umbenannt: $(arch)"
 [[ "$(bc good borg list --short "$R" | wc -l)" == "1" ]] || fail "Client sieht nach Umbenennen nicht sein Archiv"
 bc good borg create "$R::neu" /tmp/src >/dev/null || fail "Backup nach Schemawechsel"
 [[ "$(bc good borg list --short "$R" | tail -1)" =~ ^bk_seoka_[0-9]{8}-[0-9]{6}$ ]] || fail "neues Schema nicht angewendet"
-api POST settings '{"archive_template":"{clientname}-YYYY-MM-DD-HH-mm-ss"}' >/dev/null
-for _ in $(seq 1 30); do [[ "$(arch)" != *bk_* ]] && break; sleep 1; done
-[[ "$(arch)" != *bk_* ]] || fail "zurück umbenennen: $(arch)"
-pass "Namensschema änderbar: vorhandene Archive umbenannt, neue Backups nach neuem Schema"
+# Laufende Nummer und grobe Zeiträume: gleicher Zeitraum bekommt eine neue Nummer
+api POST settings '{"archive_template":"{clientname}-{counter:3}-{now:YYYY-[Q]Q}"}' >/dev/null
+for _ in $(seq 1 30); do [[ "$(arch)" == *-001-20* ]] && break; sleep 1; done
+[[ "$(arch)" =~ ^other-001-20[0-9]{2}-Q[1-4]\ other-002-20[0-9]{2}-Q[1-4]\ seoka-001-20[0-9]{2}-Q[1-4]\ seoka-002-20[0-9]{2}-Q[1-4]\ $ ]] \
+    || fail "Zähler/Quartal: $(arch)"
+bc good borg create "$R::noch" /tmp/src >/dev/null || fail "Backup mit Zähler"
+[[ "$(bc good borg list --short "$R" | tail -1)" =~ ^seoka-003-20[0-9]{2}-Q[1-4]$ ]] || fail "Zähler nicht weitergezählt"
+api POST settings '{"archive_template":"{clientname}-{now:YYYY-MM-DD-HH-mm-ss}"}' >/dev/null
+for _ in $(seq 1 30); do [[ "$(arch)" != *-00[0-9]-* ]] && break; sleep 1; done
+[[ "$(arch)" != *-00[0-9]-* ]] || fail "zurück umbenennen: $(arch)"
+pass "Namensschema änderbar (Datumsformate, Zähler, Quartal): vorhandene Archive umbenannt, neue nach neuem Schema"
 
 # --- MQTT -------------------------------------------------------------------
 sub() { docker exec "$cli" mosquitto_sub -h "$mq" -t "$1" -v -W "${2:-3}" 2>/dev/null || true; }
 cfg="$(sub 'homeassistant/#')"
 for t in sensor/borg_server_free_space binary_sensor/borg_server_disk_problem button/borg_server_maintenance \
-         sensor/borg_seoka_last_backup binary_sensor/borg_seoka_overdue sensor/borg_other_archives; do
+         sensor/borg_seoka_last_backup binary_sensor/borg_seoka_overdue binary_sensor/borg_seoka_running \
+         sensor/borg_other_archives; do
     [[ "$cfg" == *"homeassistant/$t/config "* ]] || fail "Discovery fehlt: $t"
 done
 [[ "$(sub borg_server/availability)" == *"online"* ]] || fail "nicht online"
 sleep 6
 rs="$(sub borg_server/repo/seoka | cut -d' ' -f2-)"
-[[ "$(jq -r .archives <<<"$rs")" == "2" && "$(jq -r .overdue <<<"$rs")" == "false" ]] || fail "Repo-Zustand per MQTT: $rs"
+[[ "$(jq -r .archives <<<"$rs")" == "3" && "$(jq -r .overdue <<<"$rs")" == "false" && "$(jq -r .running <<<"$rs")" == "false" ]] \
+    || fail "Repo-Zustand per MQTT: $rs"
 [[ "$(sub borg_server/state | cut -d' ' -f2- | jq -r .mounted)" == "true" ]] || fail "Server-Zustand per MQTT"
 docker exec "$cli" mosquitto_pub -h "$mq" -t borg_server/cmd/check -m PRESS
 sleep 3

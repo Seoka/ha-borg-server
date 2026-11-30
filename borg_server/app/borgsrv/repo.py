@@ -19,6 +19,7 @@ from . import naming, util
 REPO = os.path.join(util.MOUNT_POINT, "borg")
 WORK = os.path.join(util.MOUNT_POINT, ".borgsrv")
 SERVE_CONFIG = os.environ.get("BORGSRV_SERVE_CONFIG", "/etc/borgsrv/serve.json")
+SESSIONS = os.environ.get("BORGSRV_SESSIONS", "/run/borgsrv/sessions")
 LOCK_WAIT = "43200"
 CHECKPOINT = re.compile(naming.CHECKPOINT_RE + r"\Z")
 
@@ -102,9 +103,13 @@ def write(args, timeout=None):
 
 # Serve-Konfiguration -----------------------------------------------------------
 
-def write_serve_config(template):
+def write_serve_config(template, clients):
     os.makedirs(os.path.dirname(SERVE_CONFIG), exist_ok=True)
-    data = {"repo": REPO, "template": template, "tz": os.environ.get("TZ") or _tz_name()}
+    os.makedirs(SESSIONS, exist_ok=True)
+    os.chown(SESSIONS, *borg_ids())
+    os.chmod(SESSIONS, 0o755)
+    data = {"repo": REPO, "template": template, "clients": list(clients), "sessions": SESSIONS,
+            "tz": os.environ.get("TZ") or _tz_name()}
     tmp = SERVE_CONFIG + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
@@ -121,7 +126,7 @@ def _tz_name():
 
 # Anlegen und Übernahme -------------------------------------------------------
 
-def ensure(template):
+def ensure(template, clients):
     """Gemeinsames Repo bereitstellen; alte Einzel-Repos (bis 0.4.6) übernehmen."""
     workdir()
     if exists():
@@ -134,7 +139,7 @@ def ensure(template):
         client = os.path.basename(base)
         util.log.info(f"Übernehme das Repo von „{client}“ ({counts[base]} Archive) als gemeinsames Repo.")
         os.rename(base, REPO)
-        rename_all(template, owner_of=lambda name: client)
+        rename_all(template, clients=clients, owner_of=lambda name: client)
         for d in old:
             if d != base:
                 util.log.warning(f"Altes Repo {d} ({counts[d]} Archive) wurde nicht übernommen und bleibt unverändert liegen.")
@@ -154,22 +159,27 @@ def _count(path):
     return len(r.stdout.split()) if r.returncode == 0 else 0
 
 
-def rename_all(template, old_template=None, owner_of=None):
+def rename_all(template, old_template=None, clients=None, owner_of=None):
     """Alle Archive nach Schema benennen (nach Übernahme oder geändertem Schema).
 
-    Client je Archiv: owner_of(name), sonst aus dem Namen nach old_template.
+    Client je Archiv: owner_of(name), sonst aus dem Namen nach old_template. Laufende
+    Nummern ({counter}) werden je Client in zeitlicher Reihenfolge neu vergeben.
     """
-    items = archives(force=True, path=REPO, template=old_template)
+    items = archives(force=True, path=REPO, template=old_template, clients=clients)
     names = {a["name"] for a in items}
+    counters = {}
     done = 0
-    for a in items:
+    for a in sorted(items, key=lambda x: x["time"]):
         old = a["name"]
         client = owner_of(old) if owner_of else a.get("client")
         if not client:
             util.log.warning(f"Archiv {old}: Client unbekannt, Name bleibt.")
             continue
-        suffix = ".checkpoint" if a.get("checkpoint") else ""
-        new = naming.unique_name(template, client, util.parse_time(a["time"]), names - {old}, suffix=suffix)
+        n = counters.get(client, 0) + (0 if a["checkpoint"] else 1)
+        counters[client] = n
+        suffix = ".checkpoint" if a["checkpoint"] else ""
+        new = naming.unique_name(template, client, util.parse_time(a["time"]), names - {old},
+                                 end=util.parse_time(a.get("time_end") or a["time"]), counter=max(n, 1), suffix=suffix)
         if new == old:
             continue
         r = write(["rename", f"{REPO}::{old}", new], timeout=3600)
@@ -180,8 +190,36 @@ def rename_all(template, old_template=None, owner_of=None):
         done += 1
     if done:
         util.log.info(f"{done} Archiv(e) nach Schema umbenannt.")
-    _cache.clear()
+    invalidate()
     return done
+
+
+# Laufende Verbindungen ------------------------------------------------------------
+
+_RANK = {"sichert": 3, "wartet": 2, "verbunden": 1}
+
+
+def sessions():
+    """Laufende Client-Verbindungen (vom Serve-Wächter gemeldet): {client: zustand}."""
+    out = {}
+    for f in glob.glob(os.path.join(SESSIONS, "*.json")):
+        d = util.read_json(f, None)
+        if not d:
+            continue
+        try:
+            os.kill(int(d["pid"]), 0)
+        except (ProcessLookupError, ValueError, KeyError):
+            try:
+                os.unlink(f)
+            except OSError:
+                pass
+            continue
+        except PermissionError:
+            pass
+        cur = out.get(d["client"])
+        if not cur or _RANK.get(d.get("state"), 0) > _RANK.get(cur.get("state"), 0):
+            out[d["client"]] = {k: d.get(k) for k in ("state", "bytes", "since", "updated")}
+    return out
 
 
 # Archivliste -------------------------------------------------------------------
@@ -199,14 +237,14 @@ def _stamp(path):
     return max((os.path.getmtime(p), p) for p in idx) if idx else None
 
 
-def archives(force=False, path=REPO, template=None):
+def archives(force=False, path=REPO, template=None, clients=None):
     """Alle Archive (ältestes zuerst) mit Client, Zeit, Größe; zwischengespeichert bis zum nächsten Commit."""
     if not os.path.isfile(os.path.join(path, "config")):
         return []
     stamp = _stamp(path)
     with _cache_lock:
         c = _cache.get(path)
-        if not force and c and c["stamp"] == stamp and c["template"] == template:
+        if not force and c and c["stamp"] == stamp and c["template"] == template and c["clients"] == clients:
             return c["items"]
     with gate.read():
         r = util.run(["su-exec", util.BORG_USER, "python3", "-m", "borgsrv.repoinfo", path],
@@ -215,11 +253,10 @@ def archives(force=False, path=REPO, template=None):
         raise RepoError(f"Archivliste: {short_error(r)}")
     items = json.loads(r.stdout)["archives"]
     for a in items:
-        p = naming.parse(template, a["name"]) if template else None
-        a["client"] = p[0] if p else None
-        a["checkpoint"] = bool(p[2]) if p else bool(CHECKPOINT.search(a["name"]))
+        a["client"] = naming.owner(template, a["name"], clients) if template else None
+        a["checkpoint"] = bool(CHECKPOINT.search(a["name"]))
     with _cache_lock:
-        _cache[path] = {"stamp": stamp, "template": template, "items": items}
+        _cache[path] = {"stamp": stamp, "template": template, "clients": clients, "items": items}
     return items
 
 

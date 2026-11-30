@@ -46,7 +46,8 @@ COMMENT_PREFIX = "ha1:"
 RETRY_SECONDS = 600
 TAR_EXTS = (".tar.gz", ".tgz", ".tar")
 
-_cfg = {"template": lambda: naming.DEFAULT_TEMPLATE, "on_change": lambda: None}
+_cfg = {"template": lambda: naming.DEFAULT_TEMPLATE, "on_change": lambda: None, "clients": lambda: None}
+_busy = {"importing": None}
 _wake = threading.Event()
 _state_lock = threading.Lock()
 
@@ -57,9 +58,14 @@ class AgentError(Exception):
         self.status = status
 
 
-def configure(template_fn, on_change):
+def configure(template_fn, on_change, clients_fn):
     _cfg["template"] = template_fn
     _cfg["on_change"] = on_change
+    _cfg["clients"] = clients_fn
+
+
+def _archives():
+    return repo.archives(template=_template(), clients=_cfg["clients"]())
 
 
 def _template():
@@ -133,7 +139,7 @@ def _archived():
         return {}
     gone = set(_deletions())
     out = {}
-    for a in repo.archives(template=_template()):
+    for a in _archives():
         if a.get("client") != CLIENT or a["checkpoint"] or a["name"] in gone:
             continue
         info = decode_comment(a.get("comment"))
@@ -288,8 +294,10 @@ def flatten(spool_path, lay, out):
 def _import(backup_id):
     meta = util.read_json(_spool(backup_id, "json"), {}).get("meta") or {}
     when = util.parse_time(meta.get("date")) or util.now()
-    names = {a["name"] for a in repo.archives(template=_template())}
-    name = naming.unique_name(_template(), CLIENT, when, names)
+    names = [a["name"] for a in _archives()]
+    tpl = _template()
+    counter = naming.next_counter(tpl, CLIENT, names, _cfg["clients"]()) if naming.uses_counter(tpl) else None
+    name = naming.unique_name(tpl, CLIENT, when, set(names), counter=counter)
     src = _spool(backup_id, "tar")
     lay = layout(src)
     comment = COMMENT_PREFIX + base64.b64encode(json.dumps(
@@ -395,8 +403,13 @@ def _process(failed):
         if failed.get(bid, 0) > time.time():
             continue
         try:
-            with repo.write_lock:
-                name = _import(bid)
+            _busy["importing"] = {"backup_id": bid, "since": util.iso(util.now())}
+            _cfg["on_change"]()
+            try:
+                with repo.write_lock:
+                    name = _import(bid)
+            finally:
+                _busy["importing"] = None
             repo.invalidate()
             with _state_lock:
                 if os.path.exists(_spool(bid, "json")):
@@ -441,7 +454,7 @@ def status():
     metas = [info["meta"] for _, info in arch.values()] + list(pending.values())
     last = max((m.get("date") for m in metas if m.get("date")), default=None)
     return {"enabled": True, "backups": len(metas), "pending": len(pending), "last_backup": last,
-            "size": sum(m.get("size") or 0 for m in metas)}
+            "size": sum(m.get("size") or 0 for m in metas), "importing": _busy["importing"]}
 
 
 def announce():

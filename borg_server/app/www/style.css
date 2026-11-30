@@ -75,3 +75,17 @@ a.button { display: inline-block; background: var(--accent); color: var(--accent
 .bk code { font-size: 12px; }
 form.card h2 + p { margin-top: 0; }
 form.card h2:not(:first-child) { margin-top: 18px; }
+.badge.run { color: var(--accent); border-color: var(--accent); animation: blink 2.4s ease-in-out infinite; }
+.badge.info { color: var(--accent); border-color: var(--accent); }
+@keyframes blink { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .badge.run { animation: none; } }
+.info-btn { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; padding: 0;
+  margin-left: 6px; border-radius: 50%; font: italic 700 12px/1 Georgia, serif; vertical-align: 1px; }
+.help-box { border: 1px solid var(--border); border-radius: 8px; padding: 10px; margin: 0 0 10px; font-size: 13px;
+  max-height: 60vh; overflow: auto; }
+.help-box h3 { font-size: 14px; margin: 8px 0 4px; }
+table.help { border-collapse: collapse; width: 100%; }
+table.help th, table.help td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+table.help th { color: var(--muted); font-weight: 600; }
+.help-box ul { margin: 6px 0; padding-left: 18px; }
+table.help td:first-child code, table.help td:last-child code { white-space: nowrap; }

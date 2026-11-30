@@ -54,15 +54,60 @@ def _s(v):
     return v.decode() if isinstance(v, bytes) else v
 
 
+class SessionStatus:
+    """Zustand der Verbindung für die App: /run/borgsrv/sessions/<client>.<pid>.json."""
+
+    def __init__(self, directory, client):
+        self.path = os.path.join(directory, f"{client}.{os.getpid()}.json") if directory else None
+        self.data = {"client": client, "pid": os.getpid(), "state": "verbunden", "bytes": 0,
+                     "since": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+        self.written = 0.0
+
+    def _write(self):
+        if not self.path:
+            return
+        self.data["updated"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        try:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.data, f)
+            os.replace(tmp, self.path)
+            self.written = time.monotonic()
+        except OSError:
+            self.path = None    # ohne Statusdatei weitermachen
+
+    def set(self, state):
+        self.data["state"] = state
+        self._write()
+
+    def add(self, n):
+        self.data["bytes"] += n
+        if self.data["state"] != "sichert":
+            self.data["state"] = "sichert"
+            self._write()
+        elif time.monotonic() - self.written > 10:
+            self._write()
+
+    def remove(self):
+        if self.path:
+            for p in (self.path, self.path + ".tmp"):
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+
+
 class GuardedServer(RepositoryServer):
     def __init__(self, client, cfg):
         super().__init__(restrict_to_paths=(), restrict_to_repositories=(), append_only=True, storage_quota=None)
         self.client = client
         self.repo_path = cfg["repo"]
         self.template = cfg.get("template") or naming.DEFAULT_TEMPLATE
+        self.clients = sorted(set(cfg.get("clients") or []) | {client})
         self.lock_wait = int(cfg.get("lock_wait") or 12 * 3600)
         self.key = PlaintextKey(None)
         self.orphans = set()    # Original-Archivobjekte umbenannter Archive (committet), am Ende löschen
+        self.status = SessionStatus(cfg.get("sessions"), client)
         self._reset_session()
 
     def _reset_session(self):
@@ -78,6 +123,7 @@ class GuardedServer(RepositoryServer):
              make_parent_dirs=False):
         if create:
             raise Denied("Das Repo legt die App an, borg init ist nicht nötig.")
+        self.status.set("wartet")
         # Pfad des Clients spielt keine Rolle; immer exklusiv sperren (ein Schreiber).
         self.repository = Repository(self.repo_path, create=False, lock_wait=max(lock_wait or 0, self.lock_wait),
                                      lock=True, append_only=True, storage_quota=None, exclusive=True)
@@ -94,6 +140,7 @@ class GuardedServer(RepositoryServer):
         if cdata[0] != PLAINTEXT:
             raise Denied("Das Repo ist verschlüsselt; der Wächter kann es nicht prüfen.")
         self._reset_session()
+        self.status.set("verbunden")
         log.debug("Client %s: Repo %s geöffnet", self.client, self.repo_path)
         return self.repository.id
 
@@ -104,7 +151,7 @@ class GuardedServer(RepositoryServer):
         return ManifestItem(internal_dict=d)
 
     def _own(self, name):
-        return naming.owner(self.template, name) == self.client
+        return naming.owner(self.template, name, self.clients) == self.client
 
     def _pack_manifest(self, archives, timestamp, config, item_keys, deterministic=False):
         m = ManifestItem(version=1, archives=StableDict(archives), timestamp=timestamp, config=StableDict(config),
@@ -158,9 +205,13 @@ class GuardedServer(RepositoryServer):
         meta, _, _ = self.key.unpack_and_verify_archive(plain)
         item = ArchiveItem(internal_dict=meta)
         start = dt.datetime.strptime(_s(item.time), ISO).replace(tzinfo=dt.timezone.utc)
+        end = dt.datetime.strptime(_s(item.get("time_end") or item.time), ISO).replace(tzinfo=dt.timezone.utc)
         cp = CHECKPOINT_SUFFIX.search(client_name)
-        existing = {_s(k) for k in archives}
-        name = naming.unique_name(self.template, self.client, start, existing, suffix=cp.group(0) if cp else "")
+        names = [_s(k) for k in archives]
+        counter = naming.next_counter(self.template, self.client, names, self.clients) \
+            if naming.uses_counter(self.template) else None
+        name = naming.unique_name(self.template, self.client, start, set(names), end=end, counter=counter,
+                                  suffix=cp.group(0) if cp else "")
         if _s(item.name) == name:
             return name, cid, _s(item.time)
         item.name = name
@@ -200,6 +251,7 @@ class GuardedServer(RepositoryServer):
         self.repository.put(id, data, wait=wait)
         self.new_ids.add(id)
         self.dirty = True
+        self.status.add(len(data))
         return None
 
     def delete(self, id, wait=True):
@@ -291,6 +343,7 @@ def main():
                     server.repository.close()
             except Exception:  # noqa: BLE001 - schon geschlossen
                 pass
+            server.status.remove()
     return 0
 
 

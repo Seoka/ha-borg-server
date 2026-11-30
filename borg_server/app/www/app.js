@@ -114,7 +114,8 @@ function renderHa() {
   const h = state.ha_backups || {};
   $("#ha-card").classList.toggle("hidden", !h.enabled);
   if (!h.enabled) return;
-  $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant</h2><span>${h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn")}</span></div>
+  const hst = h.importing ? badge("sichert", "run") : h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn");
+  $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant</h2><span>${hst}</span></div>
     <div class="kv">
       <div><span>Letztes Backup</span><b title="${esc(when(h.last_backup))}">${ago(h.last_backup)}</b></div>
       <div><span>Backups</span><b>${h.backups ?? 0}${h.pending ? ` (${h.pending} in Warteschlange)` : ""}</b></div>
@@ -148,7 +149,11 @@ function renderRepos() {
     const r = state.repos[c.name] || {};
     const m = r.maintenance || {};
     let st;
-    if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : "wartet auf erstes Backup", "warn");
+    const act = r.active || {};
+    if (act.state === "sichert") st = badge("sichert", "run");
+    else if (act.state === "wartet") st = badge("wartet auf Repo", "info");
+    else if (act.state === "verbunden") st = badge("verbunden", "info");
+    else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : "wartet auf erstes Backup", "warn");
     else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
     else if (r.overdue) st = badge("überfällig", "bad");
     else st = badge("ok", "ok");
@@ -161,6 +166,7 @@ function renderRepos() {
         <div><span>Größe letztes</span><b>${size(r.size)}</b></div>
         <div><span>Aufräumen</span><b>${m.at ? esc(m.state) + ", " + when(m.at) : "noch nicht"}</b></div>
       </div>
+      ${act.state === "sichert" ? `<small>Läuft seit ${when(act.since)}, ${size(act.bytes)} neu übertragen</small>` : ""}
       ${r.last_archive ? `<small>Letztes Archiv: <code>${esc(r.last_archive)}</code></small>` : ""}
       ${err ? `<div class="error">${esc(err)}</div>` : ""}
       <div class="actions">
@@ -461,14 +467,32 @@ async function waitJob(id, done) {
 
 // Einstellungen --------------------------------------------------------
 const sform = $("#settings-form");
+let previewTimer = null;
 function updateTemplateExample() {
-  const d = new Date(); const p = (n) => String(n).padStart(2, "0");
-  const ex = sform.archive_template.value
-    .replace("{clientname}", "seoka-dev").replace("YYYY", d.getFullYear()).replace("MM", p(d.getMonth() + 1))
-    .replace("DD", p(d.getDate())).replace("HH", p(d.getHours())).replace("mm", p(d.getMinutes())).replace("ss", p(d.getSeconds()));
-  $("#template-example").textContent = "Beispiel: " + ex;
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(async () => {
+    const r = await api("template-preview?t=" + encodeURIComponent(sform.archive_template.value)).catch((e) => ({ error: e.message }));
+    const el = $("#template-example");
+    el.textContent = r.error ? r.error : "Beispiel: " + r.example;
+    el.classList.toggle("error", !!r.error);
+  }, 250);
 }
 sform.archive_template.addEventListener("input", updateTemplateExample);
+
+$("#btn-template-help").addEventListener("click", async () => {
+  const box = $("#template-help");
+  if (!box.classList.contains("hidden")) { box.classList.add("hidden"); return; }
+  const h = await api("template-help");
+  const row = (a, b, c) => `<tr><td><code>${esc(a)}</code></td><td>${esc(b)}</td><td><code>${esc(c)}</code></td></tr>`;
+  box.innerHTML = `<h3>Variablen</h3><table class="help"><tr><th>Variable</th><th>Bedeutung</th><th>jetzt</th></tr>
+      ${h.variables.map((v) => row(v.example, v.text, v.value)).join("")}</table>
+    <h3>Datumsformat (in {now:…}, {utcnow:…}, {end:…})</h3><table class="help"><tr><th>Kürzel</th><th>Bedeutung</th><th>jetzt</th></tr>
+      ${h.tokens.map((t) => row(t.token, t.text, t.value)).join("")}</table>
+    <ul>${h.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
+    <p class="muted">Beispiele: <code>{clientname}-{now:YYYY-MM-DD-HH-mm-ss}</code>, <code>{clientname}-{now:YYYY-[Q]Q}</code>,
+      <code>{clientname}-{now:GGGG-[KW]WW}</code>, <code>{clientname}-{counter:5}-{now:YYYYMMDD-HHmmss.SSS}</code></p>`;
+  box.classList.remove("hidden");
+});
 async function loadSettings() {
   const s = await api("settings");
   sform.client_host.value = s.client_host || "";
