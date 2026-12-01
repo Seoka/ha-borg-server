@@ -226,10 +226,14 @@ class Store:
             if host and not re.match(r"^[A-Za-z0-9.:\-\[\]]{1,253}$", host):
                 raise ValidationError("Adresse: Hostname oder IP ohne Port.")
             s["client_host"] = host
+            before = s["archive_template"]
             try:
                 s["archive_template"] = naming.validate(data.get("archive_template", s["archive_template"]))
             except naming.TemplateError as e:
                 raise ValidationError(str(e)) from e
+            if s["archive_template"] != before:   # frühere Schemata merken: abgebrochenes Umbenennen fortsetzen
+                hist = [before] + [t for t in s.get("template_history", []) if t not in (before, s["archive_template"])]
+                s["template_history"] = hist[:5]
             check = data.get("check", s["check"])
             if check not in CHECK_VALUES:
                 raise ValidationError("Unbekannter Prüftag.")
