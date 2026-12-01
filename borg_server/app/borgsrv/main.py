@@ -76,6 +76,10 @@ class App:
         try:
             with repo.write_lock:
                 repo.ensure(self.template(), self.client_names())
+                if not self.sshd.running and not self._borg_running():
+                    holders = repo.clear_stale_locks()
+                    if holders:
+                        util.log.warning(f"Repo: verwaiste Sperre eines abgebrochenen Laufs aufgehoben ({', '.join(holders)}).")
         except Exception as e:  # noqa: BLE001 - in der Oberfläche zeigen
             self.repo_error = str(e)
             util.log.warning(f"Repo: {e}")
@@ -89,6 +93,10 @@ class App:
             self.sshd.start()
         elif not mounted:
             self.sshd.stop()
+
+    @staticmethod
+    def _borg_running():
+        return any(util.run(["pgrep", *a]).returncode == 0 for a in (["-x", "borg"], ["-f", "borgsrv.serve"]))
 
     def _stop_borg(self):
         util.run(["pkill", "-TERM", "-x", "borg"])

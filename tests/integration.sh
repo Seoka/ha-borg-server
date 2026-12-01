@@ -224,10 +224,10 @@ for t in sensor/borg_server_free_space binary_sensor/borg_server_disk_problem bu
 done
 [[ "$(sub borg_server/availability)" == *"online"* ]] || fail "nicht online"
 sleep 6
-rs="$(sub borg_server/repo/seoka | cut -d' ' -f2-)"
+rs="$(sub borg_server/repo/seoka | tail -1 | cut -d' ' -f2-)"
 [[ "$(jq -r .archives <<<"$rs")" == "3" && "$(jq -r .overdue <<<"$rs")" == "false" && "$(jq -r .running <<<"$rs")" == "false" ]] \
     || fail "Repo-Zustand per MQTT: $rs"
-[[ "$(sub borg_server/state | cut -d' ' -f2- | jq -r .mounted)" == "true" ]] || fail "Server-Zustand per MQTT"
+[[ "$(sub borg_server/state | tail -1 | cut -d' ' -f2- | jq -r .mounted)" == "true" ]] || fail "Server-Zustand per MQTT"
 docker exec "$cli" mosquitto_pub -h "$mq" -t borg_server/cmd/check -m PRESS
 sleep 3
 [[ "$(api GET state | jq -r '.jobs[0].label')" == "Prüfung" ]] || fail "Button per MQTT löst nichts aus"
@@ -345,6 +345,19 @@ if bc evil borg list "$R" >/dev/null 2>&1; then fail "entfernter Client kommt no
 sleep 7
 [[ "$(sub homeassistant/sensor/borg_other_archives/config)" != *"{"* ]] || fail "MQTT-Gerät für other nicht entfernt"
 pass "Zugang entfernt: kein Login mehr, Archive bleiben, MQTT-Entitäten entfernt"
+
+# --- Abbruch mitten in einer Sitzung: verwaiste Sperre ----------------------
+bc good sh -c "nohup borg create --content-from-command $R::haengt -- sleep 600 >/dev/null 2>&1 &"
+for _ in $(seq 1 30); do docker exec "$srv" test -d /backup-disk/borg/lock.exclusive && break; sleep 1; done
+docker exec "$srv" test -d /backup-disk/borg/lock.exclusive || fail "Sitzung hält keine Sperre"
+docker kill "$srv" >/dev/null
+docker exec "$cli" pkill -x borg || true
+sleep 2
+start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5
+wait_log "sshd läuft" || fail "sshd startet nach Abbruch nicht"
+out="$(bc good timeout 60 borg list --short "$R" 2>&1)" || fail "verwaiste Sperre blockiert das Repo nach Neustart: $out"
+[[ "$(srvlog)" == *"verwaiste Sperre"* ]] || fail "Aufheben der Sperre nicht gemeldet"
+pass "Abbruch mitten in einer Sitzung: verwaiste Sperre wird beim Start aufgehoben"
 
 # --- Neustart: Clients bleiben ----------------------------------------------
 docker restart -t 20 "$srv" >/dev/null

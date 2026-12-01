@@ -154,6 +154,25 @@ def ensure(template, clients):
     util.log.info(f"Gemeinsames Repo angelegt: {REPO}")
 
 
+def clear_stale_locks():
+    """Sperren eines abgebrochenen Laufs aufheben. Nur aufrufen, solange kein sshd und kein borg läuft.
+
+    Nach einem harten Stopp (Neustart des Supervisors, Absturz) bleibt die Sperre der
+    letzten Sitzung im Repo liegen. Der neue Container hat eine andere Host-ID, also
+    hält borg sie nicht für verwaist, und jeder Client würde bis zur Wartezeit (12 h)
+    hängen. Gibt die Inhaber der aufgehobenen Sperre zurück, sonst None.
+    """
+    exclusive = os.path.join(REPO, "lock.exclusive")
+    roster = os.path.join(REPO, "lock.roster")
+    if not (os.path.exists(exclusive) or os.path.exists(roster)):
+        return None
+    holders = sorted(os.listdir(exclusive)) if os.path.isdir(exclusive) else []
+    r = util.borg(["break-lock", REPO], timeout=120)
+    if r.returncode != 0:
+        raise RepoError(f"Verwaiste Sperre ließ sich nicht aufheben: {short_error(r)}")
+    return holders or ["unbekannt"]
+
+
 def _count(path):
     r = util.borg(["list", "--short", "--bypass-lock", path], timeout=600)
     return len(r.stdout.split()) if r.returncode == 0 else 0
