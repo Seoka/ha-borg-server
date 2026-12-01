@@ -1,11 +1,12 @@
 """Status je Client (aus dem gemeinsamen Repo) und Wartung: prune je Client, dann compact und check."""
 
 import datetime as dt
+import fcntl
 import os
 import threading
 from collections import namedtuple
 
-from . import repo, store, util
+from . import buffer, repo, store, transfer, util
 
 MAINT_FILE = os.path.join(util.STATE_DIR, "maintenance.json")
 
@@ -47,11 +48,18 @@ class Repos:
         out = {}
         maint = util.read_json(MAINT_FILE, {}).get("repos", {})
         active = repo.sessions()
+        try:
+            buffered = transfer.status()
+        except Exception:  # noqa: BLE001 - Anzeige ohne Puffer
+            buffered = {"clients": {}, "transferring": None}
         for c in self.store.clients():
             name = c["name"]
             own = self.client_archives(name)
             done = [a for a in own if not a["checkpoint"]]
             last = done[-1] if done else None
+            pend = buffered["clients"].get(name) or {}
+            pend_names = pend.get("archives") or {}
+            pend_done = sorted(((t or "", n) for n, t in pend_names.items() if not repo.CHECKPOINT.search(n)))
             e = {
                 "state": "fehler" if self.error else ("ok" if done else "leer"),
                 "error": self.error,
@@ -62,7 +70,16 @@ class Repos:
                 "size": last.get("size") if last else None,
                 "maintenance": maint.get(name),
                 "active": active.get(name),
+                "buffered": {"archives": len(pend_done), "checkpoints": len(pend_names) - len(pend_done),
+                             "bytes": pend.get("bytes", 0), "names": sorted(pend_names)} if pend else None,
+                "transferring": buffered.get("transferring") == name,
             }
+            if pend_done:
+                t, n = pend_done[-1]
+                bt = util.parse_time(t + "+00:00") if t else None
+                if bt and (not last or bt > util.parse_time(last["time"])):
+                    e.update(last_backup=util.iso(bt), last_archive=n, last_buffered=True,
+                             state="ok" if not self.error else e["state"])
             e["overdue"] = overdue(c, e)
             out[name] = e
         return out
@@ -127,9 +144,14 @@ def prune(c, archives):
 
 
 def compact():
+    """compact löscht Segmente: nur, wenn kein Client ohne Sperre liest (Puffermodus) und keine Download läuft."""
     util.log.info("compact")
-    with repo.gate.exclusive():
-        r = repo.write(["compact", repo.REPO], timeout=12 * 3600)
+    gate = transfer.get().gate_path
+    try:
+        with buffer.flocked(gate, fcntl.LOCK_EX, timeout=6 * 3600, poll=10), repo.gate.exclusive():
+            r = repo.write(["compact", repo.REPO], timeout=12 * 3600)
+    except TimeoutError:
+        return "compact übersprungen: 6 h lang liefen Sicherungen"
     return None if r.returncode == 0 else f"compact: {repo.short_error(r)}"
 
 

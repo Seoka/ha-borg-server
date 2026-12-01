@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.0
+
+- **Puffer**: eine fest reservierte Datei (20 GiB, am Stück, wächst nie)
+  auf der Backup-Platte. Clients halten das Repo nicht mehr gesperrt: Der
+  Wächter liest ohne Sperre und schreibt neue Daten in den Puffer; die App
+  überträgt sie ins Repo, sobald der Client fertig und das Repo frei ist.
+  **Mehrere Clients und Home Assistant sichern gleichzeitig.**
+- Festgeschriebenes im Puffer (Checkpoints, fertige Backups) übersteht
+  Abbrüche und Neustarts und wird danach übertragen.
+- **Puffer voll**: Der Client wartet, bis das Repo frei ist; zuerst wird
+  sein Puffer übertragen, den Rest schreibt er direkt.
+- HA-Backups liegen bis zur Übernahme im Puffer statt in einem Ordner.
+- Zustände in der Übersicht: „sichert“, „gepuffert“, „wartet“ (mit Grund);
+  Belegung des Puffers bei der Platte.
+- `compact` wartet, bis kein Client mehr liest.
+
 ## 0.4.9
 
 - **Verwaiste Sperre nach hartem Stopp**: Wurde die App mitten in einer

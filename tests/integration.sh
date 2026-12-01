@@ -41,13 +41,24 @@ docker run -d --name "$mq" --network "$net" eclipse-mosquitto:2 \
     sh -c 'printf "listener 1883\nallow_anonymous true\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf' >/dev/null
 
 opts="$(jq -n --arg d "$loop" '{disk: $d, hdd_idle_minutes: 0, maintenance_time: "05:00"}')"
-start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5
+BUF=(-e "BUFFER_SIZE=$((256 * 1024 * 1024))" -e "BUFFER_EXTENT=$((16 * 1024 * 1024))")
+start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5 "${BUF[@]}"
 wait_log "sshd läuft" || fail "sshd startet nicht"
 [[ "$(api GET state | jq -r .server.mounted)" == "true" ]] || fail "nicht eingehängt"
 [[ "$(api GET state | jq -r .server.repo)" == "/backup-disk/borg" ]] || fail "kein gemeinsames Repo"
 pass "Server gestartet, Platte eingehängt, gemeinsames Repo vorhanden"
 
 arch() { api GET archives | jq -r '.archives[].name' | sort | tr '\n' ' '; }
+settle() {   # bis nichts mehr im Puffer liegt und keine Sitzung läuft
+    for _ in $(seq 1 90); do
+        st="$(api GET state)"
+        [[ "$(jq -r '.server.buffer.used' <<<"$st")" == "0" && "$(jq -r '[.repos[] | select(.active != null)] | length' <<<"$st")" == "0" ]] && return 0
+        sleep 1
+    done
+    echo "DEBUG units:"; docker exec "$srv" sh -c 'for f in /backup-disk/.borgsrv/puffer/units/*/meta.json; do cat "$f"; echo; done; ls -la /backup-disk/.borgsrv/puffer/clients /run/borgsrv/sessions; ps aux | grep -v grep | grep -E "borgsrv|borg "'
+    echo "DEBUG merge:"; docker exec "$srv" sh -c 'cd / && su-exec borg env PYTHONPATH=/opt/borg-server/app BORG_BASE_DIR=/backup-disk/.borg-home python3 -m borgsrv.merge --client seoka --config /etc/borgsrv/serve.json' 2>&1 | tail -20
+    fail "Puffer leert sich nicht: $(api GET state | jq -c '{b: .server.buffer, r: [.repos[] | {active, buffered, transferring}]}')"
+}
 [[ "$(arch)" == "seoka-2021-01-01-00-45-37 " ]] || fail "Übernahme altes Repo: $(arch)"
 docker exec "$srv" test ! -e /backup-disk/repos/seoka || fail "altes Repo liegt noch da"
 pass "altes Repo übernommen, Archiv nach Schema umbenannt (Ortszeit)"
@@ -96,9 +107,11 @@ bc() {
 }
 R="ssh://borg@$srv/borg"
 bc good sh -c 'mkdir -p /tmp/src && head -c 5M /dev/urandom >/tmp/src/a && borg create '"$R"'::eins /tmp/src && sleep 1 && borg create '"$R"'::zwei /tmp/src' \
-    2>/dev/null || fail "borg seoka"
+    >/tmp/bs.log 2>&1 || fail "borg seoka: $(tail -30 /tmp/bs.log)"
+settle
 used1="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
 bc evil sh -c 'borg create '"$R"'::a /tmp/src && sleep 1 && borg create '"$R"'::b /tmp/src' 2>/dev/null || fail "borg other"
+settle
 used2="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
 (( used2 - used1 < 1024 * 1024 )) || fail "keine Deduplizierung zwischen Clients ($used1 → $used2)"
 own_good="$(bc good borg list --short "$R" | tr '\n' ' ')"
@@ -134,15 +147,18 @@ sleep 6
 [[ "$(api GET state | jq -r .repos.seoka.active.state)" == "sichert" ]] || fail "laufendes Backup nicht als (sichert) gemeldet"
 docker exec "$cli" pkill -INT -f "borg create --checkpoint-interval" || true
 sleep 4
+settle
 [[ "$(arch)" == *"seoka-20"*".checkpoint "* ]] || fail "kein Checkpoint nach Schema: $(arch)"
 out="$(bc good borg create --stats "$R::gross" /tmp/big 2>&1)" || fail "Fortsetzen: $out"
 for _ in $(seq 1 10); do [[ "$(api GET state | jq -r .repos.seoka.active)" == "null" ]] && break; sleep 1; done
 [[ "$(api GET state | jq -r .repos.seoka.active)" == "null" ]] || fail "Status (sichert) bleibt nach dem Ende stehen"
 pass "laufendes Backup als (sichert) gemeldet; abgebrochenes bleibt als Checkpoint, nächster Lauf setzt fort"
+settle
 docker exec "$srv" su-exec borg env BORG_BASE_DIR=/backup-disk/.borg-home BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes \
     borg check --bypass-lock /backup-disk/borg >/dev/null 2>&1 || fail "Repo nach den Client-Tests nicht konsistent"
 
 # --- Status -----------------------------------------------------------------
+settle
 api POST refresh '{}' >/dev/null
 st="$(api GET state)"
 [[ "$(jq -r '.repos.seoka.archives' <<<"$st")" == "4" ]] || fail "Archive seoka: $(jq -c .repos.seoka <<<"$st")"
@@ -197,14 +213,14 @@ pass "Backupliste nach Datum; Download als tar.gz, zip und 7z mit Passwort (AES)
 # --- Namensschema ändern ----------------------------------------------------
 api POST settings '{"archive_template":"bk_{clientname}_{now:YYYYMMDD-HHmmss}"}' >/dev/null
 [[ "$(http_status)" == "200" ]] || fail "Schema speichern"
-for _ in $(seq 1 30); do [[ "$(arch)" == bk_* ]] && break; sleep 1; done
+for _ in $(seq 1 60); do [[ "$(arch)" =~ ^bk_other_[0-9]{8}-[0-9]{6}\ bk_other_[0-9]{8}-[0-9]{6}\ bk_seoka_[0-9]{8}-[0-9]{6}\ $ ]] && break; sleep 1; done
 [[ "$(arch)" =~ ^bk_other_[0-9]{8}-[0-9]{6}\ bk_other_[0-9]{8}-[0-9]{6}\ bk_seoka_[0-9]{8}-[0-9]{6}\ $ ]] || fail "nicht umbenannt: $(arch)"
 [[ "$(bc good borg list --short "$R" | wc -l)" == "1" ]] || fail "Client sieht nach Umbenennen nicht sein Archiv"
 bc good borg create "$R::neu" /tmp/src >/dev/null || fail "Backup nach Schemawechsel"
 [[ "$(bc good borg list --short "$R" | tail -1)" =~ ^bk_seoka_[0-9]{8}-[0-9]{6}$ ]] || fail "neues Schema nicht angewendet"
 # Laufende Nummer und grobe Zeiträume: gleicher Zeitraum bekommt eine neue Nummer
 api POST settings '{"archive_template":"{clientname}-{counter:3}-{now:YYYY-[Q]Q}"}' >/dev/null
-for _ in $(seq 1 30); do [[ "$(arch)" == *-001-20* ]] && break; sleep 1; done
+for _ in $(seq 1 60); do [[ "$(arch)" =~ ^other-001-20[0-9]{2}-Q[1-4]\ other-002-20[0-9]{2}-Q[1-4]\ seoka-001-20[0-9]{2}-Q[1-4]\ seoka-002-20[0-9]{2}-Q[1-4]\ $ ]] && break; sleep 1; done
 [[ "$(arch)" =~ ^other-001-20[0-9]{2}-Q[1-4]\ other-002-20[0-9]{2}-Q[1-4]\ seoka-001-20[0-9]{2}-Q[1-4]\ seoka-002-20[0-9]{2}-Q[1-4]\ $ ]] \
     || fail "Zähler/Quartal: $(arch)"
 bc good borg create "$R::noch" /tmp/src >/dev/null || fail "Backup mit Zähler"
@@ -287,11 +303,12 @@ wait_ha() {   # wait_ha ARCHIVNAME: bis es im Repo ist und nichts mehr wartet
     return 1
 }
 wait_ha homeassistant-2026-11-29-03-00-00 || fail "HA-Backup nicht ins Repo übernommen: $(srvlog | tail -3)"
+settle
 used1="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
 [[ "$(up def456 /tmp/ha2.tar 2026-11-30T03:00:00.000000+01:00 -H 'Transfer-Encoding: chunked')" == "200" ]] || fail "zweites HA-Backup (chunked)"
 wait_ha homeassistant-2026-11-30-03-00-00 || fail "zweites HA-Backup nicht übernommen"
 used2="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
-(( used2 - used1 < 3 * 1024 * 1024 )) || fail "HA-Backups nicht dedupliziert ($used1 → $used2)"
+(( used2 - used1 < 3 * 1024 * 1024 )) || fail "HA-Backups nicht dedupliziert ($used1 → $used2): $(srvlog | grep -E 'Puffer|HA-' | tail -5)"
 [[ "$(arch)" == *"homeassistant-2026-11-29-03-00-00 homeassistant-2026-11-30-03-00-00 "* ]] || fail "HA-Archivnamen: $(arch)"
 files="$(docker exec "$srv" su-exec borg env BORG_BASE_DIR=/backup-disk/.borg-home BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes \
     borg list --bypass-lock --short /backup-disk/borg::homeassistant-2026-11-30-03-00-00)"
@@ -337,6 +354,22 @@ api POST refresh '{}' >/dev/null
 [[ "$(api GET state | jq -r .ha_backups.backups)" == "1" ]] || fail "Übersicht zählt HA-Backups falsch"
 pass "HA-Speicherort: Löschen, Download als HA-Backup über die Oberfläche, Übersicht"
 
+# --- Gleichzeitig: zwei Clients und Home Assistant ------------------------------
+settle
+# shellcheck disable=SC2016
+bc good sh -c "nohup borg create --content-from-command $R::lang -- sh -c 'head -c 3M /dev/urandom; sleep 600' >/dev/null 2>&1 &"
+for _ in $(seq 1 30); do [[ "$(api GET state | jq -r '.repos.seoka.active.state // empty')" =~ verbunden|sichert ]] && break; sleep 1; done
+[[ "$(api GET state | jq -r '.repos.seoka.active.mode // empty')" == "puffer" ]] || fail "Sitzung nicht im Puffermodus"
+[[ "$(up ghi789 /tmp/ha1.tar 2026-12-01T03:00:00.000000+01:00)" == "200" ]] || fail "HA-Backup während Client-Sitzung"
+wait_ha homeassistant-2026-12-01-03-00-00 || fail "HA-Backup während laufender Client-Sitzung nicht übernommen"
+bc evil timeout 120 borg create "$R::parallel" /tmp/src >/dev/null 2>&1 || fail "zweiter Client blockiert"
+for _ in $(seq 1 30); do [[ "$(arch)" == *"other-"*"other-"*"other-"* ]] && break; sleep 1; done
+[[ "$(arch | tr ' ' '\n' | grep -c '^other-')" == "3" ]] || fail "Archiv des zweiten Clients nicht übertragen: $(arch)"
+[[ "$(api GET state | jq -r '.repos.seoka.active.state // empty')" =~ verbunden|sichert ]] || fail "erste Sitzung sollte noch laufen"
+docker exec "$cli" pkill -x borg || true
+settle
+pass "zwei Clients und HA sichern gleichzeitig: Puffer statt Warten, Übertragung ins Repo danach"
+
 # --- Zugang entfernen -------------------------------------------------------
 api DELETE clients/other >/dev/null
 [[ "$(http_status)" == "200" ]] || fail "Löschen"
@@ -346,18 +379,45 @@ sleep 7
 [[ "$(sub homeassistant/sensor/borg_other_archives/config)" != *"{"* ]] || fail "MQTT-Gerät für other nicht entfernt"
 pass "Zugang entfernt: kein Login mehr, Archive bleiben, MQTT-Entitäten entfernt"
 
-# --- Abbruch mitten in einer Sitzung: verwaiste Sperre ----------------------
-bc good sh -c "nohup borg create --content-from-command $R::haengt -- sleep 600 >/dev/null 2>&1 &"
-for _ in $(seq 1 30); do docker exec "$srv" test -d /backup-disk/borg/lock.exclusive && break; sleep 1; done
-docker exec "$srv" test -d /backup-disk/borg/lock.exclusive || fail "Sitzung hält keine Sperre"
+# --- Abbruch mitten in einer Sitzung: Gepuffertes übersteht den Neustart ----
+cps() { arch | tr ' ' '\n' | grep -c '\.checkpoint$' || true; }
+before_cp="$(cps)"
+# shellcheck disable=SC2016  # $(seq …) läuft im Container
+bc good sh -c "nohup borg create --checkpoint-interval 2 --content-from-command $R::haengt -- sh -c 'for i in \$(seq 1 300); do head -c 512K /dev/urandom; sleep 1; done' >/dev/null 2>&1 &"
+n=0
+for _ in $(seq 1 60); do
+    n="$(docker exec "$srv" sh -c 'cat /backup-disk/.borgsrv/puffer/units/seoka-*/meta.json 2>/dev/null || true' | jq -s 'map(.commits) | add // 0')"
+    [[ "$n" -ge 1 ]] && break; sleep 1
+done
+[[ "$n" -ge 1 ]] || fail "kein Checkpoint im Puffer"
 docker kill "$srv" >/dev/null
 docker exec "$cli" pkill -x borg || true
 sleep 2
-start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5
+start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5 "${BUF[@]}"
 wait_log "sshd läuft" || fail "sshd startet nach Abbruch nicht"
-out="$(bc good timeout 60 borg list --short "$R" 2>&1)" || fail "verwaiste Sperre blockiert das Repo nach Neustart: $out"
-[[ "$(srvlog)" == *"verwaiste Sperre"* ]] || fail "Aufheben der Sperre nicht gemeldet"
-pass "Abbruch mitten in einer Sitzung: verwaiste Sperre wird beim Start aufgehoben"
+settle
+(( $(cps) > before_cp )) || fail "Checkpoint aus dem Puffer nicht im Repo: $(arch)"
+out="$(bc good timeout 60 borg list --short "$R" 2>&1)" || fail "Repo nach Neustart blockiert: $out"
+pass "Abbruch mitten in einer Sitzung: Gepuffertes übersteht den Neustart und landet im Repo"
+
+# --- Puffer voll: warten, Puffer zuerst übertragen, Rest direkt ----------------
+start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5 \
+    -e BUFFER_SIZE=$((64 * 1024 * 1024)) -e BUFFER_EXTENT=$((16 * 1024 * 1024))
+wait_log "sshd läuft" || fail "sshd startet mit kleinem Puffer nicht"
+[[ "$(api GET state | jq -r .server.buffer.size)" == "$((64 * 1024 * 1024))" ]] || fail "Puffergröße nicht übernommen"
+# shellcheck disable=SC2016
+bc good sh -c 'mkdir -p /tmp/ov && for i in 1 2 3 4 5 6; do head -c 15M /dev/urandom >/tmp/ov/f$i; done'
+out="$(bc good borg create --info "$R::voll" /tmp/ov 2>&1)" || fail "Überlauf: $out"
+[[ "$out" == *"Puffer voll"* ]] || fail "Überlauf nicht gemeldet: $out"
+settle
+last="$(bc good borg list --short "$R" | grep -v checkpoint | tail -1)"
+bc good sh -c "rm -rf /tmp/y && mkdir -p /tmp/y && cd /tmp/y && borg extract $R::$last && cmp /tmp/y/tmp/ov/f6 /tmp/ov/f6" \
+    || fail "Archiv nach Überlauf unvollständig"
+docker exec "$srv" su-exec borg env BORG_BASE_DIR=/backup-disk/.borg-home BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes \
+    borg check --bypass-lock /backup-disk/borg >/tmp/chk.log 2>&1 || fail "Repo nach Überlauf nicht konsistent: $(tail -8 /tmp/chk.log)"
+start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5 "${BUF[@]}"
+wait_log "sshd läuft" || fail "sshd startet nicht"
+pass "Puffer voll: Client wartet, Puffer zuerst ins Repo, Rest direkt; Archiv vollständig und Repo konsistent"
 
 # --- Neustart: Clients bleiben ----------------------------------------------
 docker restart -t 20 "$srv" >/dev/null

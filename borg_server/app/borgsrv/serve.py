@@ -11,13 +11,20 @@ dass
   überschrieben werden, sodass kein Client fremde Backups verfälschen kann,
 - gefährliche Aufrufe (list/scan/check/destroy/break_lock/Schlüssel) gesperrt sind.
 
+Puffer (ab 0.5.0): Der Client hält das Repo nicht mehr gesperrt. Er liest es
+ohne Sperre und schreibt neue Objekte in eine eigene Einheit im Puffer
+(``buffer.py``); ``commit`` schreibt den Stand dort fest. Die App überträgt ihn
+ins Repo, sobald es frei ist. So können mehrere Clients und Home Assistant
+gleichzeitig sichern. Ist der Puffer voll, wartet der Client, bis er das Repo
+für sich hat, überträgt zuerst seinen Puffer und schreibt den Rest direkt.
+
 Abgebrochene Backups bleiben als ``….checkpoint`` erhalten; der nächste Lauf
 setzt darauf auf (Deduplizierung).
 """
 
 import argparse
 import datetime as dt
-import hashlib
+import fcntl
 import json
 import logging
 import os
@@ -25,8 +32,9 @@ import re
 import sys
 import time
 
+from borg.crypto.file_integrity import FileIntegrityError, IntegrityCheckedFile
 from borg.crypto.key import PlaintextKey
-from borg.helpers import StableDict, msgpack
+from borg.hashindex import NSIndex
 from borg.helpers.errors import Error, IntegrityError
 from borg.helpers.manifest import Manifest
 from borg.helpers.process import SigHup, SigTerm, raising_signal_handler, signal_handler
@@ -35,11 +43,11 @@ from borg.logger import setup_logging
 from borg.remote import RepositoryServer
 from borg.repository import Repository
 
-from . import naming
+from . import buffer, merge, naming
 
 CONFIG = os.environ.get("BORGSRV_SERVE_CONFIG", "/etc/borgsrv/serve.json")
 MANIFEST_ID = Manifest.MANIFEST_ID
-ISO = "%Y-%m-%dT%H:%M:%S.%f"
+ISO = merge.ISO
 CHECKPOINT_SUFFIX = re.compile(naming.CHECKPOINT_RE + r"\Z")
 PLAINTEXT = PlaintextKey.TYPE
 
@@ -50,8 +58,48 @@ class Denied(Error):
     """Borg Server: {}"""
 
 
+class _Retry(Exception):
+    pass
+
+
 def _s(v):
     return v.decode() if isinstance(v, bytes) else v
+
+
+class ReadView(Repository):
+    """Repo ohne Sperre lesen: nie reparieren oder schreiben, bei laufendem Commit neu versuchen."""
+
+    def check_transaction(self):
+        if self.io.get_segments_transaction_id() != self.get_index_transaction_id():
+            raise _Retry()
+
+    def open_index(self, transaction_id, auto_recover=True):
+        if transaction_id is None:
+            return NSIndex()
+        path = os.path.join(self.path, "index.%d" % transaction_id)
+        try:
+            integrity = self._read_integrity(transaction_id, b"index")
+            with IntegrityCheckedFile(path, write=False, integrity_data=integrity) as fd:
+                return NSIndex.read(fd)
+        except (ValueError, OSError, FileIntegrityError) as e:
+            raise _Retry() from e
+
+    def load(self):
+        """Index einmal laden (und dabei warten, falls gerade jemand committet)."""
+        for _ in range(600):
+            try:
+                self.index = self.open_index(self.get_transaction_id())
+                return
+            except _Retry:
+                self.index = None
+                time.sleep(1)
+        raise Denied("Repo-Index nicht lesbar (wird gerade geschrieben?).")
+
+    def put(self, *a, **kw):
+        raise AssertionError("Lesesicht ist schreibgeschützt.")
+
+    def delete(self, *a, **kw):
+        raise AssertionError("Lesesicht ist schreibgeschützt.")
 
 
 class SessionStatus:
@@ -59,8 +107,8 @@ class SessionStatus:
 
     def __init__(self, directory, client):
         self.path = os.path.join(directory, f"{client}.{os.getpid()}.json") if directory else None
-        self.data = {"client": client, "pid": os.getpid(), "state": "verbunden", "bytes": 0,
-                     "since": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+        self.data = {"client": client, "pid": os.getpid(), "state": "wartet", "reason": "client", "bytes": 0,
+                     "mode": None, "since": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
         self.written = 0.0
 
     def _write(self):
@@ -76,14 +124,16 @@ class SessionStatus:
         except OSError:
             self.path = None    # ohne Statusdatei weitermachen
 
-    def set(self, state):
+    def set(self, state, reason=None, **extra):
         self.data["state"] = state
+        self.data["reason"] = reason
+        self.data.update(extra)
         self._write()
 
     def add(self, n):
         self.data["bytes"] += n
         if self.data["state"] != "sichert":
-            self.data["state"] = "sichert"
+            self.data["state"], self.data["reason"] = "sichert", None
             self._write()
         elif time.monotonic() - self.written > 10:
             self._write()
@@ -97,17 +147,54 @@ class SessionStatus:
                     pass
 
 
+class _Locks:
+    """Sperren über Prozesse: eine Sitzung je Client, compact nur ohne Sitzungen."""
+
+    def __init__(self):
+        self.fds = []
+
+    def take(self, path, mode, on_wait=None):
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o660)
+        waited = False
+        while True:
+            try:
+                fcntl.flock(fd, mode | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not waited and on_wait:
+                    on_wait()
+                waited = True
+                time.sleep(1)
+        self.fds.append(fd)
+
+    def release(self):
+        for fd in reversed(self.fds):
+            os.close(fd)
+        self.fds = []
+
+
 class GuardedServer(RepositoryServer):
     def __init__(self, client, cfg):
         super().__init__(restrict_to_paths=(), restrict_to_repositories=(), append_only=True, storage_quota=None)
         self.client = client
+        self.cfg = cfg
         self.repo_path = cfg["repo"]
         self.template = cfg.get("template") or naming.DEFAULT_TEMPLATE
         self.clients = sorted(set(cfg.get("clients") or []) | {client})
         self.lock_wait = int(cfg.get("lock_wait") or 12 * 3600)
         self.key = PlaintextKey(None)
-        self.orphans = set()    # Original-Archivobjekte umbenannter Archive (committet), am Ende löschen
+        self.buf = buffer.Buffer.from_config(cfg) if cfg.get("buffer") else None
+        self.mode = None            # "puffer" oder "direkt"
+        self.unit = None            # eigene Einheit im Puffer
+        self.earlier = []           # frühere, noch nicht übertragene Einheiten dieses Clients
+        self.view = None            # Lesesicht auf das Repo (Puffermodus)
+        self.locks = _Locks()
+        self.orphans = set()        # Original-Archivobjekte umbenannter Archive (committet), am Ende löschen
         self.status = SessionStatus(cfg.get("sessions"), client)
+        self.adds = {}              # Puffermodus: neue Archive dieser Sitzung (Repo-Name -> {id, time})
+        self.adds_committed = {}
+        self.stamp = ""             # Puffermodus: Zeitstempel des zuletzt vom Client geschriebenen Manifests
+        self.item_keys = set()
         self._reset_session()
 
     def _reset_session(self):
@@ -117,56 +204,178 @@ class GuardedServer(RepositoryServer):
         self.id_map = {}        # Client-ID -> ID im Repo (umbenannte Archive)
         self.pending_orphans = set()
         self.dirty = False
+        self.adds = dict(self.adds_committed)
 
     # Verbindung --------------------------------------------------------------
     def open(self, path, create=False, lock_wait=None, lock=True, exclusive=None, append_only=False,
              make_parent_dirs=False):
         if create:
             raise Denied("Das Repo legt die App an, borg init ist nicht nötig.")
-        self.status.set("wartet")
-        # Pfad des Clients spielt keine Rolle; immer exklusiv sperren (ein Schreiber).
-        self.repository = Repository(self.repo_path, create=False, lock_wait=max(lock_wait or 0, self.lock_wait),
-                                     lock=True, append_only=True, storage_quota=None, exclusive=True)
-        self.repository.__enter__()
-        close = self.repository.close
+        self.lock_wait = max(lock_wait or 0, self.lock_wait)
+        if self.buf and self.buf.ready():
+            self._open_buffered()
+        else:
+            self._open_direct()
+        self.status.set("verbunden", mode=self.mode)
+        log.debug("Client %s: Repo %s geöffnet (%s)", self.client, self.repo_path, self.mode)
+        return self.repository.id
+
+    def _wrap_close(self, repository):
+        close = repository.close
 
         def close_with_cleanup():
             try:
-                self._drop_orphans()
+                self._finish()
             finally:
                 close()
-        self.repository.close = close_with_cleanup
-        cdata = self.repository.get(MANIFEST_ID)
+                self.locks.release()
+        repository.close = close_with_cleanup
+
+    def _open_direct(self):
+        self.status.set("wartet", "repo")
+        self.repository = Repository(self.repo_path, create=False, lock_wait=self.lock_wait, lock=True,
+                                     append_only=True, storage_quota=None, exclusive=True)
+        self.repository.__enter__()
+        self._wrap_close(self.repository)
+        self.mode = "direkt"
+        self._check_plaintext()
+        self._reset_session()
+
+    def _open_buffered(self):
+        wait = lambda reason: (lambda: self.status.set("wartet", reason))  # noqa: E731
+        # Eine Sitzung je Client; compact (löscht Segmente) nur, wenn niemand ohne Sperre liest.
+        self.locks.take(self.buf.client_lock(self.client), fcntl.LOCK_EX, wait("client"))
+        self.locks.take(self.buf.gate_path, fcntl.LOCK_SH, wait("repo"))
+        self.view = ReadView(self.repo_path, create=False, lock=False, append_only=True)
+        self.view.__enter__()
+        self.view.load()
+        self.repository = self.view
+        self._wrap_close(self.view)
+        self.mode = "puffer"
+        self._check_plaintext()
+        self.earlier = [buffer.ObjectUnit(self.buf, m["uid"]) for m in buffer.committed_units(self.buf, self.client)]
+        for u in self.earlier:
+            self.item_keys |= set(u.data.get("item_keys", []))
+        uid = f"{self.client}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
+        self.unit = buffer.ObjectUnit(self.buf, uid, client=self.client, create=True)
+        self.adds_committed = {}
+        self._reset_session()
+
+    def _check_plaintext(self):
+        cdata = self._raw_get(MANIFEST_ID)
         if cdata[0] != PLAINTEXT:
             raise Denied("Das Repo ist verschlüsselt; der Wächter kann es nicht prüfen.")
-        self._reset_session()
-        self.status.set("verbunden")
-        log.debug("Client %s: Repo %s geöffnet", self.client, self.repo_path)
-        return self.repository.id
+
+    # Objektzugriff je Modus -----------------------------------------------------
+    def _in_buffer(self, id):
+        if self.unit is not None and id in self.unit:
+            return True
+        return any(id in u for u in self.earlier)
+
+    def _has(self, id):
+        return self._in_buffer(id) or id in self.repository
+
+    def _raw_get(self, id):
+        if self.mode == "puffer" and id != MANIFEST_ID:
+            for u in [self.unit, *reversed(self.earlier)]:
+                if u is not None and id in u:
+                    return u.get(id)
+        return self.repository.get(id)
+
+    def _store(self, id, data):
+        if self.mode == "puffer":
+            try:
+                self.unit.put(id, data)
+                return
+            except buffer.BufferFull:
+                self._go_direct()
+        self.repository.put(id, data)
+
+    def _remove(self, id):
+        if self.mode == "puffer":
+            self.unit.delete(id)
+        elif id in self.repository:
+            self.repository.delete(id)
+
+    # Puffer voll: erst übertragen, dann direkt weiter ---------------------------
+    def _go_direct(self):
+        log.info("Client %s: Puffer voll, warte auf das Repo und übertrage zuerst den Puffer.", self.client)
+        self.status.set("wartet", "puffer")
+        real = Repository(self.repo_path, create=False, lock_wait=self.lock_wait, lock=True,
+                          append_only=True, storage_quota=None, exclusive=True)
+        real.__enter__()
+        try:
+            # 1. Festgeschriebenes (frühere Einheiten und diese bis zum letzten commit) übertragen und committen.
+            if self.earlier:
+                merge.merge_into(real, self.key, self.buf, [{"uid": u.uid} for u in self.earlier])
+            if self.unit.meta.get("commits", 0):
+                # Originale umbenannter Archive mitnehmen: der Client liest sie evtl. noch, gelöscht wird am Ende.
+                merge.merge_into(real, self.key, self.buf, [{"uid": self.unit.uid}], skip_orphans=False)
+            if self.earlier or self.unit.meta.get("commits", 0):
+                real.commit(compact=False)
+            # 2. Noch nicht Festgeschriebenes dieser Sitzung in die offene Transaktion des Repos.
+            for id in list(self.unit.pending):
+                if id not in real:
+                    real.put(id, self.unit.get(id))
+            for id in self.unit.dropped:
+                if id in real and id in self.new_ids:
+                    real.delete(id)
+        except BaseException:
+            real.close()
+            raise
+        for u in self.earlier:
+            self.buf.remove_unit(u.uid)
+        self.buf.remove_unit(self.unit.uid)
+        self.earlier, self.unit = [], None
+        if self.adds != self.adds_committed:
+            m = merge.read_manifest(real, self.key)
+            archives = dict(m.archives)
+            for n in set(self.adds_committed) - set(self.adds):
+                archives.pop(n.encode(), None)
+            for n, a in self.adds.items():
+                archives[n.encode()] = {b"id": bytes.fromhex(a["id"]), b"time": a["time"].encode()}
+            real.put(MANIFEST_ID, merge.pack_manifest(self.key, archives, merge.later_stamp(m.timestamp, self.stamp),
+                                                     m.config, set(m.get("item_keys", ())) | self.item_keys))
+        old = self.view
+        self.repository = real
+        self._wrap_close(real)
+        self.view = None
+        self.mode = "direkt"
+        self.dirty = True
+        try:
+            old.close()
+        except Exception:  # noqa: BLE001
+            pass
+        self.status.set("sichert", mode=self.mode)
+        log.info("Client %s: Puffer übertragen, schreibe direkt ins Repo weiter.", self.client)
 
     # Manifest ----------------------------------------------------------------
     def _real_manifest(self):
-        data = self.key.decrypt(None, self.repository.get(MANIFEST_ID))
-        d, _ = self.key.unpack_and_verify_manifest(data)
-        return ManifestItem(internal_dict=d)
+        return merge.read_manifest(self.repository, self.key)
+
+    def _visible_archives(self, real):
+        """Archive des Repos plus noch gepufferte (frühere Einheiten und diese Sitzung)."""
+        archives = dict(real.archives)
+        if self.mode == "puffer":
+            for u in self.earlier:
+                for n, a in u.data.get("adds", {}).items():
+                    archives[n.encode()] = {b"id": bytes.fromhex(a["id"]), b"time": a["time"].encode()}
+            for n, a in self.adds.items():
+                archives[n.encode()] = {b"id": bytes.fromhex(a["id"]), b"time": a["time"].encode()}
+        return archives
 
     def _own(self, name):
         return naming.owner(self.template, name, self.clients) == self.client
 
-    def _pack_manifest(self, archives, timestamp, config, item_keys, deterministic=False):
-        m = ManifestItem(version=1, archives=StableDict(archives), timestamp=timestamp, config=StableDict(config),
-                         item_keys=tuple(sorted({_s(k) for k in item_keys})))
-        d = m.as_dict()
-        salt = hashlib.sha512(msgpack.packb(d)).digest() if deterministic else None
-        return self.key.encrypt(self.key.pack_and_authenticate_metadata(d, salt=salt))
-
     def get(self, id):
         if id != MANIFEST_ID:
-            return self.repository.get(id)
+            return self._raw_get(id)
         real = self._real_manifest()
-        own = {k: v for k, v in real.archives.items() if self._own(_s(k))}
+        own = {k: v for k, v in self._visible_archives(real).items() if self._own(_s(k))}
         self.baseline = {_s(k): v[b"id"] for k, v in own.items()}
-        return self._pack_manifest(own, real.timestamp, real.config, real.get("item_keys", ()), deterministic=True)
+        keys = set(real.get("item_keys", ())) | self.item_keys
+        stamp = max([real.timestamp, self.stamp] + [u.data.get("timestamp", "") for u in self.earlier])
+        return merge.pack_manifest(self.key, own, stamp, real.config, keys, deterministic=True)
 
     def _put_manifest(self, cdata):
         if cdata[0] != PLAINTEXT:
@@ -178,30 +387,34 @@ class GuardedServer(RepositoryServer):
         added = {n: v for n, v in wanted.items() if self.baseline.get(n) != v[b"id"]}
 
         real = self._real_manifest()
-        archives = dict(real.archives)
+        archives = self._visible_archives(real)
         self.dirty = True
         for n in removed:
             if n not in self.name_map:
                 raise Denied(f"Archive löschen, umbenennen oder ersetzen ist nicht erlaubt ({n}).")
-            archives.pop(self.name_map.pop(n).encode(), None)   # eigener Checkpoint dieser Sitzung
+            gone = self.name_map.pop(n)          # eigener Checkpoint dieser Sitzung
+            archives.pop(gone.encode(), None)
+            self.adds.pop(gone, None)
         for n, v in added.items():
             if v[b"id"] not in self.new_ids:
                 raise Denied(f"Nur neu geschriebene Archive dürfen hinzukommen ({n}).")
             name, aid, ts = self._adopt(n, v[b"id"], archives)
             archives[name.encode()] = {b"id": aid, b"time": ts.encode()}
+            self.adds[name] = {"id": aid.hex(), "time": ts}
             self.name_map[n] = name
             log.info("Client %s: Archiv %s -> %s", self.client, n, name)
-
-        stamp = cm.timestamp
-        nxt = (dt.datetime.strptime(real.timestamp, ISO) + dt.timedelta(microseconds=1)).strftime(ISO)
-        stamp = max(stamp, nxt)
-        keys = set(real.get("item_keys", ())) | set(cm.get("item_keys", ()))
-        self.repository.put(MANIFEST_ID, self._pack_manifest(archives, stamp, real.config, keys))
+        self.item_keys |= {_s(k) for k in cm.get("item_keys", ())}
+        self.stamp = max(self.stamp, _s(cm.timestamp))
+        if self.mode == "direkt":
+            stamp = merge.later_stamp(real.timestamp, cm.timestamp)
+            keys = set(real.get("item_keys", ())) | self.item_keys
+            self.repository.put(MANIFEST_ID, merge.pack_manifest(self.key, dict(
+                (k, v) for k, v in archives.items()), stamp, real.config, keys))
         self.baseline = {n: v[b"id"] for n, v in wanted.items()}
 
     def _adopt(self, client_name, cid, archives):
         """Neues Archiv übernehmen: Name nach Schema, Archiv-Objekt ggf. neu schreiben."""
-        plain = self.key.decrypt(cid, self.repository.get(cid))
+        plain = self.key.decrypt(cid, self._raw_get(cid))
         meta, _, _ = self.key.unpack_and_verify_archive(plain)
         item = ArchiveItem(internal_dict=meta)
         start = dt.datetime.strptime(_s(item.time), ISO).replace(tzinfo=dt.timezone.utc)
@@ -217,15 +430,26 @@ class GuardedServer(RepositoryServer):
         item.name = name
         new_plain = self.key.pack_and_authenticate_metadata(item.as_dict(), context=b"archive")
         nid = self.key.id_hash(new_plain)
-        self.repository.put(nid, self.key.encrypt(new_plain))
+        self._store(nid, self.key.encrypt(new_plain))
         self.new_ids.add(nid)
         # Das Original bleibt bis zum Ende der Sitzung, der Client liest es evtl. noch (--stats).
         self.id_map[cid] = nid
         self.pending_orphans.add(cid)
         return name, nid, _s(item.time)
 
-    def _drop_orphans(self):
-        """Am Sitzungsende: Original-Objekte umbenannter Archive löschen (eigene Transaktion)."""
+    def _finish(self):
+        """Sitzungsende: Halbfertiges verwerfen, Originale umbenannter Archive löschen."""
+        if self.mode == "puffer" and self.unit is not None:
+            self.unit.rollback()
+            if self.orphans and self.unit.meta.get("commits", 0):
+                for cid in self.orphans:
+                    self.unit.delete(cid)
+                self.unit.commit(adds=self.adds_committed, item_keys=self.item_keys, timestamp=self.stamp)
+            kept = self.unit.close()
+            log.info("Client %s: Sitzung beendet, %s.", self.client,
+                     "Stand im Puffer, Übertragung folgt" if kept else "nichts festgeschrieben")
+            self.orphans.clear()
+            return
         if not self.orphans or self.repository is None:
             return
         if self.dirty:
@@ -246,9 +470,9 @@ class GuardedServer(RepositoryServer):
             self.key.decrypt(id, data)      # entpacken und SHA-256 gegen die ID prüfen
         except IntegrityError as e:
             raise Denied("Daten passen nicht zu ihrer ID.") from e
-        if id in self.repository:
+        if self._has(id):
             return None                     # vorhandene Objekte nie überschreiben
-        self.repository.put(id, data, wait=wait)
+        self._store(id, data)
         self.new_ids.add(id)
         self.dirty = True
         self.status.add(len(data))
@@ -264,20 +488,28 @@ class GuardedServer(RepositoryServer):
         else:
             return None
         for t in targets:
-            if t in self.repository:
-                self.repository.delete(t, wait=wait)
-                self.new_ids.discard(t)
-                self.dirty = True
+            self._remove(t)
+            self.new_ids.discard(t)
+            self.dirty = True
         return None
 
     def rollback(self):
-        self.repository.rollback()
+        if self.mode == "puffer":
+            self.unit.rollback()
+        else:
+            self.repository.rollback()
         orphans = self.orphans
         self._reset_session()
         self.orphans = orphans
 
     def commit(self, save_space=False, compact=True, threshold=0.1, cleanup_commits=False):
-        res = self.repository.commit(compact=False)
+        if self.mode == "puffer":
+            self.unit.commit(adds=self.adds, item_keys=self.item_keys, timestamp=self.stamp,
+                             orphans=self.orphans | self.pending_orphans)
+            self.adds_committed = dict(self.adds)
+            res = None
+        else:
+            res = self.repository.commit(compact=False)
         self.orphans |= self.pending_orphans
         self.pending_orphans = set()
         self.dirty = False
@@ -327,7 +559,7 @@ def main():
         cfg = json.load(f)
     os.environ["TZ"] = cfg.get("tz") or "UTC"
     time.tzset()
-    os.umask(0o077)
+    os.umask(0o027)
     setup_logging(is_serve=True, level="info")
     server = GuardedServer(args.client, cfg)
     with signal_handler("SIGINT", raising_signal_handler(KeyboardInterrupt)), \
@@ -343,6 +575,7 @@ def main():
                     server.repository.close()
             except Exception:  # noqa: BLE001 - schon geschlossen
                 pass
+            server.locks.release()
             server.status.remove()
     return 0
 

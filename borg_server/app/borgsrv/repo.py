@@ -103,13 +103,15 @@ def write(args, timeout=None):
 
 # Serve-Konfiguration -----------------------------------------------------------
 
-def write_serve_config(template, clients):
+def write_serve_config(template, clients, buffer_cfg=None):
     os.makedirs(os.path.dirname(SERVE_CONFIG), exist_ok=True)
     os.makedirs(SESSIONS, exist_ok=True)
     os.chown(SESSIONS, *borg_ids())
     os.chmod(SESSIONS, 0o755)
     data = {"repo": REPO, "template": template, "clients": list(clients), "sessions": SESSIONS,
             "tz": os.environ.get("TZ") or _tz_name()}
+    if buffer_cfg:
+        data["buffer"] = buffer_cfg
     tmp = SERVE_CONFIG + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f)
@@ -237,7 +239,7 @@ def sessions():
             pass
         cur = out.get(d["client"])
         if not cur or _RANK.get(d.get("state"), 0) > _RANK.get(cur.get("state"), 0):
-            out[d["client"]] = {k: d.get(k) for k in ("state", "bytes", "since", "updated")}
+            out[d["client"]] = {k: d.get(k) for k in ("state", "reason", "mode", "bytes", "since", "updated")}
     return out
 
 

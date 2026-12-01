@@ -103,6 +103,7 @@ function renderServer() {
       <div><span>SMART</span><b>${badge(s.smart || "unbekannt", smartCls)}${sm.sleeping ? " (schläft)" : ""}</b></div>
       <div><span>Temperatur</span><b>${s.temperature != null ? s.temperature + " °C" : "–"}</b></div>
       <div><span>Repo</span><b>${s.repo ? size(s.repo_size) : "fehlt"}</b></div>
+      <div><span>Puffer</span><b>${s.buffer ? size(s.buffer.used) + " von " + size(s.buffer.size) : "–"}</b></div>
       <div><span>Letzte Wartung</span><b>${when(s.last_maintenance)}</b></div>
       <div><span>Nächste Wartung</span><b>täglich ${esc(state.maintenance_time)}</b></div>
     </div>
@@ -114,11 +115,11 @@ function renderHa() {
   const h = state.ha_backups || {};
   $("#ha-card").classList.toggle("hidden", !h.enabled);
   if (!h.enabled) return;
-  const hst = h.importing ? badge("sichert", "run") : h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn");
+  const hst = h.importing && !h.importing.waiting ? badge("sichert", "run") : h.pending ? badge("gepuffert", "info") : h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn");
   $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant</h2><span>${hst}</span></div>
     <div class="kv">
       <div><span>Letztes Backup</span><b title="${esc(when(h.last_backup))}">${ago(h.last_backup)}</b></div>
-      <div><span>Backups</span><b>${h.backups ?? 0}${h.pending ? ` (${h.pending} in Warteschlange)` : ""}</b></div>
+      <div><span>Backups</span><b>${h.backups ?? 0}${h.pending ? ` (${h.pending} gepuffert)` : ""}</b></div>
       <div><span>Belegt</span><b>${size(h.size)}</b></div>
     </div>
     ${h.error ? `<div class="error">${esc(h.error)}</div>` : ""}
@@ -150,9 +151,13 @@ function renderRepos() {
     const m = r.maintenance || {};
     let st;
     const act = r.active || {};
+    const buf = r.buffered;
+    const waitText = { client: "wartet (Sitzung läuft)", puffer: "wartet (Puffer voll)", repo: "wartet auf Repo" };
     if (act.state === "sichert") st = badge("sichert", "run");
-    else if (act.state === "wartet") st = badge("wartet auf Repo", "info");
+    else if (act.state === "wartet") st = badge(waitText[act.reason] || "wartet", "info");
     else if (act.state === "verbunden") st = badge("verbunden", "info");
+    else if (r.transferring) st = badge("sichert", "run");
+    else if (buf) st = badge("gepuffert", "info");
     else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : "wartet auf erstes Backup", "warn");
     else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
     else if (r.overdue) st = badge("überfällig", "bad");
@@ -162,11 +167,12 @@ function renderRepos() {
       <div class="row"><h2>${esc(c.name)}</h2><span>${st}</span></div>
       <div class="kv">
         <div><span>Letztes Backup</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
-        <div><span>Archive</span><b>${r.archives ?? 0}${r.checkpoints ? ` + ${r.checkpoints} unvollst.` : ""}</b></div>
+        <div><span>Archive</span><b>${r.archives ?? 0}${r.checkpoints ? ` + ${r.checkpoints} unvollst.` : ""}${buf && buf.archives ? ` + ${buf.archives} gepuffert` : ""}</b></div>
         <div><span>Größe letztes</span><b>${size(r.size)}</b></div>
         <div><span>Aufräumen</span><b>${m.at ? esc(m.state) + ", " + when(m.at) : "noch nicht"}</b></div>
       </div>
-      ${act.state === "sichert" ? `<small>Läuft seit ${when(act.since)}, ${size(act.bytes)} neu übertragen</small>` : ""}
+      ${act.state === "sichert" ? `<small>Läuft seit ${when(act.since)}, ${size(act.bytes)} neu übertragen${act.mode === "puffer" ? " (in den Puffer)" : ""}</small>` : ""}
+      ${buf && !act.state ? `<small>${r.transferring ? "Wird ins Repo übertragen" : "Im Puffer, Übertragung ins Repo folgt"}: ${size(buf.bytes)}</small>` : ""}
       ${r.last_archive ? `<small>Letztes Archiv: <code>${esc(r.last_archive)}</code></small>` : ""}
       ${err ? `<div class="error">${esc(err)}</div>` : ""}
       <div class="actions">
