@@ -91,8 +91,13 @@ def workdir(*parts):
     return path
 
 
+_FOOTER = ("Platform:", "Linux:", "Borg:", "PID:", "sys.argv:", "SSH_ORIGINAL_COMMAND:")
+
+
 def short_error(r):
-    lines = [x for x in (r.stdout + r.stderr).strip().splitlines() if x.strip()]
+    """Letzte aussagekräftige Zeile (ohne borgs Fußzeilen nach einem Traceback)."""
+    lines = [x for x in (r.stdout + r.stderr).strip().splitlines()
+             if x.strip() and not x.strip().startswith(_FOOTER)]
     return (lines[-1] if lines else "unbekannter Fehler")[:300]
 
 

@@ -37,9 +37,12 @@ def scan(path, archive_hex, out):
     from borg.helpers import msgpack
     from borg.helpers.manifest import Manifest
     from borg.item import ArchiveItem
-    from borg.repository import Repository
+    from .serve import ReadView
 
-    with Repository(path, lock=False, exclusive=False) as r:
+    # Nie borgs eigenes Öffnen ohne Sperre: das würde bei einem laufenden Commit eines anderen
+    # „reparieren“ (Index schreiben, unfertige Segmente löschen). ReadView liest nur.
+    with ReadView(path, create=False, lock=False) as r:
+        r.load()
         _, key = Manifest.load(r, (Manifest.Operation.READ,))
         aid = bytes.fromhex(archive_hex)
         meta, _, _ = key.unpack_and_verify_archive(key.decrypt(aid, r.get(aid)))
