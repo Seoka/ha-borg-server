@@ -9,6 +9,9 @@
   Wunsch gleich mit compact).
 - MQTT: neue Sensoren „Puffer belegt“ sowie je Client „Exklusiv belegt“ und
   „Gemeinsam genutzt“.
+- Lesen ohne Sperre (Archivliste) „repariert“ nie mehr selbst: Fiel es genau
+  in den Commit eines anderen Schreibers, konnte borg den Index neu schreiben
+  und der Schreiber brach ab.
 
 ## 0.5.3
 

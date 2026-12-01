@@ -12,7 +12,8 @@ import sys
 from borg.helpers.manifest import Manifest
 from borg.item import ArchiveItem
 from borg.logger import setup_logging
-from borg.repository import Repository
+
+from .serve import ReadView
 
 
 def _s(v):
@@ -20,7 +21,10 @@ def _s(v):
 
 
 def archives(path):
-    with Repository(path, lock=False, exclusive=False) as repo:
+    # ReadView statt Repository(lock=False): borg würde sonst bei einem gerade laufenden Commit
+    # eines anderen den Index neu schreiben und dessen unfertige Segmente löschen.
+    with ReadView(path, create=False, lock=False) as repo:
+        repo.load()
         manifest, key = Manifest.load(repo, (Manifest.Operation.READ,))
         out = []
         for info in manifest.archives.list(sort_by=("ts",)):
