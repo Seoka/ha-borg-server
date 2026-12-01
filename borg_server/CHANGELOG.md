@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.9
+
+- **Verwaiste Sperre nach hartem Stopp**: Wurde die App mitten in einer
+  Sitzung gestoppt (z. B. Neustart des Supervisors), blieb die Repo-Sperre
+  liegen und jeder Client wartete bis zu 12 Stunden. Beim Start hebt die App
+  solche Sperren jetzt auf (nur, solange noch keine Sitzung laufen kann) und
+  meldet das im Log.
+
 ## 0.4.8
 
 - **Laufende Backups** zeigt die Übersicht als „sichert“ (blau, langsam
