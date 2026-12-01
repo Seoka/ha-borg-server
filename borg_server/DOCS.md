@@ -206,9 +206,12 @@ Home Assistant → „Von Hand einrichten“ zeigt Host, Port und Token.
 ## Puffer
 
 Auf der Platte reserviert die App einmalig eine Datei fester Größe am Stück
-(`.borgsrv/puffer.bin`, 20 GiB, auf kleinen Platten höchstens ein Fünftel
-des freien Platzes). Sie wird nie größer und nie freigegeben, so entstehen
-zwischen den Daten des Repos keine Lücken.
+(`.borgsrv/puffer.bin`). Sie wird nie größer und nie freigegeben, so
+entstehen zwischen den Daten des Repos keine Lücken.
+
+- **Größe**: Einstellungen → Puffer, Standard **20 GiB**, aber höchstens
+  **20 % des freien Platzes** der Platte (der Puffer selbst zählt als frei).
+  Eine neue Größe gilt, sobald der Puffer leer ist und kein Client sichert.
 
 - **Clients**: Der Wächter liest das Repo ohne Sperre und schreibt neue
   Daten in einen eigenen Bereich des Puffers. Was der Client festschreibt
@@ -226,8 +229,10 @@ zwischen den Daten des Repos keine Lücken.
   sichern so lange weiter in den Puffer.
 - Je Client läuft höchstens eine Sitzung; eine zweite wartet.
 - `compact` (gibt Platz frei, löscht dabei Teile des Repos) läuft nur, wenn
-  kein Client gerade liest; nach 6 Stunden Warten wird es auf die nächste
-  Wartung verschoben.
+  kein Client gerade sichert; sonst wird es auf die nächste Wartung
+  verschoben.
+- Aufgaben der App (Wartung, Umbenennen), die auf das Repo oder die
+  Übertragung warten, zeigen das unter „Aufgaben“ an.
 
 ## Umstieg von 0.4.6 und älter
 

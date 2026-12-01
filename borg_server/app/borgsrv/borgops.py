@@ -9,6 +9,7 @@ from collections import namedtuple
 from . import buffer, repo, store, transfer, util
 
 MAINT_FILE = os.path.join(util.STATE_DIR, "maintenance.json")
+DEFERRED = "verschoben"
 
 
 class Repos:
@@ -144,14 +145,19 @@ def prune(c, archives):
 
 
 def compact():
-    """compact löscht Segmente: nur, wenn kein Client ohne Sperre liest (Puffermodus) und keine Download läuft."""
-    util.log.info("compact")
+    """compact löscht Segmente: nur, wenn kein Client ohne Sperre liest (Puffermodus) und kein Download läuft.
+
+    Laufen gerade Sicherungen, wird compact auf die nächste Wartung verschoben (kein Fehler), damit die
+    Wartung das Repo nicht stundenlang für die Übertragung aus dem Puffer blockiert.
+    """
     gate = transfer.get().gate_path
     try:
-        with buffer.flocked(gate, fcntl.LOCK_EX, timeout=6 * 3600, poll=10), repo.gate.exclusive():
+        with buffer.flocked(gate, fcntl.LOCK_EX, timeout=60, poll=5), repo.gate.exclusive():
+            util.log.info("compact")
             r = repo.write(["compact", repo.REPO], timeout=12 * 3600)
     except TimeoutError:
-        return "compact übersprungen: 6 h lang liefen Sicherungen"
+        util.log.info("compact verschoben: gerade laufen Sicherungen (nächste Wartung).")
+        return DEFERRED
     return None if r.returncode == 0 else f"compact: {repo.short_error(r)}"
 
 

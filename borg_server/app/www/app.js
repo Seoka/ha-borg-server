@@ -103,7 +103,7 @@ function renderServer() {
       <div><span>SMART</span><b>${badge(s.smart || "unbekannt", smartCls)}${sm.sleeping ? " (schläft)" : ""}</b></div>
       <div><span>Temperatur</span><b>${s.temperature != null ? s.temperature + " °C" : "–"}</b></div>
       <div><span>Repo</span><b>${s.repo ? size(s.repo_size) : "fehlt"}</b></div>
-      <div><span>Puffer</span><b>${s.buffer ? size(s.buffer.used) + " von " + size(s.buffer.size) : "–"}</b></div>
+      <div><span>Puffer</span><b title="${s.buffer && s.buffer.limit ? esc(s.buffer.limit) : ""}">${s.buffer ? size(s.buffer.used) + " von " + size(s.buffer.size) : "–"}</b></div>
       <div><span>Letzte Wartung</span><b>${when(s.last_maintenance)}</b></div>
       <div><span>Nächste Wartung</span><b>täglich ${esc(state.maintenance_time)}</b></div>
     </div>
@@ -191,7 +191,7 @@ function renderJobs() {
   $("#jobs-card").classList.toggle("hidden", !jobs.length);
   $("#jobs-card").innerHTML = `<h2>Aufgaben</h2>` + jobs.map((j) =>
     `<div class="job row"><span>${esc(j.label)} · ${when(j.started)}</span>
-      <span>${badge(j.state, j.state === "ok" ? "ok" : j.state === "fehler" ? "bad" : "warn")} ${esc(j.message)}</span></div>`).join("");
+      <span>${j.state === "läuft" && j.waiting ? badge(j.waiting, "info") : badge(j.state, j.state === "ok" ? "ok" : j.state === "fehler" ? "bad" : "warn")} ${esc(j.message)}</span></div>`).join("");
 }
 
 async function run(action, name) {
@@ -505,6 +505,10 @@ async function loadSettings() {
   sform.archive_template.value = s.archive_template || "";
   sform.check.value = s.check || "sun";
   sform.check_data.checked = !!s.check_data;
+  sform.buffer_gib.value = s.buffer_gib || 20;
+  const b = state && state.server && state.server.buffer;
+  $("#buffer-info").textContent = b ? `Jetzt ${size(b.size)}, davon ${size(b.used)} belegt` +
+    (b.wanted !== b.size ? ` · nächste Größe ${size(b.wanted)}` : "") + (b.limit ? ` (${b.limit})` : "") : "";
   updateTemplateExample();
   sform.client_host.placeholder = (s.detected_hosts || [])[0] || "automatisch";
   $("#detected-hosts").textContent = s.detected_hosts && s.detected_hosts.length
@@ -526,7 +530,7 @@ sform.addEventListener("submit", async (ev) => {
         !confirm("Neues Namensschema: Alle vorhandenen Archive werden umbenannt. Weiter?")) return;
     await api("settings", "POST", {
       client_host: sform.client_host.value.trim(), archive_template: tpl,
-      check: sform.check.value, check_data: sform.check_data.checked,
+      check: sform.check.value, check_data: sform.check_data.checked, buffer_gib: Number(sform.buffer_gib.value),
     });
     $("#settings-error").classList.add("hidden");
     loadSettings();

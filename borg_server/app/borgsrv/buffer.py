@@ -136,8 +136,16 @@ class Buffer:
 
     @classmethod
     def from_config(cls, cfg):
+        """Größe aus der Belegungstabelle (gilt), sonst aus der Konfiguration."""
         b = cfg.get("buffer") or {}
-        return cls(b["work"], b.get("size"), b.get("extent"))
+        return cls.existing(b["work"]) or cls(b["work"], b.get("size"), b.get("extent"))
+
+    @classmethod
+    def existing(cls, work):
+        t = _read_json(os.path.join(work, "puffer", "table.json"), None)
+        if t and t.get("size") and t.get("extent") and os.path.exists(os.path.join(work, "puffer.bin")):
+            return cls(work, t["size"], t["extent"])
+        return None
 
     def config(self):
         return {"work": self.work, "size": self.size, "extent": self.extent}

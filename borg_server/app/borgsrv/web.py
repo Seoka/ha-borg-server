@@ -13,7 +13,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import disks, downloads, haagent, naming, sshd, store, supervisor, util
+from . import disks, downloads, haagent, naming, sshd, store, supervisor, transfer, util
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
 WWW = os.environ.get("WWW_DIR", os.path.join(os.path.dirname(__file__), "..", "www"))
@@ -244,6 +244,7 @@ def route(app, method, path, body, query=None):
             if s["archive_template"] != old:
                 app.apply_clients()
                 app.start_job("rename", "Archive umbenennen", lambda: app.rename_archives(old))
+            transfer.wake()     # geänderte Puffergröße bald anwenden
             return s
 
     if parts and parts[0] == "clients":

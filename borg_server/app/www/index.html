@@ -183,6 +183,14 @@ cat ~/.ssh/borg_ha.pub</pre>
       </label>
       <div class="help-box hidden" id="template-help"></div>
 
+      <h2>Puffer</h2>
+      <label>Größe in GiB
+        <input name="buffer_gib" type="number" min="1" max="2000" step="1">
+        <small>Neue Backups landen erst hier und kommen ins Repo, sobald es frei ist. Die Datei wird einmal am Stück
+          reserviert. Höchstens <b>20&nbsp;% des freien Platzes</b> der Platte; eine neue Größe gilt, sobald der Puffer leer ist.</small>
+        <small id="buffer-info"></small>
+      </label>
+
       <h2>Prüfung des Repos</h2>
       <div class="grid">
         <label>Prüftag
