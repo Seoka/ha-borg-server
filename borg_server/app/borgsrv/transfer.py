@@ -5,57 +5,60 @@ schreibt (Client-Sperre frei) und das Repo frei ist (``repo.write_lock`` und
 die Borg-Sperre); die eigentliche Arbeit macht ``borgsrv.merge`` als borg.
 """
 
+import fcntl
 import json
 import os
 import threading
 
 from . import buffer, repo, util
 
-SIZE = int(os.environ.get("BUFFER_SIZE") or buffer.DEFAULT_SIZE)
+ENV_SIZE = int(os.environ.get("BUFFER_SIZE") or 0)          # nur für Tests
 EXTENT = int(os.environ.get("BUFFER_EXTENT") or buffer.DEFAULT_EXTENT)
 INTERVAL = 10
+MIN_EXTENTS = 4
+SHARE_PERCENT = 20      # höchstens 20 % des freien Platzes (inklusive des Puffers selbst)
 
 _state = {"client": None, "since": None}
 _wake = threading.Event()
 _last_error = {}
+_cfg = {"gib": lambda: 20, "on_resized": lambda: None}
 
 
-MIN_EXTENTS = 4
-SHARE = 5           # höchstens ein Fünftel des freien Platzes
+def configure(gib_fn, on_resized):
+    _cfg["gib"] = gib_fn
+    _cfg["on_resized"] = on_resized
 
 
 def get():
     """Puffer in der angelegten Größe (sonst der gewünschten)."""
-    t = util.read_json(os.path.join(repo.WORK, "puffer", "table.json"), None)
-    if t and t.get("size") and t.get("extent") and os.path.exists(os.path.join(repo.WORK, "puffer.bin")):
-        return buffer.Buffer(repo.WORK, t["size"], t["extent"])
-    return buffer.Buffer(repo.WORK, SIZE, EXTENT)
+    return buffer.Buffer.existing(repo.WORK) or buffer.Buffer(repo.WORK, wanted()[0], EXTENT)
 
 
 def config():
     return get().config()
 
 
-def _wanted_size(current):
-    """Gewünschte Größe, aber nie mehr als ein Fünftel des freien Platzes (kleine Platten)."""
-    st = os.statvfs(util.MOUNT_POINT)
-    free = st.f_bavail * st.f_frsize + current
-    size = min(SIZE, free // SHARE)
-    return size - size % EXTENT
+def wanted(current=None):
+    """(Größe, Grund): eingestellte Größe, aber höchstens SHARE_PERCENT des freien Platzes."""
+    want = ENV_SIZE or int(_cfg["gib"]()) * 2**30
+    if current is None:
+        cur = buffer.Buffer.existing(repo.WORK)
+        current = os.path.getsize(cur.path) if cur else 0
+    try:
+        st = os.statvfs(util.MOUNT_POINT)
+        cap = (st.f_bavail * st.f_frsize + current) * SHARE_PERCENT // 100
+    except OSError:
+        cap = want
+    size = min(want, cap)
+    size -= size % EXTENT
+    return size, ("begrenzt auf 20 % des freien Platzes" if cap < want else None)
 
 
-def prepare():
-    """Puffer anlegen (einmalig am Stück) und Reste eines Neustarts aufräumen."""
-    cur = get()
-    have = os.path.getsize(cur.path) if os.path.exists(cur.path) else 0
-    size = _wanted_size(have)
-    if size < MIN_EXTENTS * EXTENT:
-        util.log.warning(f"Kein Platz für den Puffer ({size / 2**20:.0f} MiB); Clients schreiben direkt ins Repo.")
-        return
-    b = buffer.Buffer(repo.WORK, size, EXTENT)
-    if have and (have != size or cur.extent != EXTENT) and buffer.committed_units(cur) + \
-            [m for m in cur.units() if m.get("type") == "blob"]:
-        b = cur         # Größe ändert sich erst, wenn der Puffer leer ist
+def _empty(b):
+    return not b.units()
+
+
+def _create(b):
     try:
         created = b.ensure()
     except (OSError, buffer.BufferError_) as e:
@@ -64,26 +67,60 @@ def prepare():
             os.unlink(b.path + ".new")
         except OSError:
             pass
-        return
+        return False
     if created:
         util.log.info(f"Puffer angelegt: {b.size / 2**30:.1f} GiB am Stück ({b.path}).")
-    for m in b.units():
+    return created
+
+
+def prepare():
+    """Puffer anlegen (einmalig am Stück) und Reste eines Neustarts aufräumen."""
+    cur = buffer.Buffer.existing(repo.WORK)
+    for m in (cur.units() if cur else []):
         if m.get("type") == "blob" and m.get("state") != "complete":
             util.log.info(f"Puffer: unvollständiges HA-Backup {m.get('backup_id')} verworfen.")
-            b.remove_unit(m["uid"])
-    b.close()
+            cur.remove_unit(m["uid"])
+    size, _ = wanted()
+    if size < MIN_EXTENTS * EXTENT:
+        util.log.warning(f"Kein Platz für den Puffer ({size / 2**20:.0f} MiB); Clients schreiben direkt ins Repo.")
+        return
+    if cur and (cur.size != size or cur.extent != EXTENT) and not _empty(cur):
+        util.log.info("Puffer: neue Größe gilt, sobald er leer ist.")
+        cur.ensure_files()
+        return
+    _create(buffer.Buffer(repo.WORK, size, EXTENT))
+
+
+def maybe_resize():
+    """Geänderte Größe anwenden, sobald der Puffer leer ist und keine Sitzung liest."""
+    cur = buffer.Buffer.existing(repo.WORK)
+    if not cur:
+        return
+    size, _ = wanted(os.path.getsize(cur.path))
+    if size == cur.size or size < MIN_EXTENTS * EXTENT or not _empty(cur):
+        return
+    try:
+        with buffer.flocked(cur.gate_path, fcntl.LOCK_EX, timeout=0):
+            if not _empty(cur):
+                return
+            if _create(buffer.Buffer(repo.WORK, size, EXTENT)):
+                util.log.info(f"Puffergröße geändert: {size / 2**30:.1f} GiB.")
+                _cfg["on_resized"]()
+    except TimeoutError:
+        return
 
 
 def status():
     """Belegung und je Client, was noch nicht im Repo ist."""
     b = get()
     if not b.ready():
-        return {"size": SIZE, "used": 0, "clients": {}, "transferring": None}
+        return {"size": 0, "used": 0, "wanted": wanted()[0], "limit": None, "clients": {}, "transferring": None}
     u = b.usage()
     pend = buffer.pending_summary(b)
     pend.pop("_extents", None)
-    return {"size": u["size"], "used": u["used"], "clients": pend, "transferring": dict(_state)["client"],
-            "errors": dict(_last_error)}
+    want, why = wanted(os.path.getsize(b.path))
+    return {"size": u["size"], "used": u["used"], "wanted": want, "limit": why, "clients": pend,
+            "transferring": dict(_state)["client"], "errors": dict(_last_error)}
 
 
 def transferring():
@@ -155,6 +192,7 @@ def worker(on_change, stopping):
         try:
             if util.is_mounted() and repo.exists():
                 run_once(on_change)
+                maybe_resize()
         except Exception as e:  # noqa: BLE001 - weiterlaufen
             util.log.warning(f"Puffer-Übertragung: {e}")
         _wake.wait(INTERVAL)

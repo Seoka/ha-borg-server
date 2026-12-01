@@ -76,6 +76,9 @@ api POST clients "$(jq -n --arg k "$(cat "$work/client/good.pub")" '{name:"y", p
 [[ "$(http_status)" == "400" ]] || fail "eigene Aufbewahrung ohne Regel nicht abgelehnt"
 api POST settings '{"archive_template":"{clientname}-{counter}"}' >/dev/null
 [[ "$(http_status)" == "400" ]] || fail "Schema ohne Zeitpunkt angenommen"
+api POST settings '{"buffer_gib":0}' >/dev/null
+[[ "$(http_status)" == "400" ]] || fail "Puffer 0 GiB angenommen"
+[[ "$(api GET settings | jq -r .buffer_gib)" == "20" ]] || fail "Standard-Puffergröße"
 [[ "$(api GET 'template-preview?t=%7Bclientname%7D-%7Bnow%3AYYYY-%5BKW%5DWW%7D' | jq -r .example)" =~ ^seoka-dev-20[0-9]{2}-KW[0-9]{2}$ ]] \
     || fail "Vorschau Namensschema"
 [[ "$(api GET 'template-preview?t=%7Bclientname%7D%7Bcounter%7D-%7Bnow%7D' | jq -r .error)" == *Trennzeichen* ]] || fail "Vorschau-Fehler"

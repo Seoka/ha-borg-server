@@ -2,6 +2,7 @@
 
 import datetime as dt
 import os
+from contextlib import contextmanager
 import signal
 import threading
 import time
@@ -23,9 +24,10 @@ class Job:
         self.message = ""
         self.started = util.iso(util.now())
         self.ended = None
+        self.waiting = None
 
     def view(self):
-        return {k: getattr(self, k) for k in ("id", "kind", "label", "state", "message", "started", "ended")}
+        return {k: getattr(self, k) for k in ("id", "kind", "label", "state", "message", "started", "ended", "waiting")}
 
 
 class App:
@@ -45,6 +47,7 @@ class App:
         self.wake = threading.Event()
         self.smart = {"state": "unbekannt"}
         self.ha_status = {}
+        self._local = threading.local()     # laufender Job je Thread (für „wartet auf Repo“)
 
     # Platte --------------------------------------------------------------
     def mount(self):
@@ -80,6 +83,7 @@ class App:
                     holders = repo.clear_stale_locks()
                     if holders:
                         util.log.warning(f"Repo: verwaiste Sperre eines abgebrochenen Laufs aufgehoben ({', '.join(holders)}).")
+            transfer.configure(lambda: self.store.settings()["buffer_gib"], self.apply_clients)
             transfer.prepare()
         except Exception as e:  # noqa: BLE001 - in der Oberfläche zeigen
             self.repo_error = str(e)
@@ -133,6 +137,7 @@ class App:
         self.jobs[job.id] = job
 
         def runner():
+            self._local.job = job
             try:
                 job.message = fn() or "fertig"
                 job.state = "ok"
@@ -149,23 +154,44 @@ class App:
             self.jobs.pop(jid, None)
         return job
 
+    def _waiting(self, why):
+        job = getattr(self._local, "job", None)
+        if job is not None and job.waiting != why:
+            job.waiting = why
+            self.publish()
+
+    @contextmanager
+    def repo_turn(self):
+        """Das Repo für die App: warten (sichtbar am Job), bis Übertragung, Wartung oder ein direkt
+        schreibender Client fertig ist."""
+        self._waiting("wartet auf Repo")
+        with repo.write_lock:
+            while any(v.get("mode") == "direkt" and v.get("state") in ("verbunden", "sichert")
+                      for v in repo.sessions().values()):
+                time.sleep(5)
+            self._waiting(None)
+            yield
+
     def maintenance(self, names=None, only_check=False, force_check=False):
         """prune je Client nach seinen Regeln, danach compact und (am Prüftag) check des Repos."""
         with self.maint_lock:
             if not util.is_mounted() or not repo.exists():
                 raise RuntimeError("Platte oder Repo fehlt.")
+            self._waiting("wartet auf Übertragung aus dem Puffer")
             transfer.drain(self.publish, timeout=600)   # Gepuffertes zuerst ins Repo, damit prune alles sieht
             settings = self.store.settings()
             clients = [c for c in self.store.clients() if names is None or c["name"] in names]
             results, problems, steps = [], [], []
-            with repo.write_lock:
+            with self.repo_turn():
                 if not only_check:
                     archives = repo.archives(force=True, template=settings["archive_template"],
                                              clients=self.client_names())
                     for c in clients:
                         results.append(borgops.prune(c, archives))
                     err = borgops.compact()
-                    if err:
+                    if err == borgops.DEFERRED:
+                        steps.append("compact verschoben")
+                    elif err:
                         problems.append(err)
                     else:
                         steps.append("compact")
@@ -186,9 +212,10 @@ class App:
             return f"Fehler bei: {', '.join(bad)}" if bad else "ok"
 
     def rename_archives(self, old_template):
+        self._waiting("wartet auf Übertragung aus dem Puffer")
         if not transfer.drain(self.publish):
             util.log.warning("Umbenennen: es sind noch Stände im Puffer (Sitzungen laufen); diese behalten ihren Namen.")
-        with repo.write_lock:
+        with self.repo_turn():
             n = repo.rename_all(self.template(), old_template=old_template, clients=self.client_names())
         self.refresh_status(force=True)
         return f"{n} Archiv(e) umbenannt"
@@ -235,7 +262,7 @@ class App:
         try:
             if util.is_mounted() and transfer.get().ready():
                 st = transfer.status()
-                return {"size": st["size"], "used": st["used"]}
+                return {"size": st["size"], "used": st["used"], "wanted": st["wanted"], "limit": st["limit"]}
         except Exception:  # noqa: BLE001 - nur Anzeige
             pass
         return None

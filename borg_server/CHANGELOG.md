@@ -14,7 +14,12 @@
 - HA-Backups liegen bis zur Übernahme im Puffer statt in einem Ordner.
 - Zustände in der Übersicht: „sichert“, „gepuffert“, „wartet“ (mit Grund);
   Belegung des Puffers bei der Platte.
-- `compact` wartet, bis kein Client mehr liest.
+- Puffergröße unter Einstellungen (Standard 20 GiB, höchstens 20 % des
+  freien Platzes); eine neue Größe gilt, sobald der Puffer leer ist.
+- Aufgaben zeigen „wartet auf Repo“ bzw. „wartet auf Übertragung“, statt
+  nur „läuft“.
+- `compact` läuft nur, wenn kein Client sichert, sonst bei der nächsten
+  Wartung.
 
 ## 0.4.9
 

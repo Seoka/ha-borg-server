@@ -50,7 +50,9 @@ DEFAULT_SETTINGS = {
     "archive_template": naming.DEFAULT_TEMPLATE,
     "check": "sun",
     "check_data": False,
+    "buffer_gib": 20,
 }
+BUFFER_GIB_MAX = 2000
 
 
 class ValidationError(ValueError):
@@ -233,6 +235,13 @@ class Store:
                 raise ValidationError("Unbekannter Prüftag.")
             s["check"] = check
             s["check_data"] = bool(data.get("check_data", s["check_data"]))
+            try:
+                gib = int(data.get("buffer_gib", s["buffer_gib"]))
+            except (TypeError, ValueError) as e:
+                raise ValidationError("Puffer: ganze Zahl in GiB.") from e
+            if not 1 <= gib <= BUFFER_GIB_MAX:
+                raise ValidationError(f"Puffer: 1 bis {BUFFER_GIB_MAX} GiB.")
+            s["buffer_gib"] = gib
             util.write_json(SETTINGS_FILE, s)
             return s
 
