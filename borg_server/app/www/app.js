@@ -115,13 +115,15 @@ function renderHa() {
   const h = state.ha_backups || {};
   $("#ha-card").classList.toggle("hidden", !h.enabled);
   if (!h.enabled) return;
-  const hst = h.importing && !h.importing.waiting ? badge("sichert", "run") : h.pending ? badge("gepuffert", "info") : h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn");
+  const rx = (h.receiving || [])[0];
+  const hst = rx ? badge("empfängt", "run") : h.importing && !h.importing.waiting ? badge("sichert", "run") : h.pending ? badge("gepuffert", "info") : h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn");
   $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant</h2><span>${hst}</span></div>
     <div class="kv">
       <div><span>Letztes Backup</span><b title="${esc(when(h.last_backup))}">${ago(h.last_backup)}</b></div>
       <div><span>Backups</span><b>${h.backups ?? 0}${h.pending ? ` (${h.pending} gepuffert)` : ""}</b></div>
       <div><span>Belegt</span><b>${size(h.size)}</b></div>
     </div>
+    ${rx ? `<small>Home Assistant lädt hoch seit ${when(rx.since)}: ${size(rx.bytes)}${rx.size ? " von " + size(rx.size) : ""}</small>` : ""}
     ${h.error ? `<div class="error">${esc(h.error)}</div>` : ""}
     <small>Speicherort „Borg Server“ in Einstellungen → System → Backups. Aufbewahrung regelt Home Assistant.
     Dort die Verschlüsselung für diesen Speicherort ausschalten, sonst kann Borg nicht deduplizieren.</small>`;

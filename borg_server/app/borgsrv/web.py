@@ -195,7 +195,7 @@ def route(app, method, path, body, query=None):
             "port": supervisor.ssh_port(),
             "disk_value": app.disk_value,
             "maintenance_time": app.opts.get("maintenance_time") or "05:00",
-            "ha_backups": app.ha_status,
+            "ha_backups": {**(app.ha_status or {}), "receiving": haagent.receiving()},
         }
 
     if parts == ["template-help"] and method == "GET":

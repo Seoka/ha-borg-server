@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.2
+
+- Lädt Home Assistant gerade ein Backup hoch, zeigt die Übersicht das als
+  „empfängt“ mit der bisher übertragenen Menge.
+
 ## 0.5.1
 
 - Umbenennen nach einem neuen Namensschema, das abgebrochen wurde (z. B. durch

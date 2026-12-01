@@ -367,6 +367,15 @@ dl ha
 api POST refresh '{}' >/dev/null
 [[ "$(api GET state | jq -r .ha_backups.backups)" == "1" ]] || fail "Übersicht zählt HA-Backups falsch"
 pass "HA-Speicherort: Löschen, Download als HA-Backup über die Oberfläche, Übersicht"
+up jkl012 /tmp/ha2.tar 2026-12-01T05:00:00.000000+01:00 --limit-rate 2M >/dev/null &
+upid=$!
+rx=""
+for _ in $(seq 1 20); do rx="$(api GET state | jq -r '.ha_backups.receiving[0].backup_id // empty')"; [[ -n "$rx" ]] && break; sleep 1; done
+[[ "$rx" == "jkl012" ]] || fail "laufender Upload von HA nicht angezeigt"
+wait "$upid"
+[[ "$(api GET state | jq -r '.ha_backups.receiving | length')" == "0" ]] || fail "Upload bleibt nach dem Ende als laufend stehen"
+wait_ha homeassistant-2026-12-01-05-00-00 || fail "langsam hochgeladenes HA-Backup nicht übernommen"
+pass "HA-Upload wird während der Übertragung angezeigt"
 
 # --- Gleichzeitig: zwei Clients und Home Assistant ------------------------------
 settle
