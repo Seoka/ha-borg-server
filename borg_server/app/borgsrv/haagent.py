@@ -49,6 +49,7 @@ TAR_EXTS = (".tar.gz", ".tgz", ".tar")
 
 _cfg = {"template": lambda: naming.DEFAULT_TEMPLATE, "on_change": lambda: None, "clients": lambda: None}
 _busy = {"importing": None}
+_uploads = {}       # laufende Uploads von Home Assistant: id -> {since, bytes, size}
 _wake = threading.Event()
 _state_lock = threading.Lock()
 
@@ -236,20 +237,26 @@ def upload(backup_id, meta, read, length):
     w = buffer.BlobWriter(b, uid, {"backup_id": backup_id},
                           on_wait=lambda: util.log.info(f"HA-Backup {backup_id}: Puffer voll, warte auf Platz ..."))
     received = 0
+    _uploads[backup_id] = {"since": util.iso(util.now()), "bytes": 0, "size": length or meta.get("size")}
+    _cfg["on_change"]()
     try:
         for chunk in read():
             w.write(chunk)
             received += len(chunk)
+            _uploads[backup_id]["bytes"] = received
         if length is not None and received != length:
             raise AgentError(400, f"Unvollständig: {received} von {length} Bytes.")
     except buffer.BufferFull as e:
         w.abort()
+        _uploads.pop(backup_id, None)
         raise AgentError(507, "Puffer voll (20 GiB), das Repo war zu lange belegt.") from e
     except AgentError:
         w.abort()
+        _uploads.pop(backup_id, None)
         raise
     except (ConnectionError, OSError) as e:
         w.abort()
+        _uploads.pop(backup_id, None)
         raise AgentError(500, f"Übertragung abgebrochen: {e}") from e
     with _state_lock:
         old = _blobs().get(backup_id)
@@ -263,6 +270,7 @@ def upload(backup_id, meta, read, length):
             if os.path.exists(_spool(backup_id, ext)):
                 os.unlink(_spool(backup_id, ext))
     b.close()
+    _uploads.pop(backup_id, None)
     util.log.info(f"HA-Backup {backup_id} angenommen ({received / 2**20:.0f} MiB, im Puffer), Übernahme ins Repo folgt.")
     _wake.set()
     return received
@@ -528,6 +536,10 @@ def worker():
         _wake.clear()
 
 
+def receiving():
+    return [dict(v, backup_id=k) for k, v in list(_uploads.items())]
+
+
 def status():
     """Kurzübersicht für Oberfläche und MQTT."""
     if not util.is_mounted() or not repo.exists():
@@ -540,7 +552,8 @@ def status():
     metas = [info["meta"] for _, info in arch.values()] + list(pending.values())
     last = max((m.get("date") for m in metas if m.get("date")), default=None)
     return {"enabled": True, "backups": len(metas), "pending": len(pending), "last_backup": last,
-            "size": sum(m.get("size") or 0 for m in metas), "importing": _busy["importing"]}
+            "size": sum(m.get("size") or 0 for m in metas), "importing": _busy["importing"],
+            "receiving": [dict(v, backup_id=k) for k, v in list(_uploads.items())]}
 
 
 def announce():

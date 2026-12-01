@@ -1,5 +1,5 @@
 name: Borg Server
-version: "0.5.1"
+version: "0.5.2"
 slug: borg_server
 description: BorgBackup-Server (borg serve über SSH) auf einer lokal angeschlossenen Festplatte
 url: https://github.com/Seoka/ha-borg-server
