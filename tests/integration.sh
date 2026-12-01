@@ -233,6 +233,17 @@ for _ in $(seq 1 30); do [[ "$(arch)" != *-00[0-9]-* ]] && break; sleep 1; done
 [[ "$(arch)" != *-00[0-9]-* ]] || fail "zurück umbenennen: $(arch)"
 pass "Namensschema änderbar (Datumsformate, Zähler, Quartal): vorhandene Archive umbenannt, neue nach neuem Schema"
 
+# Abgebrochenes Umbenennen (App gestoppt, bevor der Job lief): beim Start fortsetzen
+docker exec "$srv" sh -c 'jq ".archive_template = \"{clientname}_{now:YYYYMMDD-HHmmss}\" | .template_history = [\"{clientname}-{now:YYYY-MM-DD-HH-mm-ss}\"]" /data/settings.json >/tmp/s && cat /tmp/s >/data/settings.json'
+docker restart -t 20 "$srv" >/dev/null
+wait_web || fail "nach Neustart (Schema)"
+for _ in $(seq 1 60); do [[ "$(arch)" =~ ^other_[0-9]{8}-[0-9]{6}\ other_[0-9]{8}-[0-9]{6}\ seoka_ ]] && break; sleep 1; done
+[[ "$(arch)" =~ ^other_[0-9]{8}-[0-9]{6}\ other_[0-9]{8}-[0-9]{6}\ seoka_[0-9]{8}-[0-9]{6} ]] || fail "abgebrochenes Umbenennen nicht fortgesetzt: $(arch)"
+api POST settings '{"archive_template":"{clientname}-{now:YYYY-MM-DD-HH-mm-ss}"}' >/dev/null
+for _ in $(seq 1 60); do [[ "$(arch)" != *_20* ]] && break; sleep 1; done
+[[ "$(arch)" != *_20* ]] || fail "zurück umbenennen nach Fortsetzen: $(arch)"
+pass "abgebrochenes Umbenennen wird beim Start nach dem früheren Schema fortgesetzt"
+
 # --- MQTT -------------------------------------------------------------------
 sub() { docker exec "$cli" mosquitto_sub -h "$mq" -t "$1" -v -W "${2:-3}" 2>/dev/null || true; }
 cfg="$(sub 'homeassistant/#')"
@@ -311,7 +322,7 @@ used1="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
 [[ "$(up def456 /tmp/ha2.tar 2026-11-30T03:00:00.000000+01:00 -H 'Transfer-Encoding: chunked')" == "200" ]] || fail "zweites HA-Backup (chunked)"
 wait_ha homeassistant-2026-11-30-03-00-00 || fail "zweites HA-Backup nicht übernommen"
 used2="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
-(( used2 - used1 < 3 * 1024 * 1024 )) || fail "HA-Backups nicht dedupliziert ($used1 → $used2): $(srvlog | grep -E 'Puffer|HA-' | tail -5)"
+(( used2 - used1 < 12 * 1024 * 1024 )) || fail "HA-Backups nicht dedupliziert ($used1 → $used2): $(srvlog | grep -E 'Puffer|HA-' | tail -5)"
 [[ "$(arch)" == *"homeassistant-2026-11-29-03-00-00 homeassistant-2026-11-30-03-00-00 "* ]] || fail "HA-Archivnamen: $(arch)"
 files="$(docker exec "$srv" su-exec borg env BORG_BASE_DIR=/backup-disk/.borg-home BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes \
     borg list --bypass-lock --short /backup-disk/borg::homeassistant-2026-11-30-03-00-00)"

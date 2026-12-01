@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1
+
+- Umbenennen nach einem neuen Namensschema, das abgebrochen wurde (z. B. durch
+  ein Update der App), setzt die App beim nächsten Start selbst fort. Dafür
+  merkt sie sich die früheren Schemata.
+
 ## 0.5.0
 
 - **Puffer**: eine fest reservierte Datei (20 GiB, am Stück, wächst nie)

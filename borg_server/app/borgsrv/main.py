@@ -8,7 +8,7 @@ import threading
 import time
 import uuid
 
-from . import borgops, disks, downloads, haagent, mqtt, repo, smart, sshd, store, supervisor, transfer, util, web
+from . import borgops, disks, downloads, haagent, mqtt, naming, repo, smart, sshd, store, supervisor, transfer, util, web
 
 VERSION = os.environ.get("APP_VERSION", "dev")
 STATUS_INTERVAL = int(os.environ.get("STATUS_INTERVAL", "600"))
@@ -211,6 +211,37 @@ class App:
             util.log.info(f"Wartung beendet: {data['state']}")
             return f"Fehler bei: {', '.join(bad)}" if bad else "ok"
 
+    def resume_rename(self):
+        """Archive, die nicht zum aktuellen Schema passen (Umbenennen abgebrochen), nach früheren Schemata umbenennen."""
+        if not util.is_mounted() or not repo.exists():
+            return
+        cur = self.template()
+        try:
+            items = repo.archives(force=True, template=cur, clients=self.client_names())
+        except repo.RepoError as e:
+            util.log.warning(f"Schema prüfen: {e}")
+            return
+        stray = [a["name"] for a in items if not a.get("client")]
+        if not stray:
+            return
+        history = self.store.settings().get("template_history", [])
+        candidates = [t for t in dict.fromkeys(history + [naming.DEFAULT_TEMPLATE, naming.OLD_DEFAULT]) if t != cur]
+        todo = []
+        for t in candidates:
+            try:
+                if any(naming.owner(t, n, self.client_names()) for n in stray):
+                    todo.append(t)
+            except naming.TemplateError:
+                continue
+        if not todo:
+            util.log.warning(f"{len(stray)} Archiv(e) passen zu keinem bekannten Schema, Namen bleiben.")
+            return
+        util.log.info(f"{len(stray)} Archiv(e) haben noch ein früheres Schema; Umbenennen wird fortgesetzt.")
+
+        def run():
+            return "; ".join(self.rename_archives(t) for t in todo)
+        self.start_job("rename", "Archive umbenennen (fortgesetzt)", run)
+
     def rename_archives(self, old_template):
         self._waiting("wartet auf Übertragung aus dem Puffer")
         if not transfer.drain(self.publish):
@@ -344,6 +375,7 @@ class App:
         else:
             util.log.info("Kein MQTT-Broker verfügbar, Geräte in Home Assistant werden nicht angelegt.")
 
+        self.resume_rename()
         threading.Thread(target=self.scheduler, daemon=True, name="scheduler").start()
         threading.Thread(target=transfer.worker, args=(self.publish, self.stopping), daemon=True,
                          name="transfer").start()
