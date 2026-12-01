@@ -116,7 +116,7 @@ function renderHa() {
   $("#ha-card").classList.toggle("hidden", !h.enabled);
   if (!h.enabled) return;
   const rx = (h.receiving || [])[0];
-  const hst = rx ? badge("empfängt", "run") : h.importing && !h.importing.waiting ? badge("sichert", "run") : h.pending ? badge("gepuffert", "info") : h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn");
+  const hst = rx ? badge("sichert", "run") : h.importing && !h.importing.waiting ? badge("überträgt", "run") : h.pending ? badge("gepuffert", "info") : h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn");
   $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant</h2><span>${hst}</span></div>
     <div class="kv">
       <div><span>Letztes Backup</span><b title="${esc(when(h.last_backup))}">${ago(h.last_backup)}</b></div>
@@ -158,7 +158,7 @@ function renderRepos() {
     if (act.state === "sichert") st = badge("sichert", "run");
     else if (act.state === "wartet") st = badge(waitText[act.reason] || "wartet", "info");
     else if (act.state === "verbunden") st = badge("verbunden", "info");
-    else if (r.transferring) st = badge("sichert", "run");
+    else if (r.transferring) st = badge("überträgt", "run");
     else if (buf) st = badge("gepuffert", "info");
     else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : "wartet auf erstes Backup", "warn");
     else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
