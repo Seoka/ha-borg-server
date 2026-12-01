@@ -50,10 +50,12 @@ Der **Schutzmodus** kann an bleiben.
 - Je Client: Zustand, **letztes Backup**, Anzahl Archive (unvollständige und
   noch gepufferte extra), Größe des letzten Backups, letztes Aufräumen, ob
   das Backup **überfällig** ist.
-- Zustände (Client und Home Assistant): **sichert** (blinkt blau: es wird
-  geschrieben oder gerade vom Puffer ins Repo übertragen), **gepuffert**
-  (fertig, liegt im Puffer, Übertragung folgt), **wartet** (Puffer voll,
-  oder eine zweite Sitzung desselben Clients), ok, überfällig, Fehler.
+- Zustände (Client und Home Assistant), in dieser Reihenfolge:
+  **sichert** (blinkt blau: der Client bzw. Home Assistant lädt hoch),
+  **gepuffert** (fertig hochgeladen, liegt im Puffer und wartet aufs Repo),
+  **überträgt** (blinkt: die App schreibt den Puffer ins Repo), danach
+  **ok**. Außerdem **wartet** (Puffer voll, oder eine zweite Sitzung desselben
+  Clients), überfällig, Fehler.
 - Buttons „Wartung jetzt“ (prune je Client, compact, am Prüftag check) und
   „Prüfung jetzt“; je Client „Aufräumen“.
 

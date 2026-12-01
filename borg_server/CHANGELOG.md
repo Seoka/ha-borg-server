@@ -1,9 +1,15 @@
 # Changelog
 
+## 0.5.3
+
+- Zustände klarer getrennt: „sichert“ nur, solange Client oder Home Assistant
+  hochladen; „gepuffert“, solange es im Puffer aufs Repo wartet; neu
+  „überträgt“, während die App den Puffer ins Repo schreibt; erst danach „ok“.
+
 ## 0.5.2
 
 - Lädt Home Assistant gerade ein Backup hoch, zeigt die Übersicht das als
-  „empfängt“ mit der bisher übertragenen Menge.
+  „sichert“ mit der bisher übertragenen Menge.
 
 ## 0.5.1
 
