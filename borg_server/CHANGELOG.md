@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.5
+
+- Backupliste: Auswahl-Haken stehen links vor jedem Archiv (statt mittig
+  über der Zeile).
+
 ## 0.5.4
 
 - **Belegung**: je Archiv und je Client (auch Home Assistant), wie viel

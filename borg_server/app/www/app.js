@@ -369,9 +369,9 @@ function renderBackups() {
     ". Neueste zuerst." + (sp.total != null ? ` Daten im Repo: ${size(sp.total)}.` : "") +
     (pending ? ` Belegung: ${pending} Archiv(e) noch nicht ausgewertet${sp.scanning ? " (liest gerade " + sp.scanning + ")" : ""}.` : "") +
     (sp.error ? ` Belegung: ${sp.error}` : "");
-  $("#bk-list").innerHTML = list.map((a) => `<div class="bk">
-      <div><label class="inline"><input type="checkbox" data-sel="${esc(a.name)}" ${bkSel.has(a.name) ? "checked" : ""}>
-        <b>${when(a.time)}</b></label> · ${esc(a.client || "?")}${a.checkpoint ? " " + badge("unvollständig", "warn") : ""}
+  $("#bk-list").innerHTML = list.map((a) => `<div class="bk sel">
+      <input type="checkbox" aria-label="auswählen" data-sel="${esc(a.name)}" ${bkSel.has(a.name) ? "checked" : ""}>
+      <div><b>${when(a.time)}</b> · ${esc(a.client || "?")}${a.checkpoint ? " " + badge("unvollständig", "warn") : ""}
         <div class="sub"><code>${esc(a.name)}</code>${a.ha_name ? " · " + esc(a.ha_name) : ""} · ${size(a.size)}${a.nfiles != null ? " · " + a.nfiles + " Dateien" : ""}</div>
         <div class="space">${spaceText(a.name)}</div></div>
       <div>${a.checkpoint ? "" : `<button class="small ghost" data-dl="${esc(a.name)}">Herunterladen</button>`}</div>
