@@ -116,12 +116,15 @@ function renderHa() {
   $("#ha-card").classList.toggle("hidden", !h.enabled);
   if (!h.enabled) return;
   const rx = (h.receiving || [])[0];
+  const hsp = ((state.server.space || {}).per_client || {}).homeassistant;
   const hst = rx ? badge("sichert", "run") : h.importing && !h.importing.waiting ? badge("überträgt", "run") : h.pending ? badge("gepuffert", "info") : h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn");
   $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant</h2><span>${hst}</span></div>
     <div class="kv">
       <div><span>Letztes Backup</span><b title="${esc(when(h.last_backup))}">${ago(h.last_backup)}</b></div>
       <div><span>Backups</span><b>${h.backups ?? 0}${h.pending ? ` (${h.pending} gepuffert)` : ""}</b></div>
       <div><span>Belegt</span><b>${size(h.size)}</b></div>
+      <div><span>Exklusiv belegt</span><b>${hsp ? size(hsp.exclusive) + (hsp.missing ? " +" : "") : "–"}</b></div>
+      <div><span>Gemeinsam genutzt</span><b>${hsp ? size(hsp.shared) : "–"}</b></div>
     </div>
     ${rx ? `<small>Home Assistant lädt hoch seit ${when(rx.since)}: ${size(rx.bytes)}${rx.size ? " von " + size(rx.size) : ""}</small>` : ""}
     ${h.error ? `<div class="error">${esc(h.error)}</div>` : ""}
@@ -171,6 +174,8 @@ function renderRepos() {
         <div><span>Letztes Backup</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
         <div><span>Archive</span><b>${r.archives ?? 0}${r.checkpoints ? ` + ${r.checkpoints} unvollst.` : ""}${buf && buf.archives ? ` + ${buf.archives} gepuffert` : ""}</b></div>
         <div><span>Größe letztes</span><b>${size(r.size)}</b></div>
+        <div><span>Exklusiv belegt</span><b title="Gäbe Löschen aller Archive dieses Clients frei">${r.space ? size(r.space.exclusive) + (r.space.missing ? " +" : "") : "–"}</b></div>
+        <div><span>Gemeinsam genutzt</span><b title="Auch von Archiven anderer Clients genutzt">${r.space ? size(r.space.shared) : "–"}</b></div>
         <div><span>Aufräumen</span><b>${m.at ? esc(m.state) + ", " + when(m.at) : "noch nicht"}</b></div>
       </div>
       ${act.state === "sichert" ? `<small>Läuft seit ${when(act.since)}, ${size(act.bytes)} neu übertragen${act.mode === "puffer" ? " (in den Puffer)" : ""}</small>` : ""}
@@ -319,18 +324,83 @@ async function loadBackups() {
   renderBackups();
 }
 
+const bkSel = new Set();
+
+function spaceText(n) {
+  const sp = bkData.space || {};
+  const v = (sp.per_archive || {})[n];
+  return v ? `exklusiv ${size(v.exclusive)} · gemeinsam ${size(v.shared)}` : "Belegung wird berechnet";
+}
+
+// Was das Löschen der Auswahl (plus compact) freigäbe und was davon weiter gebraucht wird
+function selectionSpace() {
+  const sp = bkData.space || {};
+  const names = sp.archives || {};
+  const missing = [...bkSel].filter((n) => !(n in names)).length;
+  const byAid = {};
+  for (const [n, aid] of Object.entries(names)) (byAid[aid] = byAid[aid] || []).push(n);
+  const full = new Set(), touched = new Set();
+  for (const n of bkSel) if (n in names) touched.add(names[n]);
+  for (const aid of touched) if (byAid[aid].every((n) => bkSel.has(n))) full.add(aid);
+  let freed = 0, shared = 0;
+  for (const [members, cs] of sp.groups || []) {
+    if (members.every((a) => full.has(a))) freed += cs;
+    else if (members.some((a) => touched.has(a))) shared += cs;
+  }
+  return { freed, shared, missing };
+}
+
+function renderSelection() {
+  for (const n of [...bkSel]) if (!bkData.archives.some((a) => a.name === n)) bkSel.delete(n);
+  $("#bk-sel").classList.toggle("hidden", !bkSel.size);
+  if (!bkSel.size) return;
+  const s = selectionSpace();
+  $("#bk-sel-text").innerHTML = `<b>${bkSel.size} gewählt</b> · Löschen gäbe <b>${size(s.freed)}</b> frei` +
+    ` · ${size(s.shared)} bleiben (von anderen Archiven mitgenutzt)` +
+    (s.missing ? `<br><small>${s.missing} der gewählten sind noch nicht ausgewertet, frei würde mindestens das.</small>` : "");
+}
+
 function renderBackups() {
   const list = bkData.archives.filter((a) => !bkFilter || a.client === bkFilter);
   const done = list.filter((a) => !a.checkpoint);
+  const sp = bkData.space || {};
+  const pending = (sp.missing || []).length;
   $("#bk-info").textContent = `${done.length} Backup(s)` + (list.length > done.length ? `, ${list.length - done.length} unvollständig` : "") +
-    ". Neueste zuerst.";
+    ". Neueste zuerst." + (sp.total != null ? ` Daten im Repo: ${size(sp.total)}.` : "") +
+    (pending ? ` Belegung: ${pending} Archiv(e) noch nicht ausgewertet${sp.scanning ? " (liest gerade " + sp.scanning + ")" : ""}.` : "") +
+    (sp.error ? ` Belegung: ${sp.error}` : "");
   $("#bk-list").innerHTML = list.map((a) => `<div class="bk">
-      <div><b>${when(a.time)}</b> · ${esc(a.client || "?")}${a.checkpoint ? " " + badge("unvollständig", "warn") : ""}
-        <div class="sub"><code>${esc(a.name)}</code>${a.ha_name ? " · " + esc(a.ha_name) : ""} · ${size(a.size)}${a.nfiles != null ? " · " + a.nfiles + " Dateien" : ""}</div></div>
+      <div><label class="inline"><input type="checkbox" data-sel="${esc(a.name)}" ${bkSel.has(a.name) ? "checked" : ""}>
+        <b>${when(a.time)}</b></label> · ${esc(a.client || "?")}${a.checkpoint ? " " + badge("unvollständig", "warn") : ""}
+        <div class="sub"><code>${esc(a.name)}</code>${a.ha_name ? " · " + esc(a.ha_name) : ""} · ${size(a.size)}${a.nfiles != null ? " · " + a.nfiles + " Dateien" : ""}</div>
+        <div class="space">${spaceText(a.name)}</div></div>
       <div>${a.checkpoint ? "" : `<button class="small ghost" data-dl="${esc(a.name)}">Herunterladen</button>`}</div>
     </div>`).join("") || `<div class="muted">Keine Backups.</div>`;
   $("#bk-list").querySelectorAll("[data-dl]").forEach((b) => b.addEventListener("click", () => openDownload(b.dataset.dl)));
+  $("#bk-list").querySelectorAll("[data-sel]").forEach((b) => b.addEventListener("change", () => {
+    if (b.checked) bkSel.add(b.dataset.sel); else bkSel.delete(b.dataset.sel);
+    renderSelection();
+  }));
+  renderSelection();
 }
+$("#btn-bk-all").addEventListener("click", () => {
+  bkData.archives.filter((a) => !bkFilter || a.client === bkFilter).forEach((a) => bkSel.add(a.name));
+  renderBackups();
+});
+$("#btn-bk-none").addEventListener("click", () => { bkSel.clear(); renderBackups(); });
+$("#btn-bk-delete").addEventListener("click", async () => {
+  const names = [...bkSel];
+  const s = selectionSpace();
+  const ha = names.filter((n) => (bkData.archives.find((a) => a.name === n) || {}).client === "homeassistant").length;
+  if (!confirm(`${names.length} Archiv(e) endgültig löschen?\n\nFrei würden ${size(s.freed)}${s.missing ? " (mindestens)" : ""}.` +
+    (ha ? `\n${ha} davon sind Home-Assistant-Backups; sie verschwinden auch aus der Liste in Home Assistant.` : ""))) return;
+  try {
+    await api("archives/delete", "POST", { names, compact: $("#bk-compact").checked });
+    bkSel.clear();
+    show("overview");
+    load();
+  } catch (e) { alert(e.message); }
+});
 $("#bk-filter").addEventListener("change", (e) => { bkFilter = e.target.value; renderBackups(); });
 
 let dlArchive = null;

@@ -213,6 +213,48 @@ api POST downloads "$(jq -n --arg a "$target" '{archive:$a, format:"ha"}')" >/de
 [[ "$(http_status)" == "400" ]] || fail "HA-Format für Client-Archiv angenommen"
 pass "Backupliste nach Datum; Download als tar.gz, zip und 7z mit Passwort (AES)"
 
+# --- Belegung: exklusiv / gemeinsam, Auswahl löschen ----------------------------
+bc good sh -c 'mkdir -p /tmp/del && head -c 1M /dev/urandom >/tmp/del/shared && head -c 5M /dev/urandom >/tmp/del/a'
+bc good borg create "$R::del1" /tmp/del >/dev/null 2>&1 || fail "del1"
+bc good sh -c 'head -c 5M /dev/urandom >/tmp/del/a'
+bc good borg create "$R::del2" /tmp/del >/dev/null 2>&1 || fail "del2"
+settle
+api POST refresh '{}' >/dev/null
+for _ in $(seq 1 120); do
+    l="$(api GET archives)"
+    [[ "$(jq -r '.space.missing | length' <<<"$l")" == "0" && "$(jq -r '.space.archives | length' <<<"$l")" -ge 4 ]] && break
+    sleep 1
+done
+[[ "$(jq -r '.space.missing | length' <<<"$l")" == "0" ]] || fail "Belegung nicht berechnet: $(jq -c '.space | del(.groups)' <<<"$l")"
+read -r n2 n1 < <(jq -r '[.archives[] | select(.client=="seoka" and (.checkpoint|not))][0:2] | map(.name) | join(" ")' <<<"$l")
+ex2="$(jq -r --arg n "$n2" '.space.per_archive[$n].exclusive' <<<"$l")"
+sh2="$(jq -r --arg n "$n2" '.space.per_archive[$n].shared' <<<"$l")"
+dd2="$(docker exec "$srv" su-exec borg env BORG_BASE_DIR=/backup-disk/.borg-home BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes \
+    borg info --json --bypass-lock "/backup-disk/borg::$n2" | jq -r '.archives[0].stats.deduplicated_size')"
+(( ex2 > 5 * 1048576 && ex2 < 5 * 1048576 + 262144 )) || fail "exklusiv $n2: $ex2"
+(( sh2 >= 1048576 )) || fail "gemeinsam $n2: $sh2"
+(( ex2 - dd2 < 65536 && dd2 - ex2 < 65536 )) || fail "exklusiv $ex2 weicht von borg info ab ($dd2)"
+fr="$(jq -r --arg a "$n1" --arg b "$n2" '.space as $s | [$s.archives[$a], $s.archives[$b]] as $sel
+    | [$s.groups[] | select((.[0] - $sel) == []) | .[1]] | add' <<<"$l")"
+(( fr > 11 * 1048576 && fr < 11 * 1048576 + 524288 )) || fail "Auswahl gäbe $fr frei"
+st="$(api GET state)"
+[[ "$(jq -r '.repos.seoka.space.exclusive' <<<"$st")" -ge "$fr" ]] || fail "Client exklusiv: $(jq -c .repos.seoka.space <<<"$st")"
+[[ "$(jq -r '.server.buffer_used_gib == 0' <<<"$st")" == "true" ]] || fail "Puffer belegt: $(jq -c .server.buffer <<<"$st")"
+before="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
+id="$(api POST archives/delete "$(jq -n --arg a "$n1" --arg b "$n2" '{names:[$a,$b], compact:true}')" | jq -r .id)"
+[[ "$(wait_job "$id")" == "ok" ]] || fail "Löschen: $(job_message "$id")"
+after="$(docker exec "$srv" du -sb /backup-disk/borg | cut -f1)"
+[[ "$(arch)" != *"$n1"* && "$(arch)" != *"$n2"* ]] || fail "nicht gelöscht: $(arch)"
+(( before - after > fr - 262144 && before - after < fr + 2097152 )) || fail "frei geworden $((before - after)), erwartet $fr"
+api POST archives/delete '{"names":["gibtsnicht"]}' >/dev/null
+[[ "$(http_status)" == "400" ]] || fail "unbekanntes Archiv zum Löschen angenommen"
+for _ in $(seq 1 30); do
+    l="$(api GET archives)"
+    [[ "$(jq -r --arg a "$n1" '.space.archives | has($a)' <<<"$l")" == "false" ]] && break; sleep 1
+done
+[[ "$(jq -r --arg a "$n1" '.space.archives | has($a)' <<<"$l")" == "false" ]] || fail "Belegung nach Löschen nicht ausgetragen"
+pass "Belegung exklusiv/gemeinsam je Archiv und Client (= borg info), Auswahl gelöscht, Platz wie angezeigt frei"
+
 # --- Namensschema ändern ----------------------------------------------------
 api POST settings '{"archive_template":"bk_{clientname}_{now:YYYYMMDD-HHmmss}"}' >/dev/null
 [[ "$(http_status)" == "200" ]] || fail "Schema speichern"

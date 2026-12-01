@@ -9,6 +9,7 @@ import time
 import uuid
 
 from . import borgops, disks, downloads, haagent, mqtt, naming, repo, smart, sshd, store, supervisor, transfer, util, web
+from .usage import usage
 
 VERSION = os.environ.get("APP_VERSION", "dev")
 STATUS_INTERVAL = int(os.environ.get("STATUS_INTERVAL", "600"))
@@ -251,6 +252,36 @@ class App:
         self.refresh_status(force=True)
         return f"{n} Archiv(e) umbenannt"
 
+    def delete_archives(self, names, compact=False):
+        """Gewählte Archive löschen (aus der Oberfläche), auf Wunsch gleich compact."""
+        with self.maint_lock:
+            if not util.is_mounted() or not repo.exists():
+                raise RuntimeError("Platte oder Repo fehlt.")
+            with self.repo_turn():
+                have = {a["name"] for a in repo.archives(force=True, template=self.template(),
+                                                         clients=self.client_names())}
+                gone = [n for n in names if n in have]
+                util.log.info(f"Löschen aus der Oberfläche: {len(gone)} Archiv(e)")
+                for i in range(0, len(gone), 50):
+                    r = repo.write(["delete", repo.REPO, *gone[i:i + 50]], timeout=6 * 3600)
+                    if r.returncode != 0:
+                        repo.invalidate()
+                        raise RuntimeError(f"Löschen: {repo.short_error(r)}")
+                msg = f"{len(gone)} gelöscht"
+                if compact and gone:
+                    err = borgops.compact()
+                    if err == borgops.DEFERRED:
+                        msg += ", Platz wird bei der nächsten Wartung freigegeben (gerade laufen Sicherungen)"
+                    elif err:
+                        msg += f"; {err}"
+                    else:
+                        msg += ", Platz freigegeben"
+                elif gone:
+                    msg += ", Platz wird bei der nächsten Wartung freigegeben"
+            repo.invalidate()
+            self.refresh_status(force=True)
+            return msg
+
     def on_command(self, cmd):
         if cmd == "maintenance":
             self.start_job("maintenance", "Wartung", lambda: self.maintenance())
@@ -267,6 +298,7 @@ class App:
             usage = {"total": total, "free": free, "used": total - st.f_bfree * st.f_frsize}
         m = util.read_json(borgops.MAINT_FILE, {})
         sm = self.smart
+        buf = self._buffer_state()
         return {
             "mounted": util.is_mounted(),
             "disk_error": self.disk_error,
@@ -285,8 +317,23 @@ class App:
             "repo_size": self.repos.size,
             "repo_error": self.repo_error or self.repos.error,
             "archive_template": self.template(),
-            "buffer": self._buffer_state(),
+            "buffer": buf,
+            "buffer_used_gib": round(buf["used"] / 2**30, 2) if buf else None,
+            "space": self.usage_summary(),
         }
+
+    def usage_items(self):
+        return None if self.repos.error else list(self.repos.items)
+
+    def usage_summary(self, full=False):
+        try:
+            snap = usage.snapshot(self.repos.items)
+        except Exception as e:  # noqa: BLE001 - nur Anzeige
+            return {"error": str(e)}
+        if not full:
+            for k in ("groups", "per_archive", "archives"):
+                snap.pop(k, None)
+        return snap
 
     @staticmethod
     def _buffer_state():
@@ -310,6 +357,7 @@ class App:
             self.repos.refresh(force=force)
         except Exception as e:  # noqa: BLE001
             util.log.warning(f"Status: {e}")
+        usage.wake()
         try:
             self.ha_status = haagent.status()
         except Exception as e:  # noqa: BLE001
@@ -377,6 +425,8 @@ class App:
 
         self.resume_rename()
         threading.Thread(target=self.scheduler, daemon=True, name="scheduler").start()
+        threading.Thread(target=usage.worker, args=(self.usage_items, self.publish, self.stopping), daemon=True,
+                         name="usage").start()
         threading.Thread(target=transfer.worker, args=(self.publish, self.stopping), daemon=True,
                          name="transfer").start()
         self.stopping.wait()

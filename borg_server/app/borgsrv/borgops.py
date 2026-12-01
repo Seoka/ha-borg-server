@@ -7,6 +7,7 @@ import threading
 from collections import namedtuple
 
 from . import buffer, repo, store, transfer, util
+from .usage import usage
 
 MAINT_FILE = os.path.join(util.STATE_DIR, "maintenance.json")
 DEFERRED = "verschoben"
@@ -48,6 +49,10 @@ class Repos:
     def status(self):
         out = {}
         maint = util.read_json(MAINT_FILE, {}).get("repos", {})
+        try:
+            space = usage.snapshot(self.items)["per_client"]
+        except Exception:  # noqa: BLE001 - Anzeige ohne Belegung
+            space = {}
         active = repo.sessions()
         try:
             buffered = transfer.status()
@@ -74,6 +79,7 @@ class Repos:
                 "buffered": {"archives": len(pend_done), "checkpoints": len(pend_names) - len(pend_done),
                              "bytes": pend.get("bytes", 0), "names": sorted(pend_names)} if pend else None,
                 "transferring": buffered.get("transferring") == name,
+                "space": space.get(name),
             }
             if pend_done:
                 t, n = pend_done[-1]

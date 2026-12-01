@@ -98,6 +98,10 @@ class Mqtt:
         self._cfg("sensor", "borg_server_used_percent", {
             "name": "Belegt", "state_topic": st, "value_template": "{{ value_json.used_percent }}",
             "unit_of_measurement": "%", "state_class": "measurement", "icon": "mdi:chart-donut", "device": dev})
+        self._cfg("sensor", "borg_server_buffer_used", {
+            "name": "Puffer belegt", "state_topic": st, "value_template": "{{ value_json.buffer_used_gib }}",
+            "unit_of_measurement": "GiB", "device_class": "data_size", "state_class": "measurement",
+            "icon": "mdi:tray-full", "device": dev})
         self._cfg("binary_sensor", "borg_server_disk_mounted", {
             "name": "Platte eingehängt", "state_topic": st, "value_template": "{{ 'ON' if value_json.mounted else 'OFF' }}",
             "device_class": "connectivity",
@@ -141,6 +145,14 @@ class Mqtt:
         self._cfg("sensor", f"{uid}_size", {
             "name": "Größe letztes Backup", "state_topic": st, "value_template": "{{ value_json.size_gib }}",
             "unit_of_measurement": "GiB", "device_class": "data_size", "state_class": "measurement", "device": dev})
+        self._cfg("sensor", f"{uid}_exclusive", {
+            "name": "Exklusiv belegt", "state_topic": st, "value_template": "{{ value_json.exclusive_gib }}",
+            "unit_of_measurement": "GiB", "device_class": "data_size", "state_class": "measurement",
+            "icon": "mdi:database-lock", "device": dev})
+        self._cfg("sensor", f"{uid}_shared", {
+            "name": "Gemeinsam genutzt", "state_topic": st, "value_template": "{{ value_json.shared_gib }}",
+            "unit_of_measurement": "GiB", "device_class": "data_size", "state_class": "measurement",
+            "icon": "mdi:database-sync", "device": dev})
         self._cfg("sensor", f"{uid}_maintenance", {
             "name": "Wartung", "state_topic": st, "value_template": "{{ value_json.maintenance }}",
             "icon": "mdi:broom", "device": dev})
@@ -159,6 +171,7 @@ class Mqtt:
     def _remove_repo(self, name):
         uid = f"borg_{name.replace('-', '_')}"
         for comp, obj in (("sensor", "last_backup"), ("sensor", "archives"), ("sensor", "size"),
+                          ("sensor", "exclusive"), ("sensor", "shared"),
                           ("sensor", "maintenance"), ("binary_sensor", "overdue"), ("binary_sensor", "error"),
                           ("binary_sensor", "running")):
             self.c.publish(f"{PREFIX}/{comp}/{uid}_{obj}/config", "", retain=True)
@@ -173,10 +186,13 @@ class Mqtt:
         self.c.publish(f"{BASE}/state", json.dumps(server_state), retain=True)
         for name, r in repos.items():
             m = r.get("maintenance") or {}
+            sp = r.get("space")
             self.c.publish(f"{BASE}/repo/{name}", json.dumps({
                 "last_backup": r.get("last_backup"),
                 "archives": r.get("archives", 0),
                 "size_gib": round((r.get("size") or 0) / 2**30, 2),
+                "exclusive_gib": round(sp["exclusive"] / 2**30, 2) if sp else None,
+                "shared_gib": round(sp["shared"] / 2**30, 2) if sp else None,
                 "maintenance": m.get("state", "unbekannt"),
                 "overdue": bool(r.get("overdue")),
                 "running": (r.get("active") or {}).get("state") == "sichert",

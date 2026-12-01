@@ -5,6 +5,7 @@ auch dann möglich, wenn gerade ein Client schreibt.
 Aufruf: python3 -m borgsrv.repoinfo REPO  ->  JSON auf stdout
 """
 
+import hashlib
 import json
 import sys
 
@@ -34,6 +35,8 @@ def archives(path):
                     "nfiles": a.get("nfiles"),
                     "comment": _s(a.get("comment", "")),
                     "hostname": _s(a.get("hostname", "")),
+                    # Inhalt (Liste der Metadaten-Chunks): bleibt beim Umbenennen gleich, die Archiv-ID nicht
+                    "content": hashlib.sha256(b"".join(a.get("items", []))).hexdigest(),
                 })
             except Exception as ex:  # noqa: BLE001 - ein kaputtes Archiv nicht die Liste verderben lassen
                 e["error"] = str(ex)
