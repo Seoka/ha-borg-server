@@ -17,6 +17,11 @@ Ein Wächter vor `borg serve` sorgt dafür, dass ein Client
   SHA-256-ID geprüft, vorhandene Daten werden nie überschrieben),
 - keine Shell bekommt.
 
+Clients halten das Repo dabei **nicht gesperrt**: Sie schreiben neue Daten
+zuerst in einen **Puffer** auf derselben Platte und das Repo bekommt sie,
+sobald es frei ist (siehe [Puffer](#puffer)). So können mehrere Clients und
+Home Assistant gleichzeitig sichern.
+
 Jedes Archiv heißt nach einem festen Schema, Standard
 `{clientname}-{now:YYYY-MM-DD-HH-mm-ss}` (Startzeit des Backups, Ortszeit),
 egal welchen Namen der Client angibt.
@@ -38,14 +43,17 @@ Der **Schutzmodus** kann an bleiben.
 
 ### Übersicht
 
-- Platte: eingehängt, Belegung, Größe des Repos, SMART-Zustand,
-  Temperatur, letzte Wartung.
-- Home Assistant: Anzahl Backups, letztes Backup, Warteschlange.
-- Je Client: Zustand (**sichert** blinkt blau, solange ein Backup läuft,
-  mit übertragener Menge; „wartet auf Repo“, wenn gerade ein anderer
-  schreibt), **letztes Backup**, Anzahl Archive (und unvollständige),
-  Größe des letzten Backups, letztes Aufräumen, ob das Backup
-  **überfällig** ist.
+- Platte: eingehängt, Belegung, Größe des Repos, Belegung des Puffers,
+  SMART-Zustand, Temperatur, letzte Wartung.
+- Home Assistant: Anzahl Backups, letztes Backup, wie viele noch
+  **gepuffert** sind.
+- Je Client: Zustand, **letztes Backup**, Anzahl Archive (unvollständige und
+  noch gepufferte extra), Größe des letzten Backups, letztes Aufräumen, ob
+  das Backup **überfällig** ist.
+- Zustände (Client und Home Assistant): **sichert** (blinkt blau: es wird
+  geschrieben oder gerade vom Puffer ins Repo übertragen), **gepuffert**
+  (fertig, liegt im Puffer, Übertragung folgt), **wartet** (Puffer voll,
+  oder eine zweite Sitzung desselben Clients), ok, überfällig, Fehler.
 - Buttons „Wartung jetzt“ (prune je Client, compact, am Prüftag check) und
   „Prüfung jetzt“; je Client „Aufräumen“.
 
@@ -175,9 +183,8 @@ Home Assistant die Integration **Borg Server** aus diesem Repository:
 
 So läuft ein Backup:
 
-- HA lädt das Backup hoch; die App legt es sofort in eine **Warteschlange**
-  auf der Platte, damit HA nicht warten muss, falls gerade ein Client
-  sichert.
+- HA lädt das Backup hoch; die App legt es sofort in den **Puffer**, damit
+  HA nicht warten muss. Bis es im Repo ist, zeigt die Übersicht „gepuffert“.
 - Sobald das Repo frei ist, **entpackt** die App das Backup (äußeres tar und
   alle inneren `.tar.gz`) und speichert den Dateibaum als Archiv
   `homeassistant-…` im gemeinsamen Repo. Erst entpackt kann Borg
@@ -195,6 +202,32 @@ Die Schnittstelle (Port 8775) ist nur im internen Netz von Home Assistant
 erreichbar und verlangt ein Token, das die App selbst erzeugt und über die
 Supervisor-Erkennung übergibt. Falls die Erkennung nicht greift: Übersicht →
 Home Assistant → „Von Hand einrichten“ zeigt Host, Port und Token.
+
+## Puffer
+
+Auf der Platte reserviert die App einmalig eine Datei fester Größe am Stück
+(`.borgsrv/puffer.bin`, 20 GiB, auf kleinen Platten höchstens ein Fünftel
+des freien Platzes). Sie wird nie größer und nie freigegeben, so entstehen
+zwischen den Daten des Repos keine Lücken.
+
+- **Clients**: Der Wächter liest das Repo ohne Sperre und schreibt neue
+  Daten in einen eigenen Bereich des Puffers. Was der Client festschreibt
+  (Checkpoints, Ende des Backups), ist dort sicher und übersteht auch einen
+  Neustart. Für den Client ist das Backup damit fertig; er sieht es sofort in
+  `borg list`.
+- **Home Assistant**: Hochgeladene Backups liegen bis zur Übernahme ebenfalls
+  im Puffer.
+- **Übertragung**: Sobald ein Client nicht mehr sichert und das Repo frei
+  ist, kopiert die App seine neuen Daten ins Repo und trägt die Archive ein.
+  Das ist kurz, weil nur Neues kopiert wird.
+- **Puffer voll**: Der Client darf weiter lesen, steht aber auf „wartet“,
+  bis er das Repo für sich hat. Dann wird zuerst sein Puffer übertragen,
+  den Rest schreibt er direkt ins Repo (wie bis 0.4.x). Andere Clients
+  sichern so lange weiter in den Puffer.
+- Je Client läuft höchstens eine Sitzung; eine zweite wartet.
+- `compact` (gibt Platz frei, löscht dabei Teile des Repos) läuft nur, wenn
+  kein Client gerade liest; nach 6 Stunden Warten wird es auf die nächste
+  Wartung verschoben.
 
 ## Umstieg von 0.4.6 und älter
 
@@ -219,9 +252,12 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
   Umstecken die App neu starten.
 - Clients und Einstellungen liegen im Datenordner der App und sind in
   ihren Home-Assistant-Backups enthalten.
-- Ein Repo, ein Schreiber: Während ein Client sichert, warten andere
-  Clients, die Wartung und die Übernahme von HA-Backups. Lesen
-  (Liste, Downloads) geht trotzdem.
+- Ins Repo selbst schreibt immer nur einer (Übertragung aus dem Puffer,
+  Wartung, ein Client mit vollem Puffer). Clients und Home Assistant merken
+  davon nichts, solange der Puffer reicht.
+- Was zwei Clients gleichzeitig sichern, liegt bis zur Übertragung doppelt
+  im Puffer; im Repo wird es dedupliziert.
+- Gepufferte Archive lassen sich erst nach der Übertragung herunterladen.
 - Wer Zugriff auf die Platte selbst hat, kann alles lesen (unverschlüsselt).
 - Der Wächter arbeitet mit Borg 1.4 und unverschlüsselten Repos; bei einem
   Borg-Update in der App prüfen die Tests, ob er noch passt.

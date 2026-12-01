@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 
-from . import borgops, disks, downloads, haagent, mqtt, repo, smart, sshd, store, supervisor, util, web
+from . import borgops, disks, downloads, haagent, mqtt, repo, smart, sshd, store, supervisor, transfer, util, web
 
 VERSION = os.environ.get("APP_VERSION", "dev")
 STATUS_INTERVAL = int(os.environ.get("STATUS_INTERVAL", "600"))
@@ -80,13 +80,15 @@ class App:
                     holders = repo.clear_stale_locks()
                     if holders:
                         util.log.warning(f"Repo: verwaiste Sperre eines abgebrochenen Laufs aufgehoben ({', '.join(holders)}).")
+            transfer.prepare()
         except Exception as e:  # noqa: BLE001 - in der Oberfläche zeigen
             self.repo_error = str(e)
             util.log.warning(f"Repo: {e}")
 
     def apply_clients(self):
         """authorized_keys schreiben; sshd nur mit eingehängter Platte und Repo."""
-        repo.write_serve_config(self.template(), self.client_names())
+        buf = transfer.config() if util.is_mounted() and transfer.get().ready() else None
+        repo.write_serve_config(self.template(), self.client_names(), buf)
         mounted = util.is_mounted() and repo.exists()
         store.write_authorized_keys(self.store.clients(), mounted)
         if mounted and not self.sshd.running:
@@ -152,6 +154,7 @@ class App:
         with self.maint_lock:
             if not util.is_mounted() or not repo.exists():
                 raise RuntimeError("Platte oder Repo fehlt.")
+            transfer.drain(self.publish, timeout=600)   # Gepuffertes zuerst ins Repo, damit prune alles sieht
             settings = self.store.settings()
             clients = [c for c in self.store.clients() if names is None or c["name"] in names]
             results, problems, steps = [], [], []
@@ -183,6 +186,8 @@ class App:
             return f"Fehler bei: {', '.join(bad)}" if bad else "ok"
 
     def rename_archives(self, old_template):
+        if not transfer.drain(self.publish):
+            util.log.warning("Umbenennen: es sind noch Stände im Puffer (Sitzungen laufen); diese behalten ihren Namen.")
         with repo.write_lock:
             n = repo.rename_all(self.template(), old_template=old_template, clients=self.client_names())
         self.refresh_status(force=True)
@@ -222,7 +227,18 @@ class App:
             "repo_size": self.repos.size,
             "repo_error": self.repo_error or self.repos.error,
             "archive_template": self.template(),
+            "buffer": self._buffer_state(),
         }
+
+    @staticmethod
+    def _buffer_state():
+        try:
+            if util.is_mounted() and transfer.get().ready():
+                st = transfer.status()
+                return {"size": st["size"], "used": st["used"]}
+        except Exception:  # noqa: BLE001 - nur Anzeige
+            pass
+        return None
 
     def publish(self):
         if self.mqtt:
@@ -264,6 +280,7 @@ class App:
             if cur != active:
                 if set(active) - set(cur):
                     next_status = 0
+                    transfer.wake()     # Sitzung zu Ende: Puffer gleich übertragen
                 active = cur
                 self.publish()
             if now >= next_status:
@@ -301,6 +318,8 @@ class App:
             util.log.info("Kein MQTT-Broker verfügbar, Geräte in Home Assistant werden nicht angelegt.")
 
         threading.Thread(target=self.scheduler, daemon=True, name="scheduler").start()
+        threading.Thread(target=transfer.worker, args=(self.publish, self.stopping), daemon=True,
+                         name="transfer").start()
         self.stopping.wait()
         self.shutdown()
 
