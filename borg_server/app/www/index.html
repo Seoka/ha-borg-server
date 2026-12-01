@@ -41,6 +41,15 @@
       <div class="row"><h2>Alle Backups</h2>
         <label class="inline">Client <select id="bk-filter"><option value="">alle</option></select></label></div>
       <p class="muted" id="bk-info"></p>
+      <div class="selbar hidden" id="bk-sel">
+        <div id="bk-sel-text"></div>
+        <label class="inline"><input type="checkbox" id="bk-compact" checked> Platz gleich freigeben (compact)</label>
+        <div class="actions">
+          <button class="small danger" id="btn-bk-delete">Gewählte löschen</button>
+          <button class="small ghost" id="btn-bk-none">Auswahl aufheben</button>
+        </div>
+      </div>
+      <div class="actions"><button class="small ghost" id="btn-bk-all">Alle angezeigten wählen</button></div>
       <div id="bk-list"><div class="muted">Lade …</div></div>
     </div>
 

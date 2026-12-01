@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.4
+
+- **Belegung**: je Archiv und je Client (auch Home Assistant), wie viel
+  exklusiv belegt ist und wie viel gemeinsam mit anderen genutzt wird.
+- **Auswahl in der Backupliste**: mehrere Archive markieren, die App zeigt,
+  wie viel Platz ihr Löschen freigäbe; „Gewählte löschen“ löscht sie (auf
+  Wunsch gleich mit compact).
+- MQTT: neue Sensoren „Puffer belegt“ sowie je Client „Exklusiv belegt“ und
+  „Gemeinsam genutzt“.
+
 ## 0.5.3
 
 - Zustände klarer getrennt: „sichert“ nur, solange Client oder Home Assistant

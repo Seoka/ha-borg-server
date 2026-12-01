@@ -210,7 +210,22 @@ def route(app, method, path, body, query=None):
     if parts == ["archives"] and method == "GET":
         app.repos.refresh()
         return {"archives": archive_list(app), "clients": [c["name"] for c in app.store.clients()]
-                + [haagent.CLIENT]}
+                + [haagent.CLIENT], "space": app.usage_summary(full=True)}
+
+    if parts == ["archives", "delete"] and method == "POST":
+        names = body.get("names")
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+            raise ApiError(400, "Keine Archive gewählt.")
+        have = {a["name"] for a in app.repos.items}
+        unknown = [n for n in names if n not in have]
+        if unknown:
+            raise ApiError(400, f"Nicht (mehr) im Repo: {', '.join(unknown[:5])}")
+        if any(j.kind == "delete" and j.state == "läuft" for j in app.jobs.values()):
+            raise ApiError(409, "Es wird gerade schon gelöscht.")
+        n = len(names)
+        job = app.start_job("delete", f"{n} Archiv(e) löschen",
+                            lambda: app.delete_archives(names, compact=bool(body.get("compact"))))
+        return job.view()
 
     if parts == ["downloads"] and method == "POST":
         try:

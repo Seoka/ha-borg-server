@@ -48,8 +48,9 @@ Der **Schutzmodus** kann an bleiben.
 - Home Assistant: Anzahl Backups, letztes Backup, wie viele noch
   **gepuffert** sind.
 - Je Client: Zustand, **letztes Backup**, Anzahl Archive (unvollständige und
-  noch gepufferte extra), Größe des letzten Backups, letztes Aufräumen, ob
-  das Backup **überfällig** ist.
+  noch gepufferte extra), Größe des letzten Backups, **exklusiv belegt** und
+  **gemeinsam genutzt** (siehe Belegung), letztes Aufräumen, ob das Backup
+  **überfällig** ist. Für Home Assistant dasselbe.
 - Zustände (Client und Home Assistant), in dieser Reihenfolge:
   **sichert** (blinkt blau: der Client bzw. Home Assistant lädt hoch),
   **gepuffert** (fertig hochgeladen, liegt im Puffer und wartet aufs Repo),
@@ -73,6 +74,26 @@ gefiltert. Jedes Archiv lässt sich herunterladen:
 Vorbereitete Dateien bleiben 24 Stunden bzw. bis zum Neustart der App
 liegen. Für zip und 7z braucht die App vorübergehend etwa doppelt so viel
 freien Platz wie das Backup groß ist.
+
+#### Belegung und Löschen
+
+Je Archiv steht, wie viel es **exklusiv** belegt (nur dieses Archiv nutzt
+diese Daten) und wie viel es mit anderen Archiven **gemeinsam** nutzt.
+Größen sind gespeicherte (komprimierte, deduplizierte) Daten.
+
+Archive lassen sich per Haken auswählen (auch „Alle angezeigten wählen“,
+zusammen mit dem Client-Filter). Für die Auswahl steht dann, wie viel Platz
+das Löschen freigäbe (alles, was nur von den gewählten Archiven genutzt
+wird) und wie viel davon bleibt, weil andere Archive es mitnutzen.
+„Gewählte löschen“ löscht nach einer Rückfrage; mit „Platz gleich
+freigeben“ läuft danach compact, sonst wird der Platz bei der nächsten
+Wartung frei (ebenso, wenn gerade Sicherungen laufen). Gelöschte
+Home-Assistant-Backups verschwinden auch aus der Liste in Home Assistant.
+
+Die App liest dafür jedes Archiv einmal (nur Metadaten, mit niedriger
+Priorität) und schreibt das Ergebnis fort; nach dem Update oder bei vielen
+neuen Archiven steht eine Weile „noch nicht ausgewertet“. Umbenennen löst
+kein neues Lesen aus.
 
 ### Clients
 
@@ -160,10 +181,11 @@ der Wartung, optional vollständig (`--verify-data`, liest alles).
 
 Mit einem MQTT-Broker (z. B. Mosquitto) legt die App per Discovery Geräte an:
 
-- **Borg Server**: freier Platz, Belegung, Platte eingehängt, SMART,
+- **Borg Server**: freier Platz, Belegung, **Puffer belegt**, Platte eingehängt, SMART,
   Plattentemperatur, Plattenproblem, letzte Wartung, Buttons „Wartung
   starten“ und „Prüfung starten“.
-- **Borg &lt;client&gt;** je Client: letztes Backup, Archive, Größe, Wartung,
+- **Borg &lt;client&gt;** je Client: letztes Backup, Archive, Größe, **exklusiv
+  belegt**, **gemeinsam genutzt**, Wartung,
   **Backup überfällig**, Repo-Fehler.
 
 Beispiel-Automation: Benachrichtigen, wenn `binary_sensor.borg_seoka_overdue`
