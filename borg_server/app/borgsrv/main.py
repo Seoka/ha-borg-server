@@ -119,11 +119,13 @@ class App:
             self.sshd.stop()
             store.write_authorized_keys([], False)
             self._stop_borg()
+            usage.close(pause=True)
             if util.is_mounted():
                 disks.umount()
             try:
                 disks.format_disk(self.disk_value, unchecked, filesystem, label)
             finally:
+                usage.resume()
                 self.mount()
                 self.prepare_repo()
                 self.apply_clients()
@@ -436,6 +438,7 @@ class App:
         util.log.info("Stoppe ...")
         self.sshd.stop()
         self._stop_borg()
+        usage.close(pause=True)
         if self.mqtt:
             self.mqtt.stop()
         try:

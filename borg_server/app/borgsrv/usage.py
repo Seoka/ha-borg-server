@@ -85,6 +85,23 @@ class Usage:
         self.state = {"scanning": None, "pending": 0, "error": None}
         self.failed = {}    # Inhalt -> Archiv-ID, deren Lesen fehlschlug (erst nach Änderung neu versuchen)
         self.wake_event = threading.Event()
+        self.paused = False
+        self.proc = None
+
+    def close(self, pause=False):
+        """Datenbank schließen (vor dem Aushängen der Platte); pause: bis resume() nicht neu öffnen."""
+        self.paused = self.paused or pause
+        p = self.proc
+        if p is not None and p.poll() is None:
+            p.kill()        # laufendes Lesen abbrechen (hält sonst die Platte und die Datenbank)
+        with self.dblock:
+            if self.db is not None:
+                self.db.close()
+                self.db = self.db_path = None
+
+    def resume(self):
+        self.paused = False
+        self.wake()
 
     def wake(self):
         self.wake_event.set()
@@ -151,6 +168,8 @@ class Usage:
     def add(self, content, records):
         """Ein Archiv eintragen. records: (8-Byte-ID, csize) je Chunk-Verweis."""
         with self.dblock:
+            if self.db is None:
+                raise RuntimeError("Datenbank geschlossen")
             g, by = self._work()
             changed = set()
             db = self.db
@@ -191,6 +210,8 @@ class Usage:
     def remove(self, aid):
         """Ein gelöschtes Archiv austragen: seine Chunks wandern in die Gruppe ohne es (oder sind frei)."""
         with self.dblock:
+            if self.db is None:
+                raise RuntimeError("Datenbank geschlossen")
             g, by = self._work()
             changed = set()
             db = self.db
@@ -225,6 +246,7 @@ class Usage:
             p = subprocess.Popen(["ionice", "-c3", "nice", "-n", "19", "su-exec", util.BORG_USER,
                                   "python3", "-m", "borgsrv.usage", repo.REPO, a["id"]],
                                  stdout=subprocess.PIPE, stderr=err, env=env)
+            self.proc = p
             try:
                 first = p.stdout.readline().strip().decode()
                 if first and first != a["content"]:
@@ -250,15 +272,17 @@ class Usage:
                     lines = [x for x in err.read().decode(errors="replace").splitlines() if x.strip()]
                     raise RuntimeError(lines[-1][:300] if lines else "Lesen fehlgeschlagen")
             finally:
+                self.proc = None
                 if p.poll() is None:
                     p.kill()
                     p.wait()
 
     def sync(self, items, on_change=None, stop=None):
         """Mit der Archivliste abgleichen: Gelöschtes austragen, Neues lesen (ältestes zuerst)."""
-        if not util.is_mounted() or not repo.exists() or items is None:
+        if self.paused or not util.is_mounted() or not repo.exists() or items is None:
             return
-        self._open()
+        with self.dblock:
+            self._open()
         want = {}
         for a in items:
             if a.get("content") and a.get("id"):
@@ -274,7 +298,7 @@ class Usage:
         if known.keys() - want.keys() and on_change:
             on_change()
         for a in todo:
-            if stop is not None and stop.is_set():
+            if (stop is not None and stop.is_set()) or self.paused:
                 break
             self.state["scanning"] = a["name"]
             if on_change:
@@ -284,6 +308,8 @@ class Usage:
                     self._read(a)
                 self.state["error"] = None
             except Exception as e:  # noqa: BLE001 - beim nächsten geänderten Stand erneut
+                if self.paused:
+                    break
                 self.failed[a["content"]] = a["id"]
                 self.state["error"] = f"{a['name']}: {e}"
                 util.log.warning(f"Belegung {a['name']}: {e}")
