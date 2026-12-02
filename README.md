@@ -26,11 +26,17 @@ Benutzerdefinierte Repositories → dieses Repository, Typ **Integration** →
 
 ```sh
 tests/build.sh              # Image bauen (optional: Pfad zu zusätzlichem CA-Bundle)
+tests/unit.sh               # Unit-Tests (pytest im Testimage, echtes borg), Abdeckung mindestens 85 %
 sudo tests/integration.sh   # End-to-End: API, borg über SSH, Wartung, MQTT (Mosquitto)
 sudo tests/format.sh        # Löschen/Formatieren aus der Konfiguration
 sudo tests/protected.sh     # Schutzmodus: nichts löschen, wenn Partitionen nicht lesbar
 sudo tests/ha_e2e.sh        # echtes Home Assistant: Erkennung, Backup in Borg, Download, Löschen
 ```
+
+Die Unit-Tests (`tests/unit/`) laufen im Testimage mit derselben Python-
+und Borg-Fassung wie die App und messen die Abdeckung von
+`borg_server/app/borgsrv` einschließlich der Unterprozesse (Wächter,
+Übertragung, Archivliste, Belegung). Die CI bricht unter 85 % ab.
 
 Der Integrationstest prüft unter anderem: Übernahme alter Repos,
 `borg create` über SSH mit echten Clients, Sichtbarkeit nur eigener

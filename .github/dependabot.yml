@@ -1,0 +1,15 @@
+# Meldet neue Fassungen von Fremdcode als Pull Request (die CI testet sie wie jede Änderung).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /borg_server
+    schedule:
+      interval: weekly
+  - package-ecosystem: pip
+    directory: /borg_server
+    schedule:
+      interval: weekly

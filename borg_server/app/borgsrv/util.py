@@ -61,6 +61,15 @@ def borg(args, passphrase=None, timeout=None):
     return run(["su-exec", BORG_USER, "borg", *args], timeout=timeout, env=borg_env(passphrase))
 
 
+def borg_ro(args):
+    """Lesender borg-Befehl ohne Sperre über die schreibgeschützte Lesesicht (borgsrv.borgro)."""
+    return ["su-exec", BORG_USER, "python3", "-m", "borgsrv.borgro", *args]
+
+
+def borg_ro_env():
+    return {**os.environ, **borg_env(), "PYTHONPATH": APP_DIR}
+
+
 def read_json(path, default):
     try:
         with open(path, encoding="utf-8") as f:

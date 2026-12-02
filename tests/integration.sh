@@ -37,7 +37,7 @@ docker run --rm --privileged -v /dev:/dev --entrypoint sh "$TAG" -c "
     && umount /backup-disk" >/dev/null 2>&1 || fail "altes Repo anlegen"
 
 docker network create "$net" >/dev/null
-docker run -d --name "$mq" --network "$net" eclipse-mosquitto:2 \
+docker run -d --name "$mq" --network "$net" eclipse-mosquitto:2.1.4-alpine \
     sh -c 'printf "listener 1883\nallow_anonymous true\n" > /tmp/m.conf && exec mosquitto -c /tmp/m.conf' >/dev/null
 
 opts="$(jq -n --arg d "$loop" '{disk: $d, hdd_idle_minutes: 0, maintenance_time: "05:00"}')"

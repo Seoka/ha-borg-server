@@ -107,9 +107,8 @@ def _build(it, a, password):
             os.makedirs(tmp, exist_ok=True)
             os.chown(tmp, *repo.borg_ids())
             with repo.gate.read():
-                r = subprocess.run(["su-exec", util.BORG_USER, "borg", "extract", "--bypass-lock",
-                                    f"{repo.REPO}::{a['name']}"], cwd=tmp, capture_output=True, text=True,
-                                   env={**os.environ, **util.borg_env()}, timeout=48 * 3600)
+                r = subprocess.run(util.borg_ro(["extract", f"{repo.REPO}::{a['name']}"]), cwd=tmp,
+                                   capture_output=True, text=True, env=util.borg_ro_env(), timeout=48 * 3600)
             if r.returncode not in (0, 1):
                 raise DownloadError(f"Entpacken: {(r.stderr or r.stdout).strip()[-300:]}")
             cmd = [SEVENZIP, "a", "-bd", "-y", "-snl", f"-t{it['fmt']}", out, "."]
@@ -133,9 +132,8 @@ def _build(it, a, password):
 def stream_targz(archive, wfile):
     """tar.gz direkt aus dem Repo streamen."""
     with repo.gate.read():
-        borg = subprocess.Popen(["su-exec", util.BORG_USER, "borg", "export-tar", "--bypass-lock",
-                                 f"{repo.REPO}::{archive}", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                env={**os.environ, **util.borg_env()})
+        borg = subprocess.Popen(util.borg_ro(["export-tar", f"{repo.REPO}::{archive}", "-"]),
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=util.borg_ro_env())
         gz = subprocess.Popen(["gzip", "-c", "-6"], stdin=borg.stdout, stdout=subprocess.PIPE)
         borg.stdout.close()
         try:

@@ -3,6 +3,7 @@
 /data gehört der App und ist in ihren Home-Assistant-Backups enthalten.
 """
 
+import functools
 import os
 import re
 import subprocess
@@ -68,7 +69,9 @@ def _key_ok(key):
         return subprocess.run(["ssh-keygen", "-l", "-f", f.name], capture_output=True).returncode == 0
 
 
+@functools.lru_cache(maxsize=256)
 def fingerprint(key):
+    """SHA256-Fingerabdruck (zwischengespeichert: die Oberfläche fragt ihn bei jedem Statusabruf ab)."""
     with tempfile.NamedTemporaryFile("w", suffix=".pub") as f:
         f.write(key + "\n")
         f.flush()

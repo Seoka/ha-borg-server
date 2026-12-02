@@ -1,11 +1,11 @@
 # Bewusst ohne HA-Base-Image: schlankes Alpine. Dienst in Python (Standardbibliothek, paho-mqtt,
 # borg selbst für den Serve-Wächter), Platten-Schritte in scripts/disk.sh.
-FROM alpine:3.24
+FROM alpine:3.24.4
 
 RUN apk add --no-cache \
         7zip \
         bash \
-        borgbackup \
+        'borgbackup~1.4' \
         coreutils \
         curl \
         btrfs-progs \
@@ -16,7 +16,7 @@ RUN apk add --no-cache \
         openssh-keygen \
         openssh-server \
         procps \
-        py3-paho-mqtt \
+        py3-pip \
         python3 \
         sgdisk \
         smartmontools \
@@ -28,7 +28,14 @@ RUN apk add --no-cache \
     # Konto entsperren (sonst lehnt sshd ohne PAM den Login ab), aber ohne Passwort
     && sed -i -E 's/^borg:!*:/borg:*:/' /etc/shadow \
     && mkdir -p /etc/ssh/authorized_keys /etc/borgsrv /backup-disk \
-    && rm -f /etc/ssh/ssh_host_*
+    && rm -f /etc/ssh/ssh_host_* \
+    # serve.py, merge.py und usage.py nutzen borg-Interna: nur die geprüfte Reihe 1.4 zulassen
+    && python3 -c "import borg, sys; sys.exit(0 if borg.__version__.startswith('1.4.') else 'borg ' + borg.__version__ + ' ist nicht getestet')"
+
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --break-system-packages --root-user-action=ignore -r /tmp/requirements.txt \
+    && apk del --no-cache py3-pip \
+    && rm /tmp/requirements.txt
 
 ARG BUILD_VERSION=dev
 ENV APP_VERSION=${BUILD_VERSION} PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
