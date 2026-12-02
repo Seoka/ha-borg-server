@@ -21,7 +21,7 @@ KEEP_SECONDS = 24 * 3600
 SEVENZIP = next((p for p in ("/usr/bin/7zz", "/usr/bin/7z") if os.path.exists(p)), "7z")
 
 _lock = threading.Lock()
-_items = {}   # token -> dict(archive, fmt, state, path, filename, message, expires)
+_items = {}
 
 
 class DownloadError(Exception):
@@ -89,17 +89,12 @@ def start(archive, fmt, password, archives):
     return view(tok)
 
 
-def _free():
-    st = os.statvfs(util.MOUNT_POINT)
-    return st.f_bavail * st.f_frsize
-
-
 def _build(it, a, password):
     tmp = os.path.join(repo.workdir("tmp"), f"dl-{it['token'][:10]}")
     out = os.path.join(_dir(), f"{it['token'][:10]}-{it['filename']}")
     try:
         need = (a.get("size") or 0) * (1 if it["fmt"] == "ha" else 2)
-        if need and need > _free():
+        if need and need > util.free_bytes():
             raise DownloadError(f"Zu wenig Platz auf der Platte (brauche etwa {need / 2**30:.1f} GiB).")
         if it["fmt"] == "ha":
             bid = haagent.decode_comment(a.get("comment"))["meta"]["backup_id"]
@@ -121,7 +116,7 @@ def _build(it, a, password):
                 raise DownloadError(f"{it['fmt']} packen: {(r.stderr or r.stdout).strip()[-300:]}")
         it.update(state="bereit", path=out, size=os.path.getsize(out))
         util.log.info(f"Download {it['filename']} bereit ({it['size'] / 2**20:.0f} MiB).")
-    except Exception as e:  # noqa: BLE001 - in der Oberfläche zeigen
+    except Exception as e:
         it.update(state="fehler", message=str(e))
         util.log.warning(f"Download {it['filename']}: {e}")
         if os.path.exists(out):

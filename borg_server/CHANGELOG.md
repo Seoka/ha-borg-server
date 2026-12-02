@@ -2,7 +2,14 @@
 
 ## Unveröffentlicht
 
-- README und Doku: Claude (Anthropic) als Entwickler genannt; PRs werden als Merge-Commit zusammengeführt, damit Claude in `git blame` sichtbar bleibt; `.mailmap` zeigt ältere Claude-Commits als „Seoka (Claude)“.
+- Code aufgeräumt, ohne geänderten Ablauf: sprechende Namen statt
+  Kommentaren, lange Funktionen zerlegt (Wächter, HA-Speicherort, Wartung,
+  Einstellungen, Namensschema), doppelte Logik zusammengeführt (Löschen in
+  Paketen, „schreibt ein Client direkt?“, freier Platz, flock-Warten,
+  Checkpoint-Erkennung). Docstrings nur noch an öffentlichen Funktionen.
+- README und Doku: Claude (Anthropic) als Entwickler genannt. Alle Commits
+  laufen als „Seoka (Claude)“ (Historie umgeschrieben, Inhalte unverändert);
+  PRs werden als Merge-Commit zusammengeführt, damit das in `git blame` bleibt.
 
 ## 0.5.7
 

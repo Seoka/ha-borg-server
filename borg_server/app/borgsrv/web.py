@@ -88,10 +88,9 @@ class Handler(BaseHTTPRequestHandler):
     app = None
     server_version = "BorgServer"
 
-    def log_message(self, fmt, *args):  # Zugriffe nicht ins App-Log
-        pass
+    def log_message(self, fmt, *args):
+        """Zugriffe nicht ins App-Log schreiben."""
 
-    # Hilfen --------------------------------------------------------------
     def _allowed(self):
         return util.TEST_MODE or self.client_address[0] == INGRESS_PROXY
 
@@ -137,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(e.status, {"error": str(e)})
         except store.ValidationError as e:
             return self._send(400, {"error": str(e)})
-        except Exception as e:  # noqa: BLE001 - Fehler in die Oberfläche geben
+        except Exception as e:
             util.log.warning(f"API {method} {path}: {e}")
             return self._send(500, {"error": str(e)})
 
@@ -290,7 +289,7 @@ def route(app, method, path, body, query=None):
                 app.start_job("rename", "Archive umbenennen", lambda: app.rename_archives(old))
             if store.mqtt_config(s) != old_mqtt:
                 app.restart_mqtt()
-            transfer.wake()     # geänderte Puffergröße bald anwenden
+            transfer.wake()
             return store.public_settings(s)
 
     if parts and parts[0] == "clients":

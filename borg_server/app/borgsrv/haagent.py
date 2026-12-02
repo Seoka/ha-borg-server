@@ -51,7 +51,7 @@ TAR_EXTS = (".tar.gz", ".tgz", ".tar")
 _cfg = {"template": lambda: naming.DEFAULT_TEMPLATE, "on_change": lambda: None, "clients": lambda: None,
         "lan": lambda: (False, [])}
 _busy = {"importing": None}
-_uploads = {}       # laufende Uploads von Home Assistant: id -> {since, bytes, size}
+_uploads = {}
 _wake = threading.Event()
 _state_lock = threading.Lock()
 
@@ -108,7 +108,6 @@ def _need_disk():
         raise AgentError(503, "Backup-Platte nicht eingehängt.")
 
 
-# Warteschlange und Löschliste ----------------------------------------------------
 
 def spool_dir():
     return repo.workdir("ha-spool")
@@ -162,9 +161,7 @@ class _Source:
         if self.blob:
             transfer.get().remove_unit(self.blob["uid"])
         else:
-            for ext in ("tar", "json"):
-                if os.path.exists(_spool(self.backup_id, ext)):
-                    os.unlink(_spool(self.backup_id, ext))
+            _remove_legacy_spool_files(self.backup_id)
 
 
 def _deletions_file():
@@ -179,7 +176,19 @@ def _set_deletions(names):
     util.write_json(_deletions_file(), sorted(set(names)))
 
 
-# Archive im Repo -----------------------------------------------------------------
+def _mark_for_deletion(archive_name):
+    _set_deletions(_deletions() + [archive_name])
+
+
+def _remove_legacy_spool_files(backup_id):
+    removed = False
+    for ext in ("tar", "json"):
+        if os.path.exists(_spool(backup_id, ext)):
+            os.unlink(_spool(backup_id, ext))
+            removed = True
+    return removed
+
+
 
 def decode_comment(comment):
     if not comment or not comment.startswith(COMMENT_PREFIX):
@@ -223,19 +232,15 @@ def get_backup(backup_id):
 def delete_backup(backup_id):
     check_id(backup_id)
     _need_disk()
-    found = False
     with _state_lock:
-        for ext in ("tar", "json"):
-            if os.path.exists(_spool(backup_id, ext)):
-                os.unlink(_spool(backup_id, ext))
-                found = True
+        found = _remove_legacy_spool_files(backup_id)
         blob = _blobs().get(backup_id)
         if blob:
             transfer.get().remove_unit(blob["uid"])
             found = True
-        arch = _archived().get(backup_id)
-        if arch:
-            _set_deletions(_deletions() + [arch[0]])
+        archived = _archived().get(backup_id)
+        if archived:
+            _mark_for_deletion(archived[0])
             found = True
     if not found:
         raise AgentError(404, "Backup nicht gefunden.")
@@ -247,53 +252,60 @@ def upload(backup_id, meta, read, length):
     """Tar-Stream in die Warteschlange schreiben (die Übernahme folgt im Hintergrund)."""
     check_id(backup_id)
     _need_disk()
-    b = transfer.get()
-    if not b.ready():
+    buf = transfer.get()
+    if not buf.ready():
         raise AgentError(503, "Puffer nicht bereit.")
     uid = f"ha-{backup_id}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
-    w = buffer.BlobWriter(b, uid, {"backup_id": backup_id},
-                          on_wait=lambda: util.log.info(f"HA-Backup {backup_id}: Puffer voll, warte auf Platz ..."))
-    received = 0
+    writer = buffer.BlobWriter(buf, uid, {"backup_id": backup_id},
+                               on_wait=lambda: util.log.info(f"HA-Backup {backup_id}: Puffer voll, warte auf Platz ..."))
     _uploads[backup_id] = {"since": util.iso(util.now()), "bytes": 0, "size": length or meta.get("size")}
     _cfg["on_change"]()
-    try:
-        for chunk in read():
-            w.write(chunk)
-            received += len(chunk)
-            _uploads[backup_id]["bytes"] = received
-        if length is not None and received != length:
-            raise AgentError(400, f"Unvollständig: {received} von {length} Bytes.")
-    except buffer.BufferFull as e:
-        w.abort()
-        _uploads.pop(backup_id, None)
-        raise AgentError(507, "Puffer voll (20 GiB), das Repo war zu lange belegt.") from e
-    except AgentError:
-        w.abort()
-        _uploads.pop(backup_id, None)
-        raise
-    except (ConnectionError, OSError) as e:
-        w.abort()
-        _uploads.pop(backup_id, None)
-        raise AgentError(500, f"Übertragung abgebrochen: {e}") from e
+    received = _receive_into(writer, backup_id, read, length)
     with _state_lock:
-        old = _blobs().get(backup_id)
-        arch = _archived().get(backup_id)
-        if arch:   # erneut hochgeladen: altes Archiv ersetzen
-            _set_deletions(_deletions() + [arch[0]])
-        w.finish({"meta": meta, "received": util.iso(util.now())})
-        if old and old["uid"] != uid:
-            b.remove_unit(old["uid"])
-        for ext in ("tar", "json"):       # alte Fassung im früheren Ordner
-            if os.path.exists(_spool(backup_id, ext)):
-                os.unlink(_spool(backup_id, ext))
-    b.close()
+        _replace_earlier_version(buf, backup_id, uid, writer, meta)
+    buf.close()
     _uploads.pop(backup_id, None)
     util.log.info(f"HA-Backup {backup_id} angenommen ({received / 2**20:.0f} MiB, im Puffer), Übernahme ins Repo folgt.")
     _wake.set()
     return received
 
 
-# Entpacken und Zusammenbauen -----------------------------------------------------------
+def _receive_into(writer, backup_id, read, length):
+    received = 0
+    try:
+        for chunk in read():
+            writer.write(chunk)
+            received += len(chunk)
+            _uploads[backup_id]["bytes"] = received
+        if length is not None and received != length:
+            raise AgentError(400, f"Unvollständig: {received} von {length} Bytes.")
+    except buffer.BufferFull as e:
+        _abort_upload(writer, backup_id)
+        raise AgentError(507, "Puffer voll (20 GiB), das Repo war zu lange belegt.") from e
+    except AgentError:
+        _abort_upload(writer, backup_id)
+        raise
+    except (ConnectionError, OSError) as e:
+        _abort_upload(writer, backup_id)
+        raise AgentError(500, f"Übertragung abgebrochen: {e}") from e
+    return received
+
+
+def _abort_upload(writer, backup_id):
+    writer.abort()
+    _uploads.pop(backup_id, None)
+
+
+def _replace_earlier_version(buf, backup_id, uid, writer, meta):
+    earlier_blob = _blobs().get(backup_id)
+    archived = _archived().get(backup_id)
+    if archived:
+        _mark_for_deletion(archived[0])
+    writer.finish({"meta": meta, "received": util.iso(util.now())})
+    if earlier_blob and earlier_blob["uid"] != uid:
+        buf.remove_unit(earlier_blob["uid"])
+    _remove_legacy_spool_files(backup_id)
+
 
 def _plain(name):
     return name[2:] if name.startswith("./") else name
@@ -379,22 +391,15 @@ def flatten(src, lay, out):
             inner.close()
 
 
-def _clients_writing():
-    """Ein Client schreibt direkt ins Repo und hält es (Puffer voll oder kein Puffer)."""
-    return any(v.get("state") in ("verbunden", "sichert") and v.get("mode") != "puffer"
-               for v in repo.sessions().values())
-
-
-def _wait_for_clients():
-    """Solange ein Client schreibt, als „wartet“ melden statt als „sichert“."""
-    while _clients_writing():
-        if not _busy["importing"]["waiting"]:
-            _busy["importing"]["waiting"] = True
+def _wait_while_client_writes_directly():
+    importing = _busy["importing"]
+    while repo.direct_writer_active():
+        if not importing["waiting"]:
+            importing["waiting"] = True
             _cfg["on_change"]()
         time.sleep(10)
-    if _busy["importing"]["waiting"]:
-        _busy["importing"]["waiting"] = False
-        _busy["importing"]["since"] = util.iso(util.now())
+    if importing["waiting"]:
+        importing.update(waiting=False, since=util.iso(util.now()))
         _cfg["on_change"]()
 
 
@@ -402,9 +407,9 @@ def _import(backup_id):
     meta = _spooled().get(backup_id) or {}
     when = util.parse_time(meta.get("date")) or util.now()
     names = [a["name"] for a in _archives()]
-    tpl = _template()
-    counter = naming.next_counter(tpl, CLIENT, names, _cfg["clients"]()) if naming.uses_counter(tpl) else None
-    name = naming.unique_name(tpl, CLIENT, when, set(names), counter=counter)
+    template = _template()
+    counter = naming.counter_for(template, CLIENT, names, _cfg["clients"]())
+    name = naming.unique_name(template, CLIENT, when, set(names), counter=counter)
     src = _Source(backup_id).open()
     lay = layout(src)
     comment = COMMENT_PREFIX + base64.b64encode(json.dumps(
@@ -417,7 +422,7 @@ def _import(backup_id):
         try:
             with os.fdopen(wr, "wb") as w, tarfile.open(fileobj=w, mode="w|", format=tarfile.PAX_FORMAT) as out:
                 flatten(src, lay, out)
-        except Exception as e:  # noqa: BLE001 - an den Importer melden
+        except Exception as e:
             errors["flatten"] = e
 
     t = threading.Thread(target=producer, daemon=True)
@@ -438,54 +443,19 @@ def _import(backup_id):
 
 def rebuild(backup_id, dest):
     """Backup aus dem Repo wieder als HA-Backup-tar nach ``dest`` schreiben."""
-    arch = _archived().get(backup_id)
-    if not arch:
+    archived = _archived().get(backup_id)
+    if not archived:
         raise AgentError(404, "Backup nicht gefunden.")
-    name, info = arch
+    name, info = archived
     tmpdir = repo.workdir("tmp", f"rebuild-{backup_id}-{secrets.token_hex(4)}")
     try:
         with repo.gate.read():
             proc = subprocess.Popen(util.borg_ro(["export-tar", f"{repo.REPO}::{name}", "-"]),
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=util.borg_ro_env())
-            members = tarfile.open(fileobj=proc.stdout, mode="r|")
-            pending = members.next()
+            members = _ExportedMembers(tarfile.open(fileobj=proc.stdout, mode="r|"))
             with tarfile.open(dest, mode="w", format=tarfile.PAX_FORMAT) as out:
-                for e in info["layout"]:
-                    ti = tarfile.TarInfo(e["name"])
-                    for k in ("mode", "mtime", "uid", "gid", "uname", "gname"):
-                        setattr(ti, k, e[k])
-                    if e["kind"] == "dir":
-                        ti.type = tarfile.DIRTYPE
-                        out.addfile(ti)
-                        continue
-                    if e["kind"] == "file":
-                        if pending is None or pending.name.rstrip("/") != e["path"]:
-                            raise AgentError(500, f"Archiv passt nicht zum Aufbau ({e['path']}).")
-                        ti.size = pending.size
-                        out.addfile(ti, members.extractfile(pending))
-                        pending = members.next()
-                        continue
-                    inner_path = os.path.join(tmpdir, "inner")
-                    prefix = e["dir"] + "/"
-                    dot = "./" if e.get("dot") else ""
-                    kw = {"compresslevel": 6} if e["gzip"] else {}
-                    with tarfile.open(inner_path, mode="w:gz" if e["gzip"] else "w",
-                                      format=tarfile.PAX_FORMAT, **kw) as it:
-                        if dot:     # HA legt „.“ als ersten Eintrag an; beim Entpacken nicht gespeichert
-                            root = tarfile.TarInfo(".")
-                            root.type, root.mode, root.mtime = tarfile.DIRTYPE, 0o755, e["mtime"]
-                            it.addfile(root)
-                        while pending is not None and pending.name.startswith(prefix):
-                            n = copy.copy(pending)
-                            n.name = dot + pending.name[len(prefix):]
-                            if pending.islnk() and pending.linkname.startswith(prefix):
-                                n.linkname = dot + pending.linkname[len(prefix):]
-                            it.addfile(n, members.extractfile(pending) if pending.isfile() else None)
-                            pending = members.next()
-                    ti.size = os.path.getsize(inner_path)
-                    with open(inner_path, "rb") as f:
-                        out.addfile(ti, f)
-                    os.unlink(inner_path)
+                for entry in info["layout"]:
+                    _rebuild_entry(entry, members, out, os.path.join(tmpdir, "inner"))
             members.close()
             proc.stdout.close()
             proc.wait()
@@ -496,10 +466,96 @@ def rebuild(backup_id, dest):
     return dest
 
 
-# Hintergrund: übernehmen und löschen ----------------------------------------------------
+class _ExportedMembers:
+    def __init__(self, tar):
+        self.tar = tar
+        self.current = tar.next()
 
-def _process(failed):
-    changed = False
+    def take(self):
+        member = self.current
+        data = self.tar.extractfile(member) if member.isfile() else None
+        return member, data
+
+    def advance(self):
+        self.current = self.tar.next()
+
+    def close(self):
+        self.tar.close()
+
+
+def _outer_tarinfo(entry):
+    info = tarfile.TarInfo(entry["name"])
+    for k in ("mode", "mtime", "uid", "gid", "uname", "gname"):
+        setattr(info, k, entry[k])
+    return info
+
+
+def _rebuild_entry(entry, members, out, inner_path):
+    info = _outer_tarinfo(entry)
+    if entry["kind"] == "dir":
+        info.type = tarfile.DIRTYPE
+        out.addfile(info)
+    elif entry["kind"] == "file":
+        _rebuild_plain_file(entry, info, members, out)
+    else:
+        _rebuild_inner_tar(entry, members, inner_path)
+        info.size = os.path.getsize(inner_path)
+        with open(inner_path, "rb") as f:
+            out.addfile(info, f)
+        os.unlink(inner_path)
+
+
+def _rebuild_plain_file(entry, info, members, out):
+    member = members.current
+    if member is None or member.name.rstrip("/") != entry["path"]:
+        raise AgentError(500, f"Archiv passt nicht zum Aufbau ({entry['path']}).")
+    info.size = member.size
+    out.addfile(info, members.tar.extractfile(member))
+    members.advance()
+
+
+def _ha_root_entry(mtime):
+    root = tarfile.TarInfo(".")
+    root.type, root.mode, root.mtime = tarfile.DIRTYPE, 0o755, mtime
+    return root
+
+
+def _rebuild_inner_tar(entry, members, inner_path):
+    prefix = entry["dir"] + "/"
+    dot = "./" if entry.get("dot") else ""
+    options = {"compresslevel": 6} if entry["gzip"] else {}
+    with tarfile.open(inner_path, mode="w:gz" if entry["gzip"] else "w", format=tarfile.PAX_FORMAT,
+                      **options) as inner:
+        if dot:
+            inner.addfile(_ha_root_entry(entry["mtime"]))
+        while members.current is not None and members.current.name.startswith(prefix):
+            member, data = members.take()
+            renamed = copy.copy(member)
+            renamed.name = dot + member.name[len(prefix):]
+            if member.islnk() and member.linkname.startswith(prefix):
+                renamed.linkname = dot + member.linkname[len(prefix):]
+            inner.addfile(renamed, data)
+            members.advance()
+
+
+def _process_queue(retry_after):
+    deleted = _delete_marked_archives()
+    imported = False
+    for backup_id in list(_spooled()):
+        if retry_after.get(backup_id, 0) > time.time():
+            continue
+        try:
+            _import_queued(backup_id)
+            imported = True
+            retry_after.pop(backup_id, None)
+        except Exception as e:
+            retry_after[backup_id] = time.time() + RETRY_SECONDS
+            util.log.warning(f"HA-Backup {backup_id}: {e}")
+    return deleted or imported
+
+
+def _delete_marked_archives():
+    deleted = False
     for name in _deletions():
         with repo.write_lock:
             r = repo.write(["delete", f"{repo.REPO}::{name}"], timeout=6 * 3600)
@@ -507,39 +563,37 @@ def _process(failed):
             with _state_lock:
                 _set_deletions([n for n in _deletions() if n != name])
             util.log.info(f"HA-Archiv {name} gelöscht.")
-            changed = True
+            deleted = True
         else:
             util.log.warning(f"HA-Archiv {name} löschen: {repo.short_error(r)}")
-    for bid in list(_spooled()):
-        if failed.get(bid, 0) > time.time():
-            continue
-        try:
-            _busy["importing"] = {"backup_id": bid, "since": util.iso(util.now()), "waiting": False}
-            _cfg["on_change"]()
-            try:
-                _wait_for_clients()
-                with repo.write_lock:
-                    source = _Source(bid)
-                    name = _import(bid)
-            finally:
-                _busy["importing"] = None
-            repo.invalidate()
-            with _state_lock:
-                still = _Source(bid) if bid in _spooled() else None
-                if still is not None and (still.blob or {}).get("uid") == (source.blob or {}).get("uid"):
-                    still.drop()
-                elif still is None:   # während der Übernahme in HA gelöscht
-                    _set_deletions(_deletions() + [name])
-                    _wake.set()
-                else:                 # während der Übernahme neu hochgeladen: neue Fassung folgt
-                    _set_deletions(_deletions() + [name])
-            util.log.info(f"HA-Backup {bid} entpackt im Repo gesichert: {name}")
-            changed = True
-            failed.pop(bid, None)
-        except Exception as e:  # noqa: BLE001 - später erneut versuchen
-            failed[bid] = time.time() + RETRY_SECONDS
-            util.log.warning(f"HA-Backup {bid}: {e}")
-    return changed
+    return deleted
+
+
+def _import_queued(backup_id):
+    _busy["importing"] = {"backup_id": backup_id, "since": util.iso(util.now()), "waiting": False}
+    _cfg["on_change"]()
+    try:
+        _wait_while_client_writes_directly()
+        with repo.write_lock:
+            source = _Source(backup_id)
+            name = _import(backup_id)
+    finally:
+        _busy["importing"] = None
+    repo.invalidate()
+    with _state_lock:
+        _settle_after_import(backup_id, source, name)
+    util.log.info(f"HA-Backup {backup_id} entpackt im Repo gesichert: {name}")
+
+
+def _settle_after_import(backup_id, source, name):
+    queued_now = _Source(backup_id) if backup_id in _spooled() else None
+    if queued_now is None:
+        _mark_for_deletion(name)
+        _wake.set()
+    elif (queued_now.blob or {}).get("uid") == (source.blob or {}).get("uid"):
+        queued_now.drop()
+    else:
+        _mark_for_deletion(name)
 
 
 def worker():
@@ -547,16 +601,17 @@ def worker():
     while True:
         if util.is_mounted() and repo.exists():
             try:
-                if _process(failed):
+                if _process_queue(failed):
                     repo.invalidate()
                     _cfg["on_change"]()
-            except Exception as e:  # noqa: BLE001 - Thread am Leben halten
+            except Exception as e:
                 util.log.warning(f"HA-Warteschlange: {e}")
         _wake.wait(RETRY_SECONDS)
         _wake.clear()
 
 
 def receiving():
+    """Laufende Uploads von Home Assistant (Menge, Gesamtgröße, seit wann)."""
     return [dict(v, backup_id=k) for k, v in list(_uploads.items())]
 
 
@@ -573,7 +628,7 @@ def status():
     last = max((m.get("date") for m in metas if m.get("date")), default=None)
     return {"enabled": True, "backups": len(metas), "pending": len(pending), "last_backup": last,
             "size": sum(m.get("size") or 0 for m in metas), "importing": _busy["importing"],
-            "receiving": [dict(v, backup_id=k) for k, v in list(_uploads.items())]}
+            "receiving": receiving()}
 
 
 def announce():
@@ -589,7 +644,6 @@ def announce():
         util.log.info("Home Assistant über den Backup-Speicherort informiert (Erkennung).")
 
 
-# HTTP ----------------------------------------------------------------------
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
@@ -718,7 +772,7 @@ class Handler(BaseHTTPRequestHandler):
         except AgentError as e:
             self.close_connection = method in ("PUT",)
             return self._json(e.status, {"error": str(e)})
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             util.log.warning(f"HA-Agent {method} {self.path}: {e}")
             self.close_connection = True
             return self._json(500, {"error": str(e)})

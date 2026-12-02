@@ -40,7 +40,7 @@ def test_validate_rejects(ssh_key, data, msg):
 
 
 def test_key_regex_alone_is_not_enough():
-    assert not store._key_ok("ssh-ed25519 AAAAnichtbase64fürssh")
+    assert not store._is_valid_public_key("ssh-ed25519 AAAAnichtbase64fürssh")
     assert store.fingerprint("kein key") == ""
 
 

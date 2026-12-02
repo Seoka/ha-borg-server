@@ -148,5 +148,5 @@ def test_summary_tolerates_broken_files(mounted):
         f.write("kaputt")
     with open(os.path.join(identity.disk_dir(), identity.META), "w") as f:
         f.write("kaputt")
-    s = identity._summary(identity.disk_dir())
+    s = identity._summary_for_ui(identity.disk_dir())
     assert s == {"clients": [], "host_key": "", "saved_at": None, "host": None}
