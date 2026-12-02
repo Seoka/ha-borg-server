@@ -8,7 +8,9 @@ Die Integration custom_components/borg_server spricht diese API an. Ablauf:
 2. Ein Hintergrund-Thread übernimmt es, sobald das Repo frei ist: Das äußere
    tar und alle inneren ``*.tar.gz`` werden entpackt und als ein Dateibaum per
    ``borg import-tar`` gespeichert (dedupliziert), Name nach Schema mit dem
-   Client ``homeassistant``. Metadaten und Aufbau stehen im Archiv-Kommentar.
+   Namen des HA-Clients (das eigene HA heißt ``homeassistant``, weitere HAs
+   haben eigene Clients mit eigenem Token). Metadaten und Aufbau stehen im
+   Archiv-Kommentar. Jedes HA sieht und löscht nur seine eigenen Backups.
 3. Zum Herunterladen/Wiederherstellen baut die App das Backup wieder
    zusammen (gleiche Dateinamen, innere Archive neu gepackt).
 
@@ -36,7 +38,8 @@ ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 CHUNK = 1024 * 1024
 RETRY_SECONDS = 600
 
-_cfg = {"template": lambda: naming.DEFAULT_TEMPLATE, "on_change": lambda: None, "clients": lambda: None}
+_cfg = {"template": lambda: naming.DEFAULT_TEMPLATE, "on_change": lambda: None, "clients": lambda: None,
+        "ha_clients": lambda: [CLIENT]}
 _busy = {"importing": None}
 _uploads = {}
 _wake = threading.Event()
@@ -51,11 +54,21 @@ class AgentError(Exception):
         self.status = status
 
 
-def configure(template_fn, on_change, clients_fn):
-    """Rückrufe der App: Namensschema, Änderung melden, Clientnamen."""
+def configure(template_fn, on_change, clients_fn, ha_clients_fn=None):
+    """Rückrufe der App: Namensschema, Änderung melden, alle Clientnamen, Namen der HA-Clients."""
     _cfg["template"] = template_fn
     _cfg["on_change"] = on_change
     _cfg["clients"] = clients_fn
+    _cfg["ha_clients"] = ha_clients_fn or (lambda: [CLIENT])
+
+
+def is_ha_client(name):
+    """Gehört der Client zu einer Home-Assistant-Instanz (Archive im HA-Format)?"""
+    return name in _ha_clients()
+
+
+def _ha_clients():
+    return set(_cfg["ha_clients"]()) | {CLIENT}
 
 
 def _archives():
@@ -88,35 +101,47 @@ def _spool(backup_id, ext):
     return os.path.join(spool_dir(), f"{backup_id}.{ext}")
 
 
-def _blobs():
-    """Gepufferte HA-Backups im Puffer: {id: meta der Einheit} (jüngstes je ID)."""
+def _all_blobs():
     b = transfer.get()
     if not b.ready():
         return {}
-    return {m["backup_id"]: m for m in b.units() if m.get("type") == "blob" and m.get("state") == "complete"}
+    return {(m.get("client") or CLIENT, m["backup_id"]): m for m in b.units()
+            if m.get("type") == "blob" and m.get("state") == "complete"}
 
 
-def _spooled():
-    """Hochgeladen, aber noch nicht im Repo: {id: meta}. Puffer und (bis 0.4.x) Ordner ha-spool."""
+def _blobs(client=CLIENT):
+    return {bid: m for (owner, bid), m in _all_blobs().items() if owner == client}
+
+
+def _legacy_spooled():
     out = {}
     for f in sorted(os.listdir(spool_dir())):
         if f.endswith(".json"):
             bid = f[:-5]
             if os.path.exists(_spool(bid, "tar")):
-                out[bid] = util.read_json(os.path.join(spool_dir(), f), {}).get("meta", {})
-    for bid, m in _blobs().items():
-        out[bid] = m.get("meta", {})
+                out[(CLIENT, bid)] = util.read_json(os.path.join(spool_dir(), f), {}).get("meta", {})
     return out
 
 
-class _Source:
-    """Ein gepuffertes Backup: Datei im alten Ordner oder Einheit im Puffer."""
+def _queue():
+    out = _legacy_spooled()
+    for key, m in _all_blobs().items():
+        out[key] = m.get("meta", {})
+    return out
 
-    def __init__(self, backup_id):
+
+def _spooled(client=CLIENT):
+    return {bid: meta for (owner, bid), meta in _queue().items() if owner == client}
+
+
+class _Source:
+    """Ein gepuffertes Backup: Datei im alten Ordner (nur ``homeassistant``) oder Einheit im Puffer."""
+
+    def __init__(self, backup_id, client=CLIENT):
         self.backup_id = backup_id
-        self.blob = _blobs().get(backup_id)
-        self.path = None if self.blob else _spool(backup_id, "tar")
-        if not self.blob and not os.path.exists(self.path):
+        self.blob = _blobs(client).get(backup_id)
+        self.path = None if self.blob or client != CLIENT else _spool(backup_id, "tar")
+        if not self.blob and not (self.path and os.path.exists(self.path)):
             raise AgentError(404, "Backup nicht gefunden.")
 
     @property
@@ -135,11 +160,11 @@ class _Source:
             _remove_legacy_spool_files(self.backup_id)
 
 
-def open_queued(backup_id):
+def open_queued(backup_id, client=CLIENT):
     """Noch nicht übernommenes Backup als (offene Datei, Größe), sonst None."""
-    if backup_id not in _spooled():
+    if backup_id not in _spooled(client):
         return None
-    source = _Source(backup_id)
+    source = _Source(backup_id, client)
     return source.open(), source.size
 
 
@@ -169,112 +194,122 @@ def _remove_legacy_spool_files(backup_id):
 
 
 
-def _archived():
-    """Im Repo: {backup_id: (archivname, info)}; zum Löschen vorgemerkte fehlen."""
+def _all_archived():
     if not repo.exists():
         return {}
     gone = set(_deletions())
+    owners = _ha_clients()
     out = {}
     for a in _archives():
-        if a.get("client") != CLIENT or a["checkpoint"] or a["name"] in gone:
+        if a.get("client") not in owners or a["checkpoint"] or a["name"] in gone:
             continue
         info = hatar.decode_comment(a.get("comment"))
         if info and info.get("meta", {}).get("backup_id"):
-            out[info["meta"]["backup_id"]] = (a["name"], info)
+            out[(a["client"], info["meta"]["backup_id"])] = (a["name"], info)
     return out
 
 
-def list_backups():
+def _archived(client=CLIENT):
+    return {bid: v for (owner, bid), v in _all_archived().items() if owner == client}
+
+
+def list_backups(client=CLIENT):
+    """Backups eines HA-Clients (im Repo und noch gepuffert), älteste zuerst."""
     _need_disk()
-    items = {bid: info["meta"] for bid, (_, info) in _archived().items()}
-    items.update(_spooled())
+    items = {bid: info["meta"] for bid, (_, info) in _archived(client).items()}
+    items.update(_spooled(client))
     return sorted(items.values(), key=lambda m: m.get("date") or "")
 
 
-def get_backup(backup_id):
+def get_backup(backup_id, client=CLIENT):
+    """Metadaten eines Backups dieses HA-Clients; 404, wenn es ihm nicht gehört."""
     check_id(backup_id)
-    for m in list_backups():
+    for m in list_backups(client):
         if m.get("backup_id") == backup_id:
             return m
     raise AgentError(404, "Backup nicht gefunden.")
 
 
-def delete_backup(backup_id):
+def delete_backup(backup_id, client=CLIENT):
+    """Backup dieses HA-Clients löschen (gepuffert sofort, im Repo vorgemerkt)."""
     check_id(backup_id)
     _need_disk()
     with _state_lock:
-        found = _remove_legacy_spool_files(backup_id)
-        blob = _blobs().get(backup_id)
+        found = client == CLIENT and _remove_legacy_spool_files(backup_id)
+        blob = _blobs(client).get(backup_id)
         if blob:
             transfer.get().remove_unit(blob["uid"])
             found = True
-        archived = _archived().get(backup_id)
+        archived = _archived(client).get(backup_id)
         if archived:
             _mark_for_deletion(archived[0])
             found = True
     if not found:
         raise AgentError(404, "Backup nicht gefunden.")
-    util.log.info(f"HA-Backup {backup_id} gelöscht (im Repo zum Löschen vorgemerkt).")
+    util.log.info(f"[{client}] HA-Backup {backup_id} gelöscht (im Repo zum Löschen vorgemerkt).")
     _wake.set()
 
 
-def upload(backup_id, meta, read, length):
+def upload(backup_id, meta, read, length, client=CLIENT):
     """Tar-Stream in die Warteschlange schreiben (die Übernahme folgt im Hintergrund)."""
     check_id(backup_id)
     _need_disk()
     buf = transfer.get()
     if not buf.ready():
         raise AgentError(503, "Puffer nicht bereit.")
-    uid = f"ha-{backup_id}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
-    writer = buffer.BlobWriter(buf, uid, {"backup_id": backup_id},
-                               on_wait=lambda: util.log.info(f"HA-Backup {backup_id}: Puffer voll, warte auf Platz ..."))
-    _uploads[backup_id] = {"since": util.iso(util.now()), "bytes": 0, "size": length or meta.get("size")}
+    key = (client, backup_id)
+    uid = f"ha-{client}-{backup_id}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
+    writer = buffer.BlobWriter(buf, uid, {"backup_id": backup_id, "client": client},
+                               on_wait=lambda: util.log.info(f"[{client}] HA-Backup {backup_id}: Puffer voll, warte auf Platz ..."))
+    _uploads[key] = {"since": util.iso(util.now()), "bytes": 0, "size": length or meta.get("size")}
     _cfg["on_change"]()
-    received = _receive_into(writer, backup_id, read, length)
+    received = _receive_into(writer, key, read, length)
     with _state_lock:
-        _replace_earlier_version(buf, backup_id, uid, writer, meta)
+        _replace_earlier_version(buf, key, uid, writer, meta)
     buf.close()
-    _uploads.pop(backup_id, None)
-    util.log.info(f"HA-Backup {backup_id} angenommen ({received / 2**20:.0f} MiB, im Puffer), Übernahme ins Repo folgt.")
+    _uploads.pop(key, None)
+    util.log.info(f"[{client}] HA-Backup {backup_id} angenommen ({received / 2**20:.0f} MiB, im Puffer), Übernahme ins Repo folgt.")
     _wake.set()
     return received
 
 
-def _receive_into(writer, backup_id, read, length):
+def _receive_into(writer, key, read, length):
     received = 0
     try:
         for chunk in read():
             writer.write(chunk)
             received += len(chunk)
-            _uploads[backup_id]["bytes"] = received
+            _uploads[key]["bytes"] = received
         if length is not None and received != length:
             raise AgentError(400, f"Unvollständig: {received} von {length} Bytes.")
     except buffer.BufferFull as e:
-        _abort_upload(writer, backup_id)
+        _abort_upload(writer, key)
         raise AgentError(507, "Puffer voll (20 GiB), das Repo war zu lange belegt.") from e
     except AgentError:
-        _abort_upload(writer, backup_id)
+        _abort_upload(writer, key)
         raise
     except (ConnectionError, OSError) as e:
-        _abort_upload(writer, backup_id)
+        _abort_upload(writer, key)
         raise AgentError(500, f"Übertragung abgebrochen: {e}") from e
     return received
 
 
-def _abort_upload(writer, backup_id):
+def _abort_upload(writer, key):
     writer.abort()
-    _uploads.pop(backup_id, None)
+    _uploads.pop(key, None)
 
 
-def _replace_earlier_version(buf, backup_id, uid, writer, meta):
-    earlier_blob = _blobs().get(backup_id)
-    archived = _archived().get(backup_id)
+def _replace_earlier_version(buf, key, uid, writer, meta):
+    client, backup_id = key
+    earlier_blob = _blobs(client).get(backup_id)
+    archived = _archived(client).get(backup_id)
     if archived:
         _mark_for_deletion(archived[0])
     writer.finish({"meta": meta, "received": util.iso(util.now())})
     if earlier_blob and earlier_blob["uid"] != uid:
         buf.remove_unit(earlier_blob["uid"])
-    _remove_legacy_spool_files(backup_id)
+    if client == CLIENT:
+        _remove_legacy_spool_files(backup_id)
 
 
 def _wait_while_client_writes_directly():
@@ -289,14 +324,14 @@ def _wait_while_client_writes_directly():
         _cfg["on_change"]()
 
 
-def _import(backup_id):
-    meta = _spooled().get(backup_id) or {}
+def _import(backup_id, client=CLIENT):
+    meta = _spooled(client).get(backup_id) or {}
     when = util.parse_time(meta.get("date")) or util.now()
     names = [a["name"] for a in _archives()]
     template = _template()
-    counter = naming.counter_for(template, CLIENT, names, _cfg["clients"]())
-    name = naming.unique_name(template, CLIENT, when, set(names), counter=counter)
-    src = _Source(backup_id).open()
+    counter = naming.counter_for(template, client, names, _cfg["clients"]())
+    name = naming.unique_name(template, client, when, set(names), counter=counter)
+    src = _Source(backup_id, client).open()
     lay = hatar.layout(src)
     comment = hatar.encode_comment(meta, lay)
     stamp = when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + "+00:00"
@@ -326,13 +361,18 @@ def _import(backup_id):
     return name
 
 
-def rebuild(backup_id, dest):
-    """Backup aus dem Repo wieder als HA-Backup-tar nach ``dest`` schreiben."""
-    archived = _archived().get(backup_id)
+def rebuild(backup_id, dest, client=CLIENT):
+    """Backup dieses HA-Clients aus dem Repo wieder als HA-Backup-tar nach ``dest`` schreiben."""
+    archived = _archived(client).get(backup_id)
     if not archived:
         raise AgentError(404, "Backup nicht gefunden.")
     name, info = archived
-    tmpdir = repo.workdir("tmp", f"rebuild-{backup_id}-{secrets.token_hex(4)}")
+    return rebuild_archive(name, info, dest)
+
+
+def rebuild_archive(name, info, dest):
+    """Archiv ``name`` (HA-Format, ``info`` aus dem Kommentar) als HA-Backup-tar nach ``dest`` schreiben."""
+    tmpdir = repo.workdir("tmp", f"rebuild-{secrets.token_hex(6)}")
     try:
         with repo.gate.read():
             proc = subprocess.Popen(util.borg_ro(["export-tar", f"{repo.REPO}::{name}", "-"]),
@@ -356,16 +396,17 @@ def rebuild(backup_id, dest):
 def _process_queue(retry_after):
     deleted = _delete_marked_archives()
     imported = False
-    for backup_id in list(_spooled()):
-        if retry_after.get(backup_id, 0) > time.time():
+    for key in list(_queue()):
+        if retry_after.get(key, 0) > time.time():
             continue
+        client, backup_id = key
         try:
-            _import_queued(backup_id)
+            _import_queued(backup_id, client)
             imported = True
-            retry_after.pop(backup_id, None)
+            retry_after.pop(key, None)
         except Exception as e:
-            retry_after[backup_id] = time.time() + RETRY_SECONDS
-            util.log.warning(f"HA-Backup {backup_id}: {e}")
+            retry_after[key] = time.time() + RETRY_SECONDS
+            util.log.warning(f"[{client}] HA-Backup {backup_id}: {e}")
     return deleted or imported
 
 
@@ -384,24 +425,24 @@ def _delete_marked_archives():
     return deleted
 
 
-def _import_queued(backup_id):
-    _busy["importing"] = {"backup_id": backup_id, "since": util.iso(util.now()), "waiting": False}
+def _import_queued(backup_id, client=CLIENT):
+    _busy["importing"] = {"backup_id": backup_id, "client": client, "since": util.iso(util.now()), "waiting": False}
     _cfg["on_change"]()
     try:
         _wait_while_client_writes_directly()
         with repo.write_lock:
-            source = _Source(backup_id)
-            name = _import(backup_id)
+            source = _Source(backup_id, client)
+            name = _import(backup_id, client)
     finally:
         _busy["importing"] = None
     repo.invalidate()
     with _state_lock:
-        _settle_after_import(backup_id, source, name)
-    util.log.info(f"HA-Backup {backup_id} entpackt im Repo gesichert: {name}")
+        _settle_after_import(backup_id, client, source, name)
+    util.log.info(f"[{client}] HA-Backup {backup_id} entpackt im Repo gesichert: {name}")
 
 
-def _settle_after_import(backup_id, source, name):
-    queued_now = _Source(backup_id) if backup_id in _spooled() else None
+def _settle_after_import(backup_id, client, source, name):
+    queued_now = _Source(backup_id, client) if backup_id in _spooled(client) else None
     if queued_now is None:
         _mark_for_deletion(name)
         _wake.set()
@@ -432,24 +473,33 @@ def worker():
 
 
 def receiving():
-    """Laufende Uploads von Home Assistant (Menge, Gesamtgröße, seit wann)."""
-    return [dict(v, backup_id=k) for k, v in list(_uploads.items())]
+    """Laufende Uploads von Home Assistant (Client, Menge, Gesamtgröße, seit wann)."""
+    return [dict(v, client=client, backup_id=bid) for (client, bid), v in list(_uploads.items())]
+
+
+def _summary(archived_metas, pending_metas):
+    metas = archived_metas + pending_metas
+    return {"backups": len(metas), "pending": len(pending_metas),
+            "last_backup": max((m.get("date") for m in metas if m.get("date")), default=None),
+            "size": sum(m.get("size") or 0 for m in metas)}
 
 
 def status():
-    """Kurzübersicht für Oberfläche und MQTT."""
+    """Kurzübersicht für Oberfläche und MQTT: alle HA-Clients zusammen und je Client (``per_client``)."""
     if not util.is_mounted() or not repo.exists():
-        return {"enabled": True, "backups": 0, "pending": 0, "last_backup": None, "size": 0}
+        return {"enabled": True, "backups": 0, "pending": 0, "last_backup": None, "size": 0, "per_client": {}}
     try:
-        arch = _archived()
-        pending = _spooled()
+        arch = _all_archived()
+        pending = _queue()
     except (repo.RepoError, OSError) as e:
-        return {"enabled": True, "error": str(e)}
-    metas = [info["meta"] for _, info in arch.values()] + list(pending.values())
-    last = max((m.get("date") for m in metas if m.get("date")), default=None)
-    return {"enabled": True, "backups": len(metas), "pending": len(pending), "last_backup": last,
-            "size": sum(m.get("size") or 0 for m in metas), "importing": _busy["importing"],
-            "receiving": receiving()}
+        return {"enabled": True, "error": str(e), "per_client": {}}
+    per_client = {}
+    for client in sorted({c for c, _ in arch} | {c for c, _ in pending} | _ha_clients()):
+        per_client[client] = _summary([info["meta"] for (c, _), (_, info) in arch.items() if c == client],
+                                      [m for (c, _), m in pending.items() if c == client])
+    total = _summary([info["meta"] for _, info in arch.values()], list(pending.values()))
+    return {"enabled": True, **total, "importing": _busy["importing"], "receiving": receiving(),
+            "per_client": per_client}
 
 
 def wake():

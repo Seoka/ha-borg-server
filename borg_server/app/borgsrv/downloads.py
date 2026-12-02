@@ -76,7 +76,7 @@ def start(archive, fmt, password, archives):
         raise DownloadError("Ein Passwort geht nur bei zip und 7z.")
     if fmt == "ha":
         info = hatar.decode_comment(a.get("comment"))
-        if a.get("client") != haagent.CLIENT or not info:
+        if not haagent.is_ha_client(a.get("client")) or not info:
             raise DownloadError("Als HA-Backup lassen sich nur Archive von Home Assistant herunterladen.")
     tok = secrets.token_urlsafe(18)
     it = {"token": tok, "archive": archive, "fmt": fmt, "filename": _filename(archive, fmt),
@@ -97,8 +97,7 @@ def _build(it, a, password):
         if need and need > util.free_bytes():
             raise DownloadError(f"Zu wenig Platz auf der Platte (brauche etwa {need / 2**30:.1f} GiB).")
         if it["fmt"] == "ha":
-            bid = hatar.decode_comment(a.get("comment"))["meta"]["backup_id"]
-            haagent.rebuild(bid, out)
+            haagent.rebuild_archive(a["name"], hatar.decode_comment(a.get("comment")), out)
         else:
             os.makedirs(tmp, exist_ok=True)
             os.chown(tmp, *repo.borg_ids())

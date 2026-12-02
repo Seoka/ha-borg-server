@@ -598,4 +598,29 @@ ha_location_from_lan() {
 }
 ha_location_from_lan
 
+second_home_assistant_is_its_own_client() {
+    docker rm -f "$srv" >/dev/null
+    local pi_tok="zweites-home-assistant-token-fuer-den-test" pi_hash info
+    pi_hash="$(printf '%s' "$pi_tok" | sha256sum | cut -d' ' -f1)"
+    jq '.ha_lan_from = ""' "$work/data/settings.json" >"$work/s.json" && mv "$work/s.json" "$work/data/settings.json"
+    jq --arg h "$pi_hash" '. + [{name:"pi", kind:"ha", retention:"alle", keep:{}, keep_within:"", overdue_hours:26,
+        allowed_from:"", token_hash:$h}]' "$work/data/clients.json" >"$work/c.json" && mv "$work/c.json" "$work/data/clients.json"
+    docker run -d --name "$srv" --network "$net" -v "$work/data:/data" "$TAG" >/dev/null
+    sleep 3
+    info="$(docker exec "$cli" curl -s -H "Authorization: Bearer $pi_tok" "http://$srv:8775/api/ha/info")"
+    [[ "$(jq -r .client <<<"$info")" == "pi" ]] || fail "zweites HA nicht als eigener Client erkannt: $info"
+    info="$(docker exec "$cli" curl -s -H "Authorization: Bearer $tok" "http://$srv:8775/api/ha/info")"
+    [[ "$(jq -r .client <<<"$info")" == "homeassistant" ]] || fail "eigenes HA nicht mehr homeassistant: $info"
+    grep -q "$pi_tok" "$work/data/clients.json" && fail "Token im Klartext gespeichert"
+    docker rm -f "$srv" >/dev/null
+    jq '(.[] | select(.name == "pi") | .allowed_from) = "10.255.255.0/24"' "$work/data/clients.json" >"$work/c.json" \
+        && mv "$work/c.json" "$work/data/clients.json"
+    docker run -d --name "$srv" --network "$net" -v "$work/data:/data" "$TAG" >/dev/null
+    sleep 3
+    out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $pi_tok" "http://$srv:8775/api/ha/info")"
+    [[ "$out" == "403" ]] || fail "erlaubte Adressen des HA-Clients greifen nicht ($out)"
+    pass "Weiteres Home Assistant: eigener Client mit eigenem Token und eigenen erlaubten Adressen"
+}
+second_home_assistant_is_its_own_client
+
 echo "Alle Tests bestanden."

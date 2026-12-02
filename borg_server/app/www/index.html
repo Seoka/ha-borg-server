@@ -88,11 +88,26 @@
     <div class="card hidden" id="client-form-card">
       <h2 id="client-form-title">Client hinzufügen</h2>
       <form id="client-form" autocomplete="off">
+        <label id="kind-label">Art des Clients
+          <select name="kind">
+            <option value="ssh">Borg über SSH (Rechner, Server, NAS)</option>
+            <option value="ha">Home Assistant (weitere Instanz als Backup-Speicherort)</option>
+          </select>
+          <small>Lässt sich später nicht ändern.</small>
+        </label>
+
         <label>Name
           <input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" placeholder="z. B. seoka">
           <small>Eindeutig; Kleinbuchstaben, Ziffern, - und _. Steckt im Namen jedes Archivs und lässt sich später nicht ändern.</small>
         </label>
 
+        <div id="ha-fields" class="hidden">
+          <p class="note">Ein anderes Home Assistant sichert seine Backups über die Integration „Borg Server“ hierher.
+            Es bekommt ein eigenes Token, sieht und löscht nur seine eigenen Backups und regelt die Aufbewahrung selbst.
+            Voraussetzung: „Home Assistant auf einem anderen Host“ in den Einstellungen ist an.</p>
+        </div>
+
+        <div id="ssh-fields">
         <label>Public-Key
           <textarea name="public_key" rows="3" required placeholder="ssh-ed25519 AAAA… root@server"></textarea>
           <small>Auf dem Client erzeugen und anzeigen:</small>
@@ -118,6 +133,7 @@ cat ~/.ssh/borg_ha.pub</pre>
           <label>Jährlich<input type="number" min="0" name="keep_yearly"></label>
           <label>Alles jünger als<input name="keep_within" placeholder="z. B. 7d"></label>
         </div>
+        </div>
 
         <div class="grid">
           <label>Überfällig nach (Stunden)
@@ -140,7 +156,9 @@ cat ~/.ssh/borg_ha.pub</pre>
 
     <div class="card hidden" id="setup-card">
       <h2>Einrichtung auf dem Client <span id="setup-name"></span></h2>
-      <p>Diese Befehle auf dem Client ausführen. Der Schlüssel <code>~/.ssh/borg_ha</code> ist der von oben.</p>
+      <p id="setup-hint-ssh">Diese Befehle auf dem Client ausführen. Der Schlüssel <code>~/.ssh/borg_ha</code> ist der von oben.</p>
+      <p id="setup-hint-ha" class="hidden">So verbindest du das andere Home Assistant.
+        <b id="setup-token-note" class="hidden">Das Token ist nur jetzt sichtbar. Gespeichert wird nur sein Hash.</b></p>
       <pre class="snippet" id="setup-script"></pre>
       <div class="actions">
         <button id="btn-copy-setup">Kopieren</button>

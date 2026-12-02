@@ -234,9 +234,9 @@ def test_legacy_spool_and_failures(agent, monkeypatch):
     with pytest.raises(haagent.AgentError):
         haagent._Source("fehlt")
     failed = {}
-    monkeypatch.setattr(haagent, "_import", lambda bid: 1 / 0)
+    monkeypatch.setattr(haagent, "_import", lambda bid, client: 1 / 0)
     haagent._process_queue(failed)
-    assert "old1" in failed
+    assert ("homeassistant", "old1") in failed
     failed_before_retry = dict(failed)
     haagent._process_queue(failed)
     assert failed == failed_before_retry, "gesperrtes Backup wird nicht sofort erneut versucht"
@@ -258,14 +258,14 @@ def test_import_failure_cleans_up(agent, monkeypatch):
     upload(port, "bad1", b"kein tar" * 1000)
     failed = {}
     haagent._process_queue(failed)
-    assert "bad1" in failed and repo.archives(force=True) == []
+    assert ("homeassistant", "bad1") in failed and repo.archives(force=True) == []
     blob, _ = make_ha_backup("bad2")
     upload(port, "bad2", blob)
     def fail_midway_through_import(*a):
         raise ZeroDivisionError
     monkeypatch.setattr(hatar, "flatten", fail_midway_through_import)
     haagent._process_queue(failed)
-    assert "bad2" in failed and repo.archives(force=True) == []
+    assert ("homeassistant", "bad2") in failed and repo.archives(force=True) == []
 
 
 def test_wait_while_client_writes_directly(agent, monkeypatch):
@@ -291,8 +291,8 @@ def test_status_and_announce(agent, monkeypatch):
     monkeypatch.setattr(haapi.supervisor, "api", lambda path, **kw: posted.append(kw["body"]) or {})
     haapi.announce()
     assert posted[0]["config"]["host"] == "abc-borg" and posted[0]["config"]["token"] == haapi.token()
-    monkeypatch.setattr(haagent, "_archived", lambda: (_ for _ in ()).throw(repo.RepoError("x")))
-    assert haagent.status() == {"enabled": True, "error": "x"}
+    monkeypatch.setattr(haagent, "_all_archived", lambda: (_ for _ in ()).throw(repo.RepoError("x")))
+    assert haagent.status() == {"enabled": True, "error": "x", "per_client": {}}
     monkeypatch.setattr(util, "is_mounted", lambda: False)
     assert haagent.status()["backups"] == 0
     with pytest.raises(haagent.AgentError):
@@ -308,3 +308,61 @@ def test_address_allowed(monkeypatch):
     assert haapi.address_allowed("192.168.178.97") and not haapi.address_allowed("10.0.0.1")
     haapi.configure(lambda: (False, []))
     assert haapi._lan["allowed"]()[0] is False
+
+
+def upload_as(port, token, bid, blob):
+    meta = {"backup_id": bid, "name": f"Backup {bid}", "date": "2026-12-01T03:00:00+01:00", "size": len(blob)}
+    h = {"X-Backup-Metadata": base64.b64encode(json.dumps(meta).encode()).decode(), "Authorization": f"Bearer {token}"}
+    return call(port, "PUT", f"/api/ha/backups/{bid}", blob, h, token=False)
+
+
+@pytest.fixture
+def second_ha(agent, monkeypatch):
+    port, _ = agent
+    haagent.configure(lambda: naming.DEFAULT_TEMPLATE, lambda: None, lambda: ["seoka", "homeassistant", "pi"],
+                      lambda: ["homeassistant", "pi"])
+    monkeypatch.setitem(haapi._clients, "for_token", lambda t: {"name": "pi"} if t == "pi-token" else None)
+    yield port
+    haagent.configure(lambda: naming.DEFAULT_TEMPLATE, lambda: None, lambda: ["seoka"])
+
+
+def as_pi(port, method, path):
+    return call(port, method, path, headers={"Authorization": "Bearer pi-token"}, token=False)
+
+
+def test_each_ha_client_sees_and_deletes_only_its_own_backups(second_ha):
+    port = second_ha
+    own_blob, _ = make_ha_backup("haus1")
+    pi_blob, _ = make_ha_backup("pi1")
+    assert upload(port, "haus1", own_blob)[0] == 200
+    assert upload_as(port, "pi-token", "pi1", pi_blob)[0] == 200
+    assert upload_as(port, "falsch", "pi2", pi_blob)[0] == 401
+    assert as_pi(port, "GET", "/api/ha/info")[1]["client"] == "pi"
+    pending = haagent.status()["per_client"]
+    assert pending["pi"]["pending"] == 1 and pending["homeassistant"]["pending"] == 1
+
+    haagent._process_queue({})
+    repo.invalidate()
+    clients = {a["client"]: a["name"] for a in haagent._archives()}
+    assert set(clients) == {"homeassistant", "pi"}, "jedes HA sichert unter seinem eigenen Clientnamen"
+    assert clients["pi"].startswith("pi-")
+
+    assert [b["backup_id"] for b in as_pi(port, "GET", "/api/ha/backups")[1]["backups"]] == ["pi1"]
+    assert [b["backup_id"] for b in call(port, "GET", "/api/ha/backups")[1]["backups"]] == ["haus1"]
+    assert as_pi(port, "GET", "/api/ha/backups/haus1")[0] == 404, "fremde Backups sind unsichtbar"
+    assert as_pi(port, "DELETE", "/api/ha/backups/haus1")[0] == 404, "fremde Backups lassen sich nicht löschen"
+    assert call(port, "DELETE", "/api/ha/backups/pi1")[0] == 404
+    st, rebuilt = as_pi(port, "GET", "/api/ha/backups/pi1/download")
+    assert st == 200 and members(rebuilt) == members(pi_blob)
+    assert haagent.is_ha_client("pi") and not haagent.is_ha_client("seoka")
+
+    assert as_pi(port, "DELETE", "/api/ha/backups/pi1")[0] == 200
+    haagent._process_queue({})
+    repo.invalidate()
+    assert {a["client"] for a in haagent._archives()} == {"homeassistant"}
+    assert haagent.status()["per_client"]["pi"]["backups"] == 0
+
+
+def test_ha_client_address_rule():
+    assert haapi._in_networks("192.168.1.20", "10.0.0.0/8, 192.168.1.20")
+    assert not haapi._in_networks("192.168.1.21", "10.0.0.0/8,192.168.1.20")

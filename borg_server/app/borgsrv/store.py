@@ -2,12 +2,21 @@
 """Clients und Einstellungen, gespeichert in /data (nicht in den App-Optionen).
 
 /data gehört der App und ist in ihren Home-Assistant-Backups enthalten.
+
+Es gibt zwei Arten von Clients: ``ssh`` (Borg über SSH mit Public-Key) und
+``ha`` (eine Home-Assistant-Instanz über den Backup-Speicherort, mit Token).
+Den HA-Client ``homeassistant`` (das HA, in dem die App läuft) gibt es immer;
+sein Token kommt über die Supervisor-Erkennung. Von den Tokens weiterer
+HA-Clients steht nur der SHA-256-Hash in ``clients.json``.
 """
 
 import functools
+import hashlib
+import hmac
 import ipaddress
 import os
 import re
+import secrets
 import subprocess
 import tempfile
 import threading
@@ -47,7 +56,13 @@ DEFAULT_CLIENT = {
 FIELDS_REMOVED_IN_0_4_7 = ("append_only", "storage_quota", "passphrase", "prune_glob", "compact", "check",
                            "check_data")
 RETENTION_BEFORE_0_4_7 = "client"
-RESERVED = ("homeassistant",)
+KIND_SSH = "ssh"
+KIND_HA = "ha"
+KINDS = (KIND_SSH, KIND_HA)
+LOCAL_HA = "homeassistant"
+RESERVED = (LOCAL_HA,)
+HA_ONLY_FIELDS = ("token_hash",)
+SSH_ONLY_FIELDS = ("public_key", "keep", "keep_within")
 SERVE_CMD = "/usr/local/bin/borgsrv-serve"
 MAX_TEMPLATE_HISTORY = 5
 
@@ -90,8 +105,26 @@ def fingerprint(key):
     return parts[1] if len(parts) > 1 else ""
 
 
+def is_ha(client):
+    """Ist der Client eine Home-Assistant-Instanz (statt Borg über SSH)?"""
+    return client.get("kind") == KIND_HA
+
+
+def local_ha_client():
+    """Der HA-Client des eigenen Home Assistant, solange er nie geändert wurde."""
+    return {**DEFAULT_CLIENT, "name": LOCAL_HA, "kind": KIND_HA, "retention": "alle", "overdue_hours": 0,
+            "created_at": None}
+
+
+def hash_token(token):
+    """SHA-256 eines HA-Tokens (nur der Hash wird gespeichert)."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def keep_rules(client):
     """Effektive keep-Regeln eines Clients (leer = App pruned nicht)."""
+    if is_ha(client):
+        return {}
     preset = client.get("retention", "alle")
     if preset == "custom":
         return {k: int(v) for k, v in (client.get("keep") or {}).items() if k in KEEP_KEYS and int(v) > 0}
@@ -105,9 +138,9 @@ def _without_old_fields(client):
     return current
 
 
-def _validated_name(client):
+def _validated_name(client, existing):
     name = str(client.get("name", "")).strip()
-    if name in RESERVED:
+    if name in RESERVED and not existing:
         raise ValidationError(f"Der Name „{name}“ ist für die Backups von Home Assistant reserviert.")
     if not NAME_RE.match(name):
         raise ValidationError("Name: nur a–z, 0–9, - und _, beginnt mit Buchstabe/Ziffer, max. 32 Zeichen.")
@@ -162,15 +195,49 @@ def _validated_allowed_from(client):
     return allowed
 
 
+def _validated_kind(data, existing):
+    if existing:
+        return existing.get("kind") or KIND_SSH
+    kind = data.get("kind") or KIND_SSH
+    if kind not in KINDS:
+        raise ValidationError("Unbekannte Art von Client.")
+    return kind
+
+
+def _validated_ha_allowed_from(client):
+    allowed = str(client.get("allowed_from") or "").replace(" ", "")
+    try:
+        lan_networks(allowed)
+    except ValueError as e:
+        raise ValidationError("Erlaubte Adressen: IPs oder Netze (z. B. 192.168.1.20 oder 10.0.0.0/24), mit Komma getrennt.") from e
+    return allowed
+
+
+def _validate_ha(client, existing):
+    client = {k: v for k, v in client.items() if k not in SSH_ONLY_FIELDS}
+    client["name"] = _validated_name(client, existing)
+    client.update(kind=KIND_HA, retention="alle", keep={}, keep_within="")
+    client["overdue_hours"] = _validated_overdue_hours(client)
+    client["allowed_from"] = _validated_ha_allowed_from(client)
+    if existing and existing.get("token_hash"):
+        client["token_hash"] = existing["token_hash"]
+    client.setdefault("created_at", util.iso(util.now()))
+    return client
+
+
 def validate(data, existing=None):
     """Eingaben prüfen und einen vollständigen Client-Datensatz zurückgeben."""
+    kind = _validated_kind(data, existing)
     client = dict(DEFAULT_CLIENT)
     if existing:
         client.update(existing)
-    client.update({k: v for k, v in data.items() if v is not None})
+    client.update({k: v for k, v in data.items() if v is not None and k not in HA_ONLY_FIELDS})
     client = _without_old_fields(client)
+    if kind == KIND_HA:
+        return _validate_ha(client, existing)
+    client.pop("kind", None)
 
-    client["name"] = _validated_name(client)
+    client["name"] = _validated_name(client, existing)
     client["public_key"] = _validated_public_key(client)
     if client.get("retention") not in PRESETS:
         raise ValidationError("Unbekannte Aufbewahrung.")
@@ -185,9 +252,14 @@ def validate(data, existing=None):
 
 
 def public_view(c):
-    """Client für die Oberfläche."""
-    v = dict(c)
-    v["fingerprint"] = fingerprint(c["public_key"])
+    """Client für die Oberfläche (ohne Token-Hash)."""
+    v = {k: val for k, val in c.items() if k not in HA_ONLY_FIELDS}
+    v["kind"] = c.get("kind") or KIND_SSH
+    if is_ha(c):
+        v["local"] = c["name"] == LOCAL_HA
+        v["has_token"] = v["local"] or bool(c.get("token_hash"))
+    else:
+        v["fingerprint"] = fingerprint(c["public_key"])
     v["keep_effective"] = keep_rules(c)
     return v
 
@@ -301,13 +373,49 @@ class Store:
         self.lock = threading.RLock()
 
     def clients(self):
-        """Alle Clients, Felder älterer Versionen bereinigt."""
+        """Alle Clients, Felder älterer Versionen bereinigt; der eigene HA-Client steht immer vorne."""
         with self.lock:
-            return [_without_old_fields(c) for c in util.read_json(CLIENTS_FILE, [])]
+            stored = [_without_old_fields(c) for c in util.read_json(CLIENTS_FILE, [])]
+        local = next((c for c in stored if c["name"] == LOCAL_HA), None) or local_ha_client()
+        return [local] + [c for c in stored if c["name"] != LOCAL_HA]
+
+    def ssh_clients(self):
+        """Clients, die per SSH sichern (für authorized_keys)."""
+        return [c for c in self.clients() if not is_ha(c)]
+
+    def ha_client_names(self):
+        """Namen aller HA-Clients (samt ``homeassistant``)."""
+        return [c["name"] for c in self.clients() if is_ha(c)]
 
     def client_names(self):
         """Alle Clientnamen samt Home Assistant (zum eindeutigen Lesen der Archivnamen)."""
         return sorted({c["name"] for c in self.clients()} | set(RESERVED))
+
+    def ha_client_for_token(self, token):
+        """HA-Client (außer ``homeassistant``), dessen Token das ist, sonst None."""
+        if not token:
+            return None
+        wanted = hash_token(token)
+        return next((c for c in self.clients() if is_ha(c) and c.get("token_hash")
+                     and hmac.compare_digest(c["token_hash"], wanted)), None)
+
+    def new_ha_token(self, name):
+        """Neues Token für einen HA-Client erzeugen (das alte gilt danach nicht mehr); liefert es im Klartext."""
+        with self.lock:
+            client = self.get(name)
+            if not client or not is_ha(client):
+                raise ValidationError(f"„{name}“ ist kein Home-Assistant-Client.")
+            if name == LOCAL_HA:
+                raise ValidationError("Das Token des eigenen Home Assistant kommt über die Erkennung und bleibt.")
+            token = secrets.token_urlsafe(32)
+            self._save([c for c in self.clients() if c["name"] != name] + [{**client, "token_hash": hash_token(token)}])
+            return token
+
+    def _save(self, clients):
+        local = [c for c in clients if c["name"] == LOCAL_HA]
+        others = sorted((c for c in clients if c["name"] != LOCAL_HA), key=lambda x: x["name"])
+        util.write_json(CLIENTS_FILE, local + others)
+        mirror()
 
     def get(self, name):
         """Client mit diesem Namen oder None."""
@@ -321,11 +429,9 @@ class Store:
             client = validate(data, existing)
             if original_name and client["name"] != original_name:
                 raise ValidationError("Der Name lässt sich nachträglich nicht ändern (er steckt in den Archivnamen).")
-            self._ensure_key_unused(clients, client)
-            clients = [x for x in clients if x["name"] != client["name"]] + [client]
-            clients.sort(key=lambda x: x["name"])
-            util.write_json(CLIENTS_FILE, clients)
-            mirror()
+            if not is_ha(client):
+                self._ensure_key_unused(clients, client)
+            self._save([x for x in clients if x["name"] != client["name"]] + [client])
             return client
 
     @staticmethod
@@ -343,7 +449,7 @@ class Store:
     @staticmethod
     def _ensure_key_unused(clients, client):
         key_body = client["public_key"].split()[1]
-        owner = next((x["name"] for x in clients if x["name"] != client["name"]
+        owner = next((x["name"] for x in clients if x["name"] != client["name"] and not is_ha(x)
                       and x["public_key"].split()[1] == key_body), None)
         if owner:
             raise ValidationError(f"Dieser Public-Key gehört schon zu „{owner}“. Jeder Client braucht einen eigenen Schlüssel.")
@@ -354,8 +460,9 @@ class Store:
             clients = self.clients()
             if not any(c["name"] == name for c in clients):
                 raise ValidationError(f"Client '{name}' gibt es nicht.")
-            util.write_json(CLIENTS_FILE, [c for c in clients if c["name"] != name])
-            mirror()
+            if name == LOCAL_HA:
+                raise ValidationError("Den Client des eigenen Home Assistant gibt es immer; er lässt sich nicht entfernen.")
+            self._save([c for c in clients if c["name"] != name])
 
     def settings(self):
         """Einstellungen mit Standardwerten für alles, was nie gesetzt wurde."""
@@ -392,7 +499,7 @@ def authorized_keys_line(c):
 def write_authorized_keys(clients, mounted):
     """authorized_keys neu schreiben. Ohne eingehängte Platte: leer, damit
     nie in den Container statt auf die Platte geschrieben wird."""
-    lines = [authorized_keys_line(c) for c in clients] if mounted else []
+    lines = [authorized_keys_line(c) for c in clients if not is_ha(c)] if mounted else []
     os.makedirs(os.path.dirname(AUTH_FILE), exist_ok=True)
     tmp = AUTH_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
