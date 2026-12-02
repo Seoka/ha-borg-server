@@ -37,6 +37,7 @@ def scan(path, archive_hex, out):
     from borg.helpers import msgpack
     from borg.helpers.manifest import Manifest
     from borg.item import ArchiveItem
+
     from .serve import ReadView
 
     # Nie borgs eigenes Öffnen ohne Sperre: das würde bei einem laufenden Commit eines anderen
@@ -344,12 +345,18 @@ class Usage:
         for n, aid in names.items():
             by_aid.setdefault(aid, []).append(n)
         owner = {a["name"]: a.get("client") for a in items}
+        # Je Archiv einmal über alle Gruppen statt je Archiv über alle Gruppen (viele Archive, viele Gruppen)
+        total_of, solo_of = {}, {}
+        for m, cs, _ in groups:
+            for aid in m:
+                total_of[aid] = total_of.get(aid, 0) + cs
+            if len(m) == 1:
+                (only,) = m
+                solo_of[only] = solo_of.get(only, 0) + cs
         per_archive = {}
         for n, aid in names.items():
-            solo = len(by_aid[aid]) == 1
-            total = sum(cs for m, cs, _ in groups if aid in m)
-            excl = sum(cs for m, cs, _ in groups if m == {aid}) if solo else 0
-            per_archive[n] = {"exclusive": excl, "shared": total - excl}
+            excl = solo_of.get(aid, 0) if len(by_aid[aid]) == 1 else 0
+            per_archive[n] = {"exclusive": excl, "shared": total_of.get(aid, 0) - excl}
         per_client = {}
         for c in sorted({v for v in owner.values() if v}):
             mine = {aid for n, aid in names.items() if owner.get(n) == c}

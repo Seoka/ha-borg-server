@@ -2,18 +2,38 @@
 
 import datetime as dt
 import os
-from contextlib import contextmanager
 import signal
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 
-from . import borgops, disks, downloads, haagent, mqtt, naming, repo, smart, sshd, store, supervisor, transfer, util, web
+from . import (
+    borgops,
+    disks,
+    downloads,
+    haagent,
+    mqtt,
+    naming,
+    repo,
+    smart,
+    sshd,
+    store,
+    supervisor,
+    transfer,
+    util,
+    web,
+)
 from .usage import usage
 
 VERSION = os.environ.get("APP_VERSION", "dev")
 STATUS_INTERVAL = int(os.environ.get("STATUS_INTERVAL", "600"))
 SMART_INTERVAL = int(os.environ.get("SMART_INTERVAL", "1800"))
+
+
+def borg_version():
+    r = util.run(["borg", "--version"])
+    return r.stdout.strip() or "borg nicht gefunden"
 
 
 class Job:
@@ -403,7 +423,7 @@ class App:
 
     # Start/Stopp ---------------------------------------------------------
     def run(self):
-        util.log.info(f"Borg Server {VERSION} startet.")
+        util.log.info(f"Borg Server {VERSION} startet ({borg_version()}).")
         os.makedirs(util.STATE_DIR, exist_ok=True)
         sshd.ensure_host_keys()
         util.log.info(f"Host-Key: {sshd.host_key_fingerprint()}")

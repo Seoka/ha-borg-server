@@ -181,7 +181,7 @@ def clear_stale_locks():
 
 
 def _count(path):
-    r = util.borg(["list", "--short", "--bypass-lock", path], timeout=600)
+    r = util.run(util.borg_ro(["list", "--short", path]), env=util.borg_ro_env(), timeout=600)
     return len(r.stdout.split()) if r.returncode == 0 else 0
 
 

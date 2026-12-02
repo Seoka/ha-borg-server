@@ -288,5 +288,11 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
   im Puffer; im Repo wird es dedupliziert.
 - Gepufferte Archive lassen sich erst nach der Übertragung herunterladen.
 - Wer Zugriff auf die Platte selbst hat, kann alles lesen (unverschlüsselt).
-- Der Wächter arbeitet mit Borg 1.4 und unverschlüsselten Repos; bei einem
-  Borg-Update in der App prüfen die Tests, ob er noch passt.
+- Der Wächter arbeitet mit Borg 1.4 und unverschlüsselten Repos. Die App ist
+  auf diese Reihe festgelegt: Liefert Alpine eine andere Borg-Fassung, baut
+  das Image nicht, statt mit einem unpassenden Wächter zu starten. Welche
+  Fassung läuft, steht beim Start im Log.
+- Downloads, HA-Rückbau, Archivliste und Belegung lesen das Repo ohne
+  Sperre, aber nur über eine schreibgeschützte Lesesicht: Fällt das Lesen in
+  einen laufenden Commit, wartet es kurz und liest neu, statt am Repo etwas
+  zu „reparieren“.

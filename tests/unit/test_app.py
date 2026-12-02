@@ -1,0 +1,336 @@
+"""Hauptprogramm, Oberfläche (JSON-API über HTTP) und Downloads gegen ein echtes Repo."""
+
+import http.client
+import io
+import json
+import os
+import tarfile
+import threading
+import time
+import zipfile
+from http.server import ThreadingHTTPServer
+from types import SimpleNamespace
+
+import pytest
+from borgsrv import disks, downloads, haagent, main, repo, store, transfer, util, web
+from conftest import borg_create, make_source
+
+MiB = 1024 * 1024
+
+
+@pytest.fixture
+def app(borg_repo, monkeypatch, tmp_path):
+    util.write_json(util.OPTIONS_FILE, {"disk": "/dev/test", "maintenance_time": "04:30"})
+    monkeypatch.setattr(main.sshd.Sshd, "start", lambda self: setattr(self, "wanted", True))
+    monkeypatch.setattr(main.sshd.Sshd, "stop", lambda self: setattr(self, "wanted", False))
+    monkeypatch.setattr(main.sshd.Sshd, "running", property(lambda self: self.wanted))
+    monkeypatch.setattr(disks, "mount", lambda v: None)
+    monkeypatch.setattr(disks, "umount", lambda: None)
+    monkeypatch.setattr(disks, "resolve", lambda v: "/dev/sdz" if v else None)
+    monkeypatch.setattr(web.supervisor, "host_addresses", lambda: ["192.168.1.5"])
+    monkeypatch.setattr(web.supervisor, "ssh_port", lambda: 2222)
+    monkeypatch.setattr(web.supervisor, "self_info", lambda: {"hostname": "abc-borg"})
+    key_dir = tmp_path / "ssh"
+    monkeypatch.setattr(main.sshd, "KEY_DIR", str(key_dir))
+    monkeypatch.setattr(main.sshd, "ED25519", str(key_dir / "ed"))
+    monkeypatch.setattr(main.sshd, "RSA", str(key_dir / "rsa"))
+    main.sshd.ensure_host_keys()
+    monkeypatch.setattr(transfer, "ENV_SIZE", 32 * MiB)
+    monkeypatch.setattr(transfer, "EXTENT", 4 * MiB)
+    a = main.App()
+    assert a.mount()
+    a.prepare_repo()
+    a.apply_clients()
+    haagent.configure(a.template, a.refresh_status, a.client_names)
+    web.Handler.app = a
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    a.port = srv.server_address[1]
+    yield a
+    srv.shutdown()
+    srv.server_close()
+
+
+def api(a, method, path, body=None, header=True, raw=False):
+    c = http.client.HTTPConnection("127.0.0.1", a.port, timeout=120)
+    h = {"Content-Type": "application/json"}
+    if header:
+        h["X-Requested-With"] = "borg-ui"
+    c.request(method, path, body=json.dumps(body) if body is not None else None, headers=h)
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r.status, (data if raw else json.loads(data) if data else None), r
+
+
+def wait_job(a, jid):
+    for _ in range(600):
+        j = a.jobs[jid]
+        if j.state != "läuft":
+            return j
+        time.sleep(0.1)
+    raise AssertionError("Job hängt")
+
+
+def test_ui_clients_settings_state(app, ssh_key):
+    st, page, r = api(app, "GET", "/", raw=True)
+    assert st == 200 and b"<html" in page.lower() and "text/html" in r.getheader("Content-Type")
+    assert api(app, "GET", "/app.js", raw=True)[0] == 200
+    assert api(app, "GET", "/fehlt.js")[0] == 404
+    assert api(app, "GET", "/../etc/passwd")[0] == 404
+    assert api(app, "POST", "/x")[0] == 405
+    assert api(app, "POST", "/api/clients", {}, header=False)[0] == 403
+    assert api(app, "POST", "/api/clients", {"name": "Gross"})[0] == 400
+    st, c, _ = api(app, "POST", "/api/clients", {"name": "seoka", "public_key": ssh_key})
+    assert st == 200 and c["setup"]["repo"] == "ssh://borg@192.168.1.5:2222/borg"
+    assert "seoka-" in c["setup"]["example_name"]
+    assert "--client seoka" in open(store.AUTH_FILE).read()
+    assert api(app, "GET", "/api/clients/seoka")[1]["name"] == "seoka"
+    assert api(app, "POST", "/api/clients/seoka", {"overdue_hours": 3})[1]["overdue_hours"] == 3
+    assert api(app, "GET", "/api/clients/fehlt")[0] == 404
+    st, state, _ = api(app, "GET", "/api/state")
+    assert st == 200 and state["clients"][0]["name"] == "seoka" and state["server"]["mounted"] is True
+    assert state["server"]["buffer"]["size"] == 32 * MiB and state["maintenance_time"] == "04:30"
+    assert api(app, "GET", "/api/template-help")[1]["tokens"]
+    assert api(app, "GET", "/api/template-preview?t=%7Bclientname%7D-%7Bnow%3AYYYY%7D")[1]["error"] is None
+    assert api(app, "GET", "/api/template-preview?t=x")[1]["example"] is None
+    assert api(app, "GET", "/api/ha-agent")[1]["host"] == "abc-borg"
+    assert api(app, "POST", "/api/refresh", {})[1] == {"ok": True}
+    assert api(app, "GET", "/api/settings")[1]["detected_hosts"] == ["192.168.1.5"]
+    assert api(app, "POST", "/api/settings", {"buffer_gib": 3})[1]["buffer_gib"] == 3
+    st, _, _ = api(app, "POST", "/api/settings", {"archive_template": "{clientname}_{now:YYYY-MM-DD-HH-mm-ss}"})
+    assert st == 200
+    rename = next(j for j in app.jobs.values() if j.kind == "rename")
+    assert wait_job(app, rename.id).state == "ok"
+    assert api(app, "POST", "/api/run", {"action": "nix"})[0] == 400
+    assert api(app, "POST", "/api/run", {"action": "check", "name": "fehlt"})[0] == 404
+    assert api(app, "GET", "/api/nix")[0] == 404
+    c2 = http.client.HTTPConnection("127.0.0.1", app.port)
+    c2.request("POST", "/api/refresh", body="{kaputt", headers={"X-Requested-With": "borg-ui",
+                                                                "Content-Length": "7"})
+    assert c2.getresponse().status == 400
+    c2.close()
+    c3 = http.client.HTTPConnection("127.0.0.1", app.port)
+    c3.request("POST", "/api/refresh", body="x" * 70000, headers={"X-Requested-With": "borg-ui"})
+    assert c3.getresponse().status == 413
+    c3.close()
+    assert api(app, "DELETE", "/api/clients/seoka")[1] == {"ok": True}
+    assert open(store.AUTH_FILE).read() == ""
+
+
+def test_archives_delete_download(app, ssh_key):
+    app.store.upsert({"name": "seoka", "public_key": ssh_key})
+    src = make_source(None, {"a.txt": "hallo", "d/b.txt": "welt"})
+    borg_create("seoka-2026-01-01-10-00-00", src, timestamp="2026-01-01T09:00:00")
+    borg_create("seoka-2026-01-02-10-00-00", src, timestamp="2026-01-02T09:00:00")
+    st, body, _ = api(app, "GET", "/api/archives")
+    assert st == 200 and [a["name"] for a in body["archives"]][0] == "seoka-2026-01-02-10-00-00"
+    assert "homeassistant" in body["clients"] and "per_client" in body["space"]
+    # Downloads
+    st, d, _ = api(app, "POST", "/api/downloads", {"archive": "seoka-2026-01-01-10-00-00", "format": "tar.gz"})
+    assert st == 200 and d["state"] == "bereit"
+    st, data, _ = api(app, "GET", f"/api/downloads/{d['token']}/file", raw=True)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
+        assert any(n.endswith("a.txt") for n in t.getnames())
+    st, d, _ = api(app, "POST", "/api/downloads", {"archive": "seoka-2026-01-01-10-00-00", "format": "zip",
+                                                   "password": "geheim"})
+    assert st == 200 and d["state"] == "läuft"
+    for _ in range(300):
+        v = api(app, "GET", f"/api/downloads/{d['token']}")[1]
+        if v["state"] != "läuft":
+            break
+        time.sleep(0.1)
+    assert v["state"] == "bereit", v
+    st, data, _ = api(app, "GET", f"/api/downloads/{d['token']}/file", raw=True)
+    assert zipfile.ZipFile(io.BytesIO(data)).namelist()
+    assert api(app, "GET", "/api/downloads/AAAAAAAAAAAAAAAA")[0] == 404
+    assert api(app, "GET", "/api/downloads/AAAAAAAAAAAAAAAA/file")[0] == 404
+    for bad in ({"archive": "x", "format": "zip"}, {"archive": "seoka-2026-01-01-10-00-00", "format": "rar"},
+                {"archive": "seoka-2026-01-01-10-00-00", "format": "tar.gz", "password": "x"},
+                {"archive": "seoka-2026-01-01-10-00-00", "format": "ha"}):
+        assert api(app, "POST", "/api/downloads", bad)[0] == 400
+    # Löschen
+    assert api(app, "POST", "/api/archives/delete", {"names": []})[0] == 400
+    assert api(app, "POST", "/api/archives/delete", {"names": ["fehlt"]})[0] == 400
+    st, job, _ = api(app, "POST", "/api/archives/delete", {"names": ["seoka-2026-01-01-10-00-00"], "compact": True})
+    assert st == 200
+    j = wait_job(app, job["id"])
+    assert j.state == "ok" and "1 gelöscht" in j.message
+    assert [a["name"] for a in repo.archives(force=True)] == ["seoka-2026-01-02-10-00-00"]
+    downloads.cleanup()
+
+
+def test_download_build_errors(app, monkeypatch):
+    it = {"token": "t" * 24, "fmt": "7z", "filename": "x.7z", "state": "läuft"}
+    monkeypatch.setattr(downloads, "_free", lambda: 0)
+    downloads._build(it, {"name": "x", "size": 10}, "")
+    assert it["state"] == "fehler" and "Platz" in it["message"]
+    monkeypatch.setattr(downloads, "_free", lambda: 10**12)
+    downloads._build(it, {"name": "gibtsnicht", "size": 10}, "pw")
+    assert it["state"] == "fehler" and "Entpacken" in it["message"]
+    with pytest.raises(downloads.DownloadError):
+        downloads.stream_targz("gibtsnicht", io.BytesIO())
+    downloads._items["alt"] = {"expires": 0, "state": "bereit", "path": os.path.join(downloads._dir(), "alt")}
+    open(downloads._items["alt"]["path"], "w").close()
+    os.makedirs(os.path.join(downloads._dir(), "rest"))
+    downloads.cleanup()
+    assert "alt" not in downloads._items and os.listdir(downloads._dir()) == []
+
+
+def test_maintenance_and_jobs(app, ssh_key, monkeypatch):
+    app.store.upsert({"name": "seoka", "public_key": ssh_key, "retention": "custom", "keep": {"daily": 1}})
+    src = make_source(None, {"a": "1"})
+    for d in (1, 2):
+        borg_create(f"seoka-2026-01-0{d}-10-00-00", src, timestamp=f"2026-01-0{d}T09:00:00")
+    app.store.set_settings({"check": "daily"})
+    st, job, _ = api(app, "POST", "/api/run", {"action": "maintenance"})
+    j = wait_job(app, job["id"])
+    assert j.state == "ok", j.message
+    assert len(repo.archives(force=True)) == 1
+    m = util.read_json(main.borgops.MAINT_FILE, {})
+    assert m["repo"]["steps"] == ["compact", "check"] and m["repos"]["seoka"]["message"] == "1 gelöscht"
+    st, job, _ = api(app, "POST", "/api/run", {"action": "check", "name": "seoka"})
+    assert wait_job(app, job["id"]).state == "ok"
+    monkeypatch.setattr(main.borgops, "compact", lambda: main.borgops.DEFERRED)
+    monkeypatch.setattr(main.borgops, "check", lambda d: "check: kaputt")
+    assert app.maintenance(force_check=True) == "Fehler bei: Repo"
+    monkeypatch.setattr(main.borgops, "compact", lambda: "compact: x")
+    app.maintenance()
+    app.on_command("maintenance")
+    app.on_command("check")
+    app.on_command("unbekannt")
+    jobs = [j for j in app.jobs.values() if j.kind == "maintenance"]
+    for j in jobs:
+        wait_job(app, j.id)
+    boom = app.start_job("x", "Absturz", lambda: 1 / 0)
+    assert wait_job(app, boom.id).state == "fehler"
+    assert app.delete_archives(["fehlt"]) == "0 gelöscht"
+    monkeypatch.setattr(main.borgops, "compact", lambda: main.borgops.DEFERRED)
+    assert "nächsten Wartung" in app.delete_archives([repo.archives(force=True)[0]["name"]], compact=True)
+    monkeypatch.setattr(util, "is_mounted", lambda: False)
+    with pytest.raises(RuntimeError):
+        app.maintenance()
+    with pytest.raises(RuntimeError):
+        app.delete_archives(["x"])
+
+
+def test_repo_turn_waits_for_direct_writer(app):
+    path = os.path.join(repo.SESSIONS, "c.1.json")
+    util.write_json(path, {"client": "c", "pid": os.getpid(), "state": "sichert", "mode": "direkt"})
+    done = threading.Event()
+
+    def worker():
+        with app.repo_turn():
+            done.set()
+    t = threading.Thread(target=worker)
+    t.start()
+    assert not done.wait(0.5)
+    os.unlink(path)
+    assert done.wait(10)
+    t.join()
+
+
+def test_resume_rename(app, ssh_key, monkeypatch):
+    app.store.upsert({"name": "seoka", "public_key": ssh_key})
+    src = make_source(None, {"a": "1"})
+    borg_create("seoka-2026-01-01-10-00-00", src, timestamp="2026-01-01T09:00:00")
+    app.resume_rename()                                    # alles passt: nichts zu tun
+    app.store.set_settings({"archive_template": "{clientname}_{now:YYYYMMDD}"})
+    app.resume_rename()                                    # früheres Schema bekannt: Umbenennen läuft an
+    job = next(j for j in app.jobs.values() if j.kind == "rename")
+    assert wait_job(app, job.id).state == "ok"
+    assert [a["name"] for a in repo.archives(force=True)] == ["seoka_20260101"]
+    borg_create("voellig-fremd", src)
+    app.resume_rename()                                    # passt zu keinem Schema: nur Warnung
+    monkeypatch.setattr(repo, "archives", lambda **kw: (_ for _ in ()).throw(repo.RepoError("x")))
+    app.resume_rename()
+
+
+def test_format_and_mount_errors(app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(disks, "format_disk", lambda *a: calls.append(a))
+    assert api(app, "POST", "/api/format", {"confirm": "falsch"})[0] == 400
+    assert api(app, "POST", "/api/format", {"confirm": "sdz", "filesystem": "ntfs"})[0] == 400
+    assert api(app, "POST", "/api/format", {"confirm": "sdz", "label": "viel zu lang!!"})[0] == 400
+    st, job, _ = api(app, "POST", "/api/format", {"confirm": "sdz", "filesystem": "xfs"})
+    assert st == 200 and wait_job(app, job["id"]).state == "ok"
+    assert calls == [(app.disk_value, False, "xfs", "borgbackup")]
+    monkeypatch.setattr(disks, "overview", lambda v: [{"name": "sdz"}])
+    assert api(app, "GET", "/api/disks")[1]["disks"] == [{"name": "sdz"}]
+    monkeypatch.setattr(disks, "mount", lambda v: (_ for _ in ()).throw(disks.DiskError("weg")))
+    assert app.mount() is False and app.disk_error == "weg"
+    app.disk_value = ""
+    assert app.mount() is False
+    assert api(app, "POST", "/api/format", {"confirm": "sdz"})[0] == 400
+    monkeypatch.setattr(main.repo, "ensure", lambda *a: 1 / 0)
+    app.prepare_repo()
+    assert app.repo_error
+
+
+def test_status_publish_and_scheduler(app, monkeypatch):
+    published = []
+    app.mqtt = SimpleNamespace(publish_state=lambda s, r: published.append((s, r)))
+    app.refresh_status(force=True)
+    assert published and published[-1][0]["mounted"] is True
+    app.mqtt = SimpleNamespace(publish_state=lambda s, r: 1 / 0)
+    app.publish()                                       # Fehler nur geloggt
+    monkeypatch.setattr(app.repos, "refresh", lambda force=False: 1 / 0)
+    monkeypatch.setattr(main.haagent, "status", lambda: 1 / 0)
+    app.refresh_status()
+    monkeypatch.setattr(main.usage, "snapshot", lambda items: 1 / 0)
+    assert "error" in app.usage_summary()
+    assert app.usage_items() == [] or app.usage_items() is None
+    monkeypatch.setattr(main.transfer, "status", lambda: 1 / 0)
+    assert app._buffer_state() is None
+    t = app._next_maintenance()
+    assert (t.hour, t.minute) == (4, 30) and t > util.now()
+    # Zeitplan: eine Runde mit fälliger Wartung, dann Stopp
+    monkeypatch.setattr(main.smart, "read", lambda dev: {"state": "OK"})
+    monkeypatch.setattr(app, "_next_maintenance", lambda: util.now())
+    started = []
+    monkeypatch.setattr(app, "start_job", lambda kind, label, fn: started.append(kind))
+    monkeypatch.setattr(app, "refresh_status", lambda force=False: None)
+    monkeypatch.setattr(app.wake, "wait", lambda t: app.stopping.set())
+    app.scheduler()
+    assert started == ["maintenance"] and app.smart == {"state": "OK"}
+
+
+def test_run_and_shutdown(app, monkeypatch):
+    for name in ("serve", "announce"):
+        monkeypatch.setattr(main.haagent, name, lambda: None)
+    monkeypatch.setattr(main.web, "serve", lambda a: None)
+    monkeypatch.setattr(main.supervisor, "mqtt", lambda: None)
+    monkeypatch.setattr(main.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
+    monkeypatch.setattr(app, "_stop_borg", lambda: None)
+    app.stopping.set()
+    app.run()
+    assert not app.sshd.running
+    fake = SimpleNamespace(start=lambda: None, stop=lambda: None, repo_names=None)
+    monkeypatch.setattr(main.supervisor, "mqtt", lambda: {"host": "mq"})
+    monkeypatch.setattr(main.mqtt, "Mqtt", lambda *a: fake)
+    monkeypatch.setattr(main.disks, "umount", lambda: (_ for _ in ()).throw(disks.DiskError("belegt")))
+    app.run()
+    assert fake.repo_names == []
+    assert main.borg_version().startswith("borg 1.4")
+    assert main.App._borg_running() in (True, False)
+
+
+def test_stop_borg(monkeypatch):
+    seq = iter([SimpleNamespace(returncode=0)] * 3 + [SimpleNamespace(returncode=1)])
+    calls = []
+    monkeypatch.setattr(main.util, "run", lambda cmd: calls.append(cmd) or next(seq))
+    monkeypatch.setattr(main.time, "sleep", lambda s: None)
+    main.App._stop_borg(SimpleNamespace())
+    assert calls[0][:2] == ["pkill", "-TERM"]
+    calls.clear()
+    monkeypatch.setattr(main.util, "run", lambda cmd: calls.append(cmd) or SimpleNamespace(returncode=0))
+    main.App._stop_borg(SimpleNamespace())
+    assert calls[-1][:2] == ["pkill", "-KILL"]
+
+
+def test_main_entry(monkeypatch):
+    seen = []
+    monkeypatch.setattr(main.App, "run", lambda self: seen.append(self))
+    monkeypatch.setattr(main.signal, "signal", lambda *a: None)
+    main.main()
+    assert len(seen) == 1
