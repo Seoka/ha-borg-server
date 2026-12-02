@@ -1,8 +1,11 @@
 # Wächter für develop: Jeder neue Commit auf develop muss entweder
-#   (a) der Merge-Commit eines gemergten Pull Requests sein oder
+#   (a) der Merge-Commit eines gemergten Pull Requests sein,
 #   (b) ein reiner Merge von main (sync-develop.yaml): zwei Eltern, der zweite
 #       steht in main, und der Inhalt ist genau das, was git selbst beim Mergen
-#       von develop und main erzeugt (keine zusätzlichen Änderungen).
+#       von develop und main erzeugt (keine zusätzlichen Änderungen), oder
+#   (c) ein reiner Versions-Commit (sync-develop.yaml, develop-Kennung): ein
+#       Elternteil, geändert ist nur die Versionszeile in config.yaml und/oder
+#       manifest.json, sonst nichts.
 # Alles andere (auch ein erzwungener Push) wird als Fehler gemeldet und als
 # Issue angelegt. Hintergrund: Der Deploy-Key für den automatischen Merge
 # main → develop ist im Ruleset als Ausnahme eingetragen und könnte technisch
@@ -56,9 +59,21 @@ jobs:
               echo "ok  $c  PR-Merge"
               continue
             fi
-            # (b) reiner Merge von main
             # shellcheck disable=SC2046  # Hash-Liste soll aufgeteilt werden
             set -- $(git rev-list --parents -n1 "$c")
+            # (c) reiner Versions-Commit
+            if [ "$#" -eq 2 ]; then
+              andere=$(git diff --name-only "$2" "$c" | grep -v -x -E 'borg_server/config\.yaml|custom_components/borg_server/manifest\.json' || true)
+              zeilen=$(git diff -U0 "$2" "$c" | grep -E '^[+-]' | grep -v -E '^(\+\+\+|---) ' \
+                        | grep -v -E '^[+-](version: "?[0-9]+\.[0-9]+\.[0-9]+(-develop)?"?|  "version": "[0-9]+\.[0-9]+\.[0-9]+(-develop)?")$' || true)
+              if [ -z "$andere" ] && [ -z "$zeilen" ] && [ -n "$(git diff --name-only "$2" "$c")" ]; then
+                echo "ok  $c  reiner Versions-Commit"
+                continue
+              fi
+              bad="$c ist weder PR-Merge noch Merge von main noch reiner Versions-Commit"
+              break
+            fi
+            # (b) reiner Merge von main
             if [ "$#" -ne 3 ]; then
               bad="$c ist weder PR-Merge noch Merge von main (Eltern: $(( $# - 1 )))"
               break
