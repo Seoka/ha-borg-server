@@ -11,6 +11,11 @@ body { margin: 0; background: var(--bg); color: var(--fg);
   font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 header { position: sticky; top: 0; z-index: 5; background: var(--card); border-bottom: 1px solid var(--border); padding: 10px 14px 0; }
 h1 { font-size: 18px; margin: 0 0 8px; }
+/* develop-Kanal: Band ganz oben, nur bei Version mit „-develop“ */
+.develop-banner { margin: -10px -14px 10px; padding: 6px 14px; text-align: center; font-weight: 700;
+  letter-spacing: .04em; color: #1c1d21;
+  background: repeating-linear-gradient(-45deg, #ffc107 0 14px, #ffb300 14px 28px); }
+.develop-banner b { letter-spacing: .18em; margin-right: 8px; }
 h2 { font-size: 16px; margin: 0 0 10px; }
 nav { display: flex; gap: 4px; overflow-x: auto; }
 nav button { background: none; color: var(--muted); border: 0; border-bottom: 2px solid transparent;

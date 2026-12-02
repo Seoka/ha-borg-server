@@ -6,6 +6,15 @@
 # Repo per git pushen, keine API, keine Einstellungen. GITHUB_TOKEN bleibt
 # nur-lesend und darf höchstens ein Issue anlegen.
 #
+# develop trägt immer eine Version mit der Kennung „-develop“ (tools/version.py).
+# Damit die Versionszeile beim Merge nicht kollidiert, läuft es in drei Schritten,
+# jeder ein eigener Commit, die der develop-Wächter als „reine Versions-Commits“
+# bzw. „reinen Merge von main“ erkennt:
+#   1. nur wenn main die Version geändert hat (Release/Hotfix): Version auf
+#      develop auf den Stand der gemeinsamen Basis zurücksetzen,
+#   2. main mergen (die Version von main kommt dann ohne Konflikt herein),
+#   3. Version auf <nächste Patch>-develop setzen.
+#
 # Gibt es einen Merge-Konflikt, wird nichts erzwungen: Der Lauf schlägt fehl und
 # legt ein Issue an. Dann von Hand per PR zurückführen.
 name: main nach develop
@@ -63,13 +72,31 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B develop origin/develop
+          VERSIONSDATEIEN="borg_server/config.yaml custom_components/borg_server/manifest.json"
+          ver_at() { git show "$1:borg_server/config.yaml" | sed -n 's/^version: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p'; }
+          base=$(git merge-base HEAD "$SHA")
+          basever=$(ver_at "$base")
+          mainver=$(ver_at "$SHA")
+          # 1. Versionszeile auf develop auf die Basis zurücksetzen, wenn main sie geändert hat
+          if [ "$mainver" != "$basever" ] && [ "$(python3 tools/version.py get)" != "$basever" ]; then
+            python3 tools/version.py set "$basever"
+            # shellcheck disable=SC2086  # Dateiliste soll aufgeteilt werden
+            git commit -q -m "Version vor dem Merge von main auf $basever (develop-Kennung folgt)" -- $VERSIONSDATEIEN
+          fi
+          # 2. main mergen
           if ! git merge --no-ff --no-edit -m "main ($SHA) nach develop" "$SHA"; then
             git merge --abort || true
             echo "::error::Merge-Konflikt zwischen main ($SHA) und develop. Nichts gepusht."
             exit 1
           fi
+          # 3. develop-Kennung setzen
+          neu=$(python3 tools/version.py develop)
+          if ! git diff --quiet; then
+            # shellcheck disable=SC2086
+            git commit -q -m "develop-Kennung: Version $neu" -- $VERSIONSDATEIEN
+          fi
           git push origin develop
-          echo "main ($SHA) nach develop gemergt."
+          echo "main ($SHA) nach develop gemergt, Version $neu."
       - name: Bei Fehler Issue anlegen
         if: failure()
         env:
