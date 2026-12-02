@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Borg als Backup-Speicherort für Home Assistant.
 
 Die Integration custom_components/borg_server spricht diese API an. Ablauf:
@@ -33,7 +34,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import buffer, naming, repo, supervisor, transfer, util
+from . import buffer, identity, naming, repo, supervisor, transfer, util
 
 PORT = int(os.environ.get("HA_AGENT_PORT", "8775"))
 CLIENT = "homeassistant"
@@ -47,7 +48,8 @@ COMMENT_PREFIX = "ha1:"
 RETRY_SECONDS = 600
 TAR_EXTS = (".tar.gz", ".tgz", ".tar")
 
-_cfg = {"template": lambda: naming.DEFAULT_TEMPLATE, "on_change": lambda: None, "clients": lambda: None}
+_cfg = {"template": lambda: naming.DEFAULT_TEMPLATE, "on_change": lambda: None, "clients": lambda: None,
+        "lan": lambda: (False, [])}
 _busy = {"importing": None}
 _uploads = {}       # laufende Uploads von Home Assistant: id -> {since, bytes, size}
 _wake = threading.Event()
@@ -60,10 +62,21 @@ class AgentError(Exception):
         self.status = status
 
 
-def configure(template_fn, on_change, clients_fn):
+def configure(template_fn, on_change, clients_fn, lan_fn=None):
     _cfg["template"] = template_fn
     _cfg["on_change"] = on_change
     _cfg["clients"] = clients_fn
+    if lan_fn:
+        _cfg["lan"] = lan_fn
+
+
+def address_allowed(addr):
+    """Internes Netz von Home Assistant immer; sonst nur mit Freigabe „HA im LAN“ (optional nur aus Netzen)."""
+    ip = ipaddress.ip_address(addr)
+    if ip in INTERNAL_NET:
+        return True
+    enabled, nets = _cfg["lan"]()
+    return bool(enabled) and (not nets or any(ip in n for n in nets))
 
 
 def _archives():
@@ -77,6 +90,10 @@ def _template():
 def token():
     if not os.path.exists(TOKEN_FILE):
         util.write_json(TOKEN_FILE, {"token": secrets.token_urlsafe(32)})
+        try:
+            identity.save()
+        except OSError as e:
+            util.log.warning(f"Token nicht auf die Platte gespiegelt: {e}")
     return util.read_json(TOKEN_FILE, {})["token"]
 
 
@@ -592,8 +609,8 @@ class Handler(BaseHTTPRequestHandler):
     def _auth(self):
         if not util.TEST_MODE:
             try:
-                if ipaddress.ip_address(self.client_address[0]) not in INTERNAL_NET:
-                    raise AgentError(403, "Nur im internen Netz von Home Assistant.")
+                if not address_allowed(self.client_address[0]):
+                    raise AgentError(403, "Nur im internen Netz von Home Assistant (oder mit Freigabe „HA im LAN“).")
             except ValueError as e:
                 raise AgentError(403, "Unbekannte Adresse.") from e
         got = self.headers.get("Authorization", "")

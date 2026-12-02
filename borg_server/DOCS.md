@@ -177,6 +177,21 @@ vorhandenen Archive um (laufende Nummern neu in zeitlicher Reihenfolge).
 **Prüfung des Repos**: Wochentag (oder täglich/nie) für `borg check` in
 der Wartung, optional vollständig (`--verify-data`, liest alles).
 
+**Home Assistant auf einem anderen Host**: „Backups aus dem LAN annehmen“
+öffnet den Backup-Speicherort (Container-Port 8775) für Adressen außerhalb
+des internen Netzes von Home Assistant, optional nur für bestimmte IPs oder
+Netze. Zusätzlich in der App-Konfiguration unter „Netzwerk“ einen Host-Port
+für 8775 eintragen (Standard: aus). Der Zugang bleibt durch das Token
+geschützt, läuft aber über HTTP ohne Verschlüsselung: nur im eigenen Netz
+oder über VPN.
+
+**MQTT-Broker**: leer = der Broker des Home Assistant auf diesem Host (vom
+Supervisor). Mit eigenem Broker (Host, Port, Benutzer, Passwort, TLS)
+erscheinen die Sensoren in dem Home Assistant, das diesen Broker nutzt. Die
+Geräte und Entitäten behalten ihre IDs, ein Umzug der App ändert in Home
+Assistant also nichts. Das Passwort wird nicht wieder angezeigt; leer lassen
+heißt unverändert.
+
 ## Home Assistant
 
 Mit einem MQTT-Broker (z. B. Mosquitto) legt die App per Discovery Geräte an:
@@ -269,6 +284,42 @@ nicht mehr selbst prunen; `borg prune`/`borg delete` in Client-Skripten
 schlagen fehl und gehören entfernt. Speicherlimit und Passphrase je
 Client gibt es nicht mehr.
 
+## Umzug an einen anderen Host (z. B. Raspberry Pi)
+
+Die Platte trägt alles, was die App braucht: Repo, Puffer, Belegung und
+seit 0.5.7 auch die **Identität** der App unter `.borgsrv/identity`
+(SSH-Host-Keys, Clients mit ihren Public-Keys und Einschränkungen,
+Einstellungen samt Namensschema, Token des HA-Speicherorts; Ordner nur für
+root lesbar). Die App gleicht sie bei jedem Start und jeder Änderung ab.
+
+1. Auf dem neuen Host Home Assistant OS installieren, dieses Repository
+   unter den App-Repositories eintragen und **Borg Server** installieren
+   (amd64 oder aarch64, z. B. Raspberry Pi 4).
+2. Alte App stoppen, Platte abziehen, am neuen Host anstecken.
+3. In der App-Konfiguration die Platte auswählen (Home Assistant gibt der
+   App nur die gewählte Platte frei), Wartungszeit und Spindown nach Bedarf,
+   App starten. Im Log steht „Identität von der Platte übernommen“.
+4. Bei den Clients nur die **Adresse** im Repo-URL ändern. Host-Key und
+   Zugang sind dieselben; `known_hosts` passt, wenn der Eintrag über
+   `HostKeyAlias` oder einen festen Namen geht, sonst die neue Adresse mit
+   demselben Key eintragen. Borg fragt beim ersten Zugriff einmal, ob das
+   Repo umgezogen ist: in Skripten `BORG_RELOCATED_REPO_ACCESS_IS_OK=yes`
+   setzen. Mit einem festen Namen (DNS oder `/etc/hosts`) statt einer IP
+   bleibt der Repo-URL gleich und auch diese Frage entfällt.
+5. Optional: Soll das bisherige Home Assistant weiter seine Backups auf die
+   Platte legen, unter Einstellungen „Backups aus dem LAN annehmen“
+   einschalten, einen Port für 8775 eintragen und dort die Integration
+   **Borg Server** von Hand mit Adresse, Port und Token einrichten
+   (Übersicht → Home Assistant → Von Hand einrichten; das Token zieht mit
+   um). Für die Sensoren im bisherigen Home Assistant dessen MQTT-Broker
+   unter Einstellungen eintragen.
+
+Zurück an den alten Host geht genauso: Seine App erkennt, dass sich die
+Identität auf der Platte inzwischen geändert hat, und übernimmt sie. Wurden
+**beide** Seiten geändert (oder stammt die Platte von einer anderen
+Installation), überschreibt die App nichts, sondern fragt in der Übersicht,
+welche Identität gelten soll.
+
 ## Netzwerk
 
 Der SSH-Port (Standard 2222) gehört nicht ins Internet. Externe Clients
@@ -279,15 +330,16 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
 
 - Die Platte muss beim Start der App angeschlossen sein. Nach dem
   Umstecken die App neu starten.
-- Clients und Einstellungen liegen im Datenordner der App und sind in
-  ihren Home-Assistant-Backups enthalten.
+- Clients und Einstellungen liegen im Datenordner der App (in ihren
+  Home-Assistant-Backups enthalten) und gespiegelt auf der Platte.
 - Ins Repo selbst schreibt immer nur einer (Übertragung aus dem Puffer,
   Wartung, ein Client mit vollem Puffer). Clients und Home Assistant merken
   davon nichts, solange der Puffer reicht.
 - Was zwei Clients gleichzeitig sichern, liegt bis zur Übertragung doppelt
   im Puffer; im Repo wird es dedupliziert.
 - Gepufferte Archive lassen sich erst nach der Übertragung herunterladen.
-- Wer Zugriff auf die Platte selbst hat, kann alles lesen (unverschlüsselt).
+- Wer Zugriff auf die Platte selbst hat, kann alles lesen (unverschlüsselt),
+  auch den privaten SSH-Host-Key und das Token unter `.borgsrv/identity`.
 - Der Wächter arbeitet mit Borg 1.4 und unverschlüsselten Repos. Die App ist
   auf diese Reihe festgelegt: Liefert Alpine eine andere Borg-Fassung, baut
   das Image nicht, statt mit einem unpassenden Wächter zu starten. Welche
@@ -296,3 +348,14 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
   Sperre, aber nur über eine schreibgeschützte Lesesicht: Fällt das Lesen in
   einen laufenden Commit, wartet es kurz und liest neu, statt am Repo etwas
   zu „reparieren“.
+
+## Lizenz
+
+Borg Server steht unter der GNU GPL, Version 3 oder später, Copyright (C) 2026
+Martin Alexander Seuser. Die App bringt
+fremde Software mit eigenen Lizenzen mit (BorgBackup BSD-3-Clause,
+paho-mqtt EPL-2.0/EDL-1.0, Alpine-Pakete, darunter GPL-Software wie BusyBox
+und coreutils). Die Hinweise stehen in `THIRD_PARTY_NOTICES.md`, die
+Paketliste des Images mit Lizenzen unter
+`/usr/share/doc/borg-server/PACKAGES.txt` im Container.
+

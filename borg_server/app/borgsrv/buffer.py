@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Puffer auf der Backup-Platte: eine fest reservierte Datei fester Größe.
 
 Clients (über den Wächter) und Home Assistant schreiben nicht direkt ins Repo,

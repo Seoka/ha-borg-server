@@ -1,0 +1,96 @@
+# Prüft, was GitHub-Rulesets nicht können (siehe .github/rulesets/README.md):
+#  - welcher Branch in main bzw. develop gemergt werden darf,
+#  - dass release/* und feature/* auf develop beruhen (nicht auf main),
+#  - dass ein nach main gemergter release/* oder hotfix/* auch in develop landet.
+name: Git-Flow
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, closed]
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  pruefen:
+    name: Git-Flow prüfen
+    if: github.event.action != 'closed'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Quell- und Zielbranch
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          echo "PR: $HEAD_REF → $BASE_REF"
+          case "$BASE_REF" in
+            main)
+              case "$HEAD_REF" in
+                release/*|hotfix/*) ;;
+                *) echo "::error::Nach main nur aus release/* oder hotfix/* (nicht aus $HEAD_REF)."; exit 1 ;;
+              esac ;;
+            develop)
+              case "$HEAD_REF" in
+                feature/*|release/*|hotfix/*|claude/*|dependabot/*) ;;
+                *) echo "::error::Nach develop nur aus feature/*, release/*, hotfix/* (sowie claude/*, dependabot/*), nicht aus $HEAD_REF."; exit 1 ;;
+              esac ;;
+          esac
+
+          # release/* und feature/* müssen auf develop beruhen: Sie dürfen keine
+          # Commits enthalten, die nur in main und nicht in develop sind.
+          case "$HEAD_REF" in
+            release/*|feature/*)
+              nur_main="$(git rev-list origin/main ^origin/develop)"
+              fremd=""
+              for c in $nur_main; do
+                if git merge-base --is-ancestor "$c" "$HEAD_SHA"; then fremd="$fremd $c"; fi
+              done
+              if [ -n "$fremd" ]; then
+                echo "::error::$HEAD_REF enthält Commits, die nur in main stehen ($fremd). release/* und feature/* müssen von develop (bzw. einem feature/*) abzweigen."
+                exit 1
+              fi ;;
+          esac
+          echo "Git-Flow passt."
+
+  zurueckfuehren:
+    name: release/hotfix nach develop zurückführen
+    if: >-
+      github.event.action == 'closed' && github.event.pull_request.merged &&
+      github.base_ref == 'main' &&
+      (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: PR nach develop anlegen (falls nötig)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -eu
+          if git merge-base --is-ancestor "$HEAD_SHA" origin/develop; then
+            echo "$HEAD_REF ist schon in develop."; exit 0
+          fi
+          offen="$(gh pr list -R "$REPO" --head "$HEAD_REF" --base develop --state open --json number --jq length)"
+          if [ "$offen" != "0" ]; then echo "PR nach develop ist schon offen."; exit 0; fi
+          text="$HEAD_REF wurde nach main gemergt, steht aber noch nicht in develop. Git-Flow verlangt beides."
+          if git ls-remote --exit-code --heads origin "$HEAD_REF" >/dev/null &&
+             gh pr create -R "$REPO" --head "$HEAD_REF" --base develop \
+               --title "$HEAD_REF nach develop zurückführen" \
+               --body "$text Hinweis: Von Actions angelegte PRs starten die CI nicht von selbst; einmal schließen und wieder öffnen startet sie."; then
+            exit 0
+          fi
+          gh issue create -R "$REPO" --title "$HEAD_REF fehlt in develop" --body "$text"

@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Simuliert den HA-Schutzmodus: Container NICHT privilegiert, nur das
 # ausgewählte Gerät (ganze Platte) ist per cgroup freigegeben, die
 # Partitionen nicht. Erwartung: unbekannter Inhalt wird nur mit ausdrücklicher

@@ -10,3 +10,4 @@ configuration:
     description: Time of day (HH:MM) for daily cleanup and (on the configured day) checks.
 network:
   22/tcp: SSH for borg serve
+  8775/tcp: Backup location for a Home Assistant on another host (enable "HA on the LAN" in the app)

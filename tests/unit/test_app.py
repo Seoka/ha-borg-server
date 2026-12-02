@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Hauptprogramm, Oberfläche (JSON-API über HTTP) und Downloads gegen ein echtes Repo."""
 
 import http.client
@@ -334,3 +335,72 @@ def test_main_entry(monkeypatch):
     monkeypatch.setattr(main.signal, "signal", lambda *a: None)
     main.main()
     assert len(seen) == 1
+
+
+def test_identity_and_network_settings(app, monkeypatch, ssh_key):
+    from borgsrv import identity
+    identity._state.update(conflict=None, last=None)
+    # Ohne Abgleich gibt es keine Kopie auf der Platte -> Konflikt lösen geht nicht
+    assert api(app, "POST", "/api/identity", {"keep": "disk"})[0] == 409
+    assert app.sync_identity() == "saved"
+    assert api(app, "GET", "/api/state")[1]["identity"]["on_disk"] is True
+    assert api(app, "POST", "/api/identity", {"keep": "x"})[0] == 400
+    restarted = []
+    monkeypatch.setattr(app, "restart_mqtt", lambda: restarted.append(1))
+    monkeypatch.setattr(main.haagent, "announce", lambda: None)
+    assert api(app, "POST", "/api/identity", {"keep": "disk"})[0] == 200 and restarted
+    assert api(app, "POST", "/api/identity", {"keep": "data"})[0] == 200
+    with pytest.raises(ValueError):
+        app.resolve_identity("x")
+    monkeypatch.setattr(main.identity, "sync", lambda: (_ for _ in ()).throw(OSError("ro")))
+    assert app.sync_identity() is None
+
+    # HA im LAN und eigener MQTT-Broker
+    restarted.clear()
+    st, s, _ = api(app, "POST", "/api/settings", {"ha_lan": True, "ha_lan_from": "192.168.178.0/24",
+                                                  "mqtt_host": "192.168.178.97", "mqtt_user": "borg",
+                                                  "mqtt_password": "geheim"})
+    assert st == 200 and s["ha_lan"] is True and "mqtt_password" not in s and s["mqtt_password_set"] is True
+    assert restarted == [1]
+    assert api(app, "POST", "/api/settings", {"buffer_gib": 4})[0] == 200 and restarted == [1]
+    assert "mqtt_password" not in api(app, "GET", "/api/settings")[1]
+    enabled, nets = app.ha_lan()
+    assert enabled and str(nets[0]) == "192.168.178.0/24"
+    monkeypatch.setattr(web.supervisor, "self_info", lambda: {"hostname": "abc-borg", "network": {"8775/tcp": 8775}})
+    a = api(app, "GET", "/api/ha-agent")[1]
+    assert a["lan"] is True and a["lan_port"] == 8775 and a["lan_hosts"] == ["192.168.1.5"]
+    from borgsrv import store as st_mod
+    monkeypatch.setattr(st_mod, "lan_networks", lambda t: (_ for _ in ()).throw(ValueError()))
+    assert app.ha_lan() == (False, [])
+
+
+def test_mqtt_own_broker(app, monkeypatch):
+    made = []
+
+    class Fake:
+        def __init__(self, cfg, cb, version):
+            made.append(cfg)
+            self.repo_names = None
+
+        def start(self):
+            pass
+
+        def stop(self):
+            raise OSError("weg")
+
+    monkeypatch.setattr(main.mqtt, "Mqtt", Fake)
+    monkeypatch.setattr(main.supervisor, "mqtt", lambda: {"host": "core-mosquitto"})
+    app.start_mqtt()
+    assert made[-1]["host"] == "core-mosquitto"
+    app.store.set_settings({"mqtt_host": "mq.lan", "mqtt_port": 8883, "mqtt_tls": True})
+    app.restart_mqtt()                                  # Fehler beim Stoppen des alten nur geloggt
+    assert made[-1] == {"host": "mq.lan", "port": 8883, "username": "", "password": "", "ssl": True}
+    app.store.set_settings({"mqtt_host": ""})
+    monkeypatch.setattr(main.supervisor, "mqtt", lambda: None)
+    app.restart_mqtt()
+    assert app.mqtt is None
+
+
+def test_mount_hint_for_new_host(app, monkeypatch):
+    monkeypatch.setattr(disks, "mount", lambda v: (_ for _ in ()).throw(disks.DiskError("Platte 'x' nicht gefunden. Angesteckt?")))
+    assert app.mount() is False and "App-Konfiguration" in app.disk_error

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """borg-Befehle, die das Repo nur lesen, ohne Sperre und ohne je zu „reparieren“.
 
 ``borg … --bypass-lock`` öffnet das Repo ohne Sperre, würde aber bei einem gerade

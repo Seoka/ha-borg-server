@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Plattenübersicht (nur lesend) und Formatieren über die API, für jedes
 # Dateisystem. Loop-Devices statt USB-Platten (BORG_SERVER_TEST_ALLOW_LOOP=1).
 set -euo pipefail

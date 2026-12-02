@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Gemeinsame Funktionen. Wird von den anderen Skripten per "source" geladen.
 
 OPTIONS_FILE="${OPTIONS_FILE:-/data/options.json}"

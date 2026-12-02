@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Unit-Tests (pytest) im Client-Image: echtes borg, echtes Python der App, ohne Platte und ohne Docker-im-Docker.
 # Abdeckung: borg_server/app/borgsrv, Mindestwert in tests/unit/.coveragerc (fail_under).
 set -euo pipefail

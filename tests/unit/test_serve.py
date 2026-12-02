@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Wächter und Puffer mit echten borg-Clients (borg create/list/extract über borgsrv.serve)."""
 
 import json

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Zugriff auf die Supervisor-API (nur was die App mit Rolle "default" darf)."""
 
 import json

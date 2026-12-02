@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 import os
 
 import pytest
@@ -97,6 +98,26 @@ def test_settings(st):
     from borgsrv import util
     util.write_json(store.SETTINGS_FILE, {"archive_template": naming.OLD_DEFAULT})
     assert st.settings()["archive_template"] == naming.DEFAULT_TEMPLATE
+
+
+def test_network_settings(st):
+    s = st.set_settings({"ha_lan": 1, "ha_lan_from": "192.168.178.97, 10.0.0.0/8", "mqtt_host": "mq.lan",
+                         "mqtt_port": "1884", "mqtt_user": "u", "mqtt_password": "p", "mqtt_tls": 1})
+    assert s["ha_lan"] is True and s["ha_lan_from"] == "192.168.178.97,10.0.0.0/8"
+    assert [str(n) for n in store.lan_networks(s["ha_lan_from"])] == ["192.168.178.97/32", "10.0.0.0/8"]
+    assert store.mqtt_config(s) == {"host": "mq.lan", "port": 1884, "username": "u", "password": "p", "ssl": True}
+    s = st.set_settings({"mqtt_password": ""})              # leer = unverändert
+    assert s["mqtt_password"] == "p"
+    v = store.public_settings(s)
+    assert "mqtt_password" not in v and v["mqtt_password_set"] is True
+    s = st.set_settings({"mqtt_user": ""})                  # ohne Benutzer kein Passwort
+    assert s["mqtt_password"] == "" and store.public_settings(s)["mqtt_password_set"] is False
+    s = st.set_settings({"mqtt_host": ""})
+    assert store.mqtt_config(s) is None
+    for bad, msg in (({"ha_lan_from": "192.168.1.300"}, "LAN"), ({"mqtt_host": "a b"}, "Broker"),
+                     ({"mqtt_port": "x"}, "Zahl"), ({"mqtt_port": 70000}, "65535")):
+        with pytest.raises(store.ValidationError, match=msg):
+            st.set_settings(bad)
 
 
 def test_authorized_keys(st, ssh_key):

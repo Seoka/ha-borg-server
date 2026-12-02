@@ -15,7 +15,7 @@ jobs:
       - name: shellcheck
         run: shellcheck -x -P borg_server/scripts:tests borg_server/scripts/*.sh tests/*.sh
       - name: ruff
-        run: pipx run ruff==0.17.6 check --select E,F,W,B,I --ignore E501 borg_server/app custom_components tests/unit
+        run: pipx run ruff==0.17.6 check --select E,F,W,B,I --ignore E501 borg_server/app custom_components tests/unit tools
       - name: YAML parsen
         run: |
           for f in repository.yaml borg_server/config.yaml borg_server/translations/*.yaml .github/dependabot.yml; do
@@ -30,6 +30,8 @@ jobs:
           integ="$(python3 -c 'import json; print(json.load(open("custom_components/borg_server/manifest.json"))["version"])')"
           [ "$app" = "$integ" ] || { echo "config.yaml $app ≠ manifest.json $integ"; exit 1; }
           grep -q "^## $app\$" borg_server/CHANGELOG.md || { echo "CHANGELOG ohne Eintrag für $app"; exit 1; }
+      - name: Lizenz im Image gleich der im Repo
+        run: cmp LICENSE borg_server/LICENSE
 
   test:
     runs-on: ubuntu-latest
@@ -48,3 +50,19 @@ jobs:
         run: sudo tests/protected.sh
       - name: Home Assistant End-to-End (Backup-Speicherort)
         run: sudo tests/ha_e2e.sh
+
+  arm64:
+    # aarch64 (z. B. Raspberry Pi 4): Image bauen und Unit-Tests nativ auf ARM
+    runs-on: ubuntu-24.04-arm
+    needs: lint
+    steps:
+      - uses: actions/checkout@v7
+      - name: Image bauen (arm64)
+        run: tests/build.sh
+      - name: Architektur prüfen
+        run: |
+          arch="$(docker run --rm --entrypoint uname borg-server:test -m)"
+          [ "$arch" = "aarch64" ] || { echo "Image ist $arch, nicht aarch64"; exit 1; }
+          docker run --rm --entrypoint borg borg-server:test --version
+      - name: Unit-Tests (arm64)
+        run: tests/unit.sh

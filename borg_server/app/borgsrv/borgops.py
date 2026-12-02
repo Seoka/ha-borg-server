@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Status je Client (aus dem gemeinsamen Repo) und Wartung: prune je Client, dann compact und check."""
 
 import datetime as dt

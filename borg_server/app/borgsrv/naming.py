@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Festes Namensschema der Archive im gemeinsamen Repo.
 
 Schema = Text mit Variablen in geschweiften Klammern, z. B.

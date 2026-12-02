@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """HA-Backup-Speicherort: Upload in den Puffer, Übernahme ins Repo, Rückbau, Löschen, HTTP-API."""
 
 import base64
@@ -200,6 +201,8 @@ def test_errors(agent, monkeypatch):
     assert call(port, "GET", "/api/ha/backups")[0] == 500
     monkeypatch.setattr(util, "TEST_MODE", False)
     assert call(port, "GET", "/api/ha/info")[0] == 403                 # 127.0.0.1 ist nicht das HA-Netz
+    monkeypatch.setitem(haagent._cfg, "lan", lambda: (True, []))      # Freigabe „HA im LAN“
+    assert call(port, "GET", "/api/ha/info")[0] != 403
 
 
 def test_upload_rejections(agent, monkeypatch):
@@ -290,3 +293,13 @@ def test_status_and_announce(agent, monkeypatch):
     with pytest.raises(haagent.AgentError):
         haagent.list_backups()
     assert haagent.decode_comment("ha1:!!!") is None and haagent.decode_comment(None) is None
+
+
+def test_address_allowed(monkeypatch):
+    import ipaddress
+    monkeypatch.setitem(haagent._cfg, "lan", lambda: (False, []))
+    assert haagent.address_allowed("172.30.32.1") and not haagent.address_allowed("192.168.178.97")
+    monkeypatch.setitem(haagent._cfg, "lan", lambda: (True, [ipaddress.ip_network("192.168.178.0/24")]))
+    assert haagent.address_allowed("192.168.178.97") and not haagent.address_allowed("10.0.0.1")
+    haagent.configure(haagent._cfg["template"], haagent._cfg["on_change"], haagent._cfg["clients"])
+    assert haagent._cfg["lan"]()[0] is True                           # ohne lan_fn bleibt die Einstellung

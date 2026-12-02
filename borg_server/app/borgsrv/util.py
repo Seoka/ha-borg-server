@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Gemeinsame Helfer: Pfade, Logging, Prozesse, JSON-Dateien."""
 
 import datetime as dt

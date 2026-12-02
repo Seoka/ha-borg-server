@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Einstiegspunkt: Platte einhängen, sshd, Zeitpläne, MQTT und Oberfläche."""
 
 import datetime as dt
@@ -13,6 +14,7 @@ from . import (
     disks,
     downloads,
     haagent,
+    identity,
     mqtt,
     naming,
     repo,
@@ -83,8 +85,37 @@ class App:
             return True
         except disks.DiskError as e:
             self.disk_error = str(e)
+            if "nicht gefunden" in self.disk_error:
+                self.disk_error += (" Neuer Host oder anderer Anschluss: Platte in der App-Konfiguration "
+                                    "auswählen und die App neu starten.")
             util.log.warning(f"Platte nicht eingehängt: {e}")
             return False
+
+    def sync_identity(self):
+        """Identität (Host-Keys, Clients, Einstellungen, Token) mit der Platte abgleichen."""
+        try:
+            return identity.sync()
+        except OSError as e:
+            util.log.warning(f"Identität auf der Platte: {e}")
+            return None
+
+    def resolve_identity(self, keep):
+        """Konflikt auflösen: keep = "disk" (von der Platte übernehmen) oder "data" (Platte überschreiben)."""
+        if not util.is_mounted() or not identity.has_disk_copy():
+            raise RuntimeError("Keine Identität auf der Platte.")
+        if keep == "disk":
+            identity.restore()
+            util.log.info("Identität von der Platte übernommen (aus der Oberfläche).")
+            self.sshd.stop()            # neuer Host-Key: sshd neu starten
+            self.apply_clients()
+            haagent.announce()
+            self.restart_mqtt()
+        elif keep == "data":
+            identity.save(force=True)
+            util.log.info("Identität dieser Installation auf die Platte geschrieben (aus der Oberfläche).")
+        else:
+            raise ValueError("keep: disk oder data")
+        self.refresh_status()
 
     def template(self):
         return self.store.settings()["archive_template"]
@@ -147,6 +178,7 @@ class App:
             finally:
                 usage.resume()
                 self.mount()
+                self.sync_identity()
                 self.prepare_repo()
                 self.apply_clients()
             self.repos.refresh(force=True)
@@ -425,25 +457,24 @@ class App:
     def run(self):
         util.log.info(f"Borg Server {VERSION} startet ({borg_version()}).")
         os.makedirs(util.STATE_DIR, exist_ok=True)
-        sshd.ensure_host_keys()
-        util.log.info(f"Host-Key: {sshd.host_key_fingerprint()}")
-
         web.serve(self)
         self.mount()
+        # Erst einhängen, dann Identität abgleichen: an einem neuen Host kommen
+        # Host-Keys, Clients und Einstellungen von der Platte.
+        self.sync_identity()
+        sshd.ensure_host_keys()
+        haagent.token()
+        self.sync_identity()      # neu erzeugte Keys bzw. Token gleich auf die Platte
+        util.log.info(f"Host-Key: {sshd.host_key_fingerprint()}")
+
         self.prepare_repo()
         self.apply_clients()
-        haagent.configure(self.template, self.refresh_status, self.client_names)
+        haagent.configure(self.template, self.refresh_status, self.client_names, self.ha_lan)
         haagent.serve()
         haagent.announce()
         downloads.cleanup()
 
-        cfg = supervisor.mqtt()
-        if cfg:
-            self.mqtt = mqtt.Mqtt(cfg, self.on_command, VERSION)
-            self.mqtt.repo_names = sorted(c["name"] for c in self.store.clients())
-            self.mqtt.start()
-        else:
-            util.log.info("Kein MQTT-Broker verfügbar, Geräte in Home Assistant werden nicht angelegt.")
+        self.start_mqtt()
 
         self.resume_rename()
         threading.Thread(target=self.scheduler, daemon=True, name="scheduler").start()
@@ -453,6 +484,36 @@ class App:
                          name="transfer").start()
         self.stopping.wait()
         self.shutdown()
+
+    def ha_lan(self):
+        s = self.store.settings()
+        try:
+            nets = store.lan_networks(s.get("ha_lan_from"))
+        except ValueError:
+            return False, []
+        return bool(s.get("ha_lan")), nets
+
+    def start_mqtt(self):
+        """Eigener Broker aus den Einstellungen, sonst der vom Supervisor."""
+        own = store.mqtt_config(self.store.settings())
+        cfg = own or supervisor.mqtt()
+        if cfg:
+            if own:
+                util.log.info(f"MQTT: eigener Broker {own['host']}:{own['port']}.")
+            self.mqtt = mqtt.Mqtt(cfg, self.on_command, VERSION)
+            self.mqtt.repo_names = sorted(c["name"] for c in self.store.clients())
+            self.mqtt.start()
+        else:
+            self.mqtt = None
+            util.log.info("Kein MQTT-Broker verfügbar, Geräte in Home Assistant werden nicht angelegt.")
+
+    def restart_mqtt(self):
+        if self.mqtt:
+            try:
+                self.mqtt.stop()
+            except Exception as e:  # noqa: BLE001 - alter Broker ist egal
+                util.log.info(f"MQTT beenden: {e}")
+        self.start_mqtt()
 
     def shutdown(self):
         util.log.info("Stoppe ...")
