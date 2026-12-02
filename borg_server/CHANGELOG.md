@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.7
+## Unveröffentlicht
 
 - **Lizenz: GPL-3.0-or-later** (`LICENSE`), Lizenzkennung in jeder
   Quelldatei.
