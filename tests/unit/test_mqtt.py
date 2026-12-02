@@ -71,7 +71,7 @@ def test_lifecycle(m):
     q._on_message(fake, None, SimpleNamespace(topic="borg_server/cmd/maintenance"))
     assert cmds == ["maintenance"]
     q.on_command = lambda c: 1 / 0
-    q._on_message(fake, None, SimpleNamespace(topic="borg_server/cmd/check"))     # Fehler nur geloggt
+    q._on_message(fake, None, SimpleNamespace(topic="borg_server/cmd/check"))
     q._on_disconnect(fake, None, {}, 0)
     assert not q.connected.is_set()
     q.stop()
@@ -81,7 +81,7 @@ def test_lifecycle(m):
 def test_publish_state(m):
     q, fake, _ = m
     q.publish_state({"x": 1}, {"a": {}})
-    assert "borg_server/state" not in fake.published       # nicht verbunden
+    assert "borg_server/state" not in fake.published, "nicht verbunden"
     q.connected.set()
     repos = {"a": {"last_backup": "t", "archives": 3, "size": 2**30, "space": {"exclusive": 2**31, "shared": 0},
                    "maintenance": {"state": "fehler", "message": "kaputt"}, "active": {"state": "sichert"},
@@ -93,7 +93,8 @@ def test_publish_state(m):
                  "maintenance": "fehler", "overdue": True, "running": True, "error_flag": True, "error": "kaputt"}
     b = json.loads(fake.published["borg_server/repo/b"])
     assert b["exclusive_gib"] is None and b["error"] == "repo" and b["maintenance"] == "unbekannt"
-    q.publish_state({}, {"a": {}})          # b weg: Entitäten entfernen
+    without_b = {"a": {}}
+    q.publish_state({}, without_b)
     assert fake.published["homeassistant/sensor/borg_b_archives/config"] == ""
     assert fake.published["borg_server/repo/b"] == ""
     assert q.repo_names == ["a"]

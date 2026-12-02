@@ -19,7 +19,7 @@ cleanup() {
 trap cleanup EXIT
 sg() { docker run --rm --privileged -v /dev:/dev --entrypoint sgdisk "$TAG" "$@" >/dev/null; }
 hash() { sha256sum "$1" | cut -d' ' -f1; }
-run() {   # nur dieses Gerät freigeben, wie der Supervisor im Schutzmodus
+run_with_only_this_device_like_protection_mode() {
     start_srv "$(jq -n --arg d "$1" '{disk: $d, hdd_idle_minutes: 0, maintenance_time: "05:00"}')" \
         --cap-add SYS_ADMIN --cap-add SYS_RAWIO --security-opt apparmor=unconfined \
         --device "$1" -v /sys:/sys:ro -e BORG_SERVER_TEST_ALLOW_LOOP=1
@@ -38,7 +38,7 @@ sg -n 1:0:0 -c 1:hassos-data "$sysloop"; partx -a "$sysloop" 2>/dev/null || true
 mkfs.ext4 -q "${sysloop}p1"
 h_disk="$(hash "$work/disk.img")"; h_sys="$(hash "$work/sys.img")"
 
-run "$loop"
+run_with_only_this_device_like_protection_mode "$loop"
 p="$(api GET disks | jq --arg n "$(basename "$loop")" '.disks[] | select(.name==$n) | .partitions[0]')"
 [[ "$(jq -r .readable <<<"$p")" == "false" && "$(jq -r .gpt_name <<<"$p")" == "Daten" ]] || fail "Partition: $p"
 [[ "$(api GET state | jq -r .server.mounted)" == "false" ]] || fail "unlesbare Partition eingehängt"
@@ -56,7 +56,7 @@ st="$(api GET state)"
 [[ "$(jq -r .server.mounted <<<"$st")" == "true" && "$(jq -r .server.sshd <<<"$st")" == "true" ]] || fail "nicht eingehängt"
 pass "Schutzmodus: mit Bestätigung ext4 auf der ganzen Platte, eingehängt, sshd läuft"
 
-run "$sysloop"
+run_with_only_this_device_like_protection_mode "$sysloop"
 id="$(fmt "$sysloop" true)"
 [[ "$(wait_job "$id")" == "fehler" && "$(job_message "$id")" == *"Systemplatte"* ]] || fail "Systemplatte: $(job_message "$id")"
 [[ "$(hash "$work/sys.img")" == "$h_sys" ]] || fail "Systemplatte verändert"

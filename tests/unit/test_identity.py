@@ -10,7 +10,6 @@ from borgsrv import identity, store, util
 
 
 def _install(name, key_body="AAAA"):
-    """Eine „Installation“ in /data: Host-Key, ein Client, Einstellungen, Token."""
     os.makedirs(os.path.join(util.DATA_DIR, "ssh"), exist_ok=True)
     for k in ("ed25519", "rsa"):
         with open(os.path.join(util.DATA_DIR, "ssh", f"ssh_host_{k}_key"), "w") as f:
@@ -60,36 +59,40 @@ def test_first_start_writes_disk_copy(mounted):
 def test_move_to_new_host_and_back(mounted):
     _install("alt")
     identity.sync()
-    old_data = os.path.join(util.DATA_DIR + "-alt")
-    shutil.copytree(util.DATA_DIR, old_data)       # /data des alten Hosts aufheben
-
-    # Neuer Host: /data frisch (nur neu erzeugte Host-Keys), Platte mit Identität
-    _wipe_data()
-    os.makedirs(os.path.join(util.DATA_DIR, "ssh"))
-    with open(os.path.join(util.DATA_DIR, "ssh", "ssh_host_ed25519_key.pub"), "w") as f:
-        f.write("ssh-ed25519 NEU root@pi\n")
+    old_host_data = os.path.join(util.DATA_DIR + "-alt")
+    shutil.copytree(util.DATA_DIR, old_host_data)
+    _start_new_host_with_only_fresh_host_keys()
     assert identity.sync() == "restored"
     assert _clients() == ["alt"]
     with open(os.path.join(util.DATA_DIR, "ssh", "ssh_host_ed25519_key.pub")) as f:
         assert "AAAAalt" in f.read()
     assert util.read_json(os.path.join(util.DATA_DIR, "ha_agent_token"), None)["token"] == "t-alt"
 
-    # Auf dem neuen Host ändert sich etwas -> landet auf der Platte
     util.write_json(store.CLIENTS_FILE, [{"name": "alt"}, {"name": "pi"}])
-    assert identity.save() is True
-
-    # Zurück an den alten Host: dessen /data ist seit dem Abgleich unverändert -> Platte gewinnt
-    shutil.rmtree(util.DATA_DIR)
-    shutil.copytree(old_data, util.DATA_DIR)
-    assert identity.sync() == "restored"
+    assert identity.save() is True, "Änderung auf dem neuen Host landet auf der Platte"
+    _return_to_host(old_host_data)
+    assert identity.sync() == "restored", "unverändertes /data des alten Hosts: Platte gewinnt"
     assert _clients() == ["alt", "pi"]
-    shutil.rmtree(old_data)
+
+
+def _start_new_host_with_only_fresh_host_keys():
+    _wipe_data()
+    os.makedirs(os.path.join(util.DATA_DIR, "ssh"))
+    with open(os.path.join(util.DATA_DIR, "ssh", "ssh_host_ed25519_key.pub"), "w") as f:
+        f.write("ssh-ed25519 NEU root@pi\n")
+
+
+def _return_to_host(host_data):
+    shutil.rmtree(util.DATA_DIR)
+    shutil.copytree(host_data, util.DATA_DIR)
+    shutil.rmtree(host_data)
 
 
 def test_disk_stale_is_updated(mounted):
     _install("alt")
     identity.sync()
-    util.write_json(store.CLIENTS_FILE, [{"name": "neu"}])    # geändert, während die Platte fehlte
+    changed_while_disk_was_missing = [{"name": "neu"}]
+    util.write_json(store.CLIENTS_FILE, changed_while_disk_was_missing)
     assert identity.sync() == "saved"
     assert util.read_json(os.path.join(identity.disk_dir(), "clients.json"), None) == [{"name": "neu"}]
 
@@ -97,21 +100,19 @@ def test_disk_stale_is_updated(mounted):
 def test_conflict_needs_a_decision(mounted):
     _install("a")
     identity.sync()
-    a_data = util.DATA_DIR + "-a"
-    shutil.copytree(util.DATA_DIR, a_data)          # Host A merkt sich seinen Abgleich
+    host_a_data = util.DATA_DIR + "-a"
+    shutil.copytree(util.DATA_DIR, host_a_data)
     shutil.rmtree(identity.disk_dir())
     _wipe_data()
-    _install("b", key_body="BBBB")                  # Platte bekommt die Identität von „b“
+    _install("b", key_body="BBBB")
     identity.sync()
-    shutil.rmtree(util.DATA_DIR)
-    shutil.copytree(a_data, util.DATA_DIR)          # zurück an Host A, dort hat sich auch etwas geändert
-    shutil.rmtree(a_data)
+    _return_to_host(host_a_data)
     util.write_json(store.CLIENTS_FILE, [{"name": "a"}, {"name": "a2"}])
     assert identity.sync() == "conflict"
     c = identity.status()["conflict"]
     assert c["disk"]["clients"] == ["b"] and c["data"]["clients"] == ["a", "a2"]
     assert c["disk"]["host_key"].endswith("BBBBb") and c["disk"]["saved_at"]
-    assert identity.save() is False                 # nichts überschreiben, solange offen
+    assert identity.save() is False, "nichts überschreiben, solange der Konflikt offen ist"
     assert util.read_json(os.path.join(identity.disk_dir(), "clients.json"), None)[0]["name"] == "b"
     assert identity.save(force=True) is True
     assert identity.status()["conflict"] is None

@@ -30,7 +30,7 @@ def test_script_ok_and_error(monkeypatch):
     monkeypatch.setattr(disks.util, "run", lambda cmd, timeout=None: R("", 1))
     with pytest.raises(disks.DiskError, match="spindown fehlgeschlagen"):
         disks._script("spindown")
-    disks.spindown(5, "/dev/x")       # Fehler nur geloggt
+    disks.spindown(5, "/dev/x")
 
 
 def test_format_removes_marker(monkeypatch):

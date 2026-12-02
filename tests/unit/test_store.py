@@ -106,12 +106,13 @@ def test_network_settings(st):
     assert s["ha_lan"] is True and s["ha_lan_from"] == "192.168.178.97,10.0.0.0/8"
     assert [str(n) for n in store.lan_networks(s["ha_lan_from"])] == ["192.168.178.97/32", "10.0.0.0/8"]
     assert store.mqtt_config(s) == {"host": "mq.lan", "port": 1884, "username": "u", "password": "p", "ssl": True}
-    s = st.set_settings({"mqtt_password": ""})              # leer = unverändert
-    assert s["mqtt_password"] == "p"
+    s = st.set_settings({"mqtt_password": ""})
+    assert s["mqtt_password"] == "p", "leeres Passwort lässt das alte stehen"
     v = store.public_settings(s)
     assert "mqtt_password" not in v and v["mqtt_password_set"] is True
-    s = st.set_settings({"mqtt_user": ""})                  # ohne Benutzer kein Passwort
-    assert s["mqtt_password"] == "" and store.public_settings(s)["mqtt_password_set"] is False
+    s = st.set_settings({"mqtt_user": ""})
+    assert s["mqtt_password"] == "", "ohne Benutzer kein Passwort"
+    assert store.public_settings(s)["mqtt_password_set"] is False
     s = st.set_settings({"mqtt_host": ""})
     assert store.mqtt_config(s) is None
     for bad, msg in (({"ha_lan_from": "192.168.1.300"}, "LAN"), ({"mqtt_host": "a b"}, "Broker"),

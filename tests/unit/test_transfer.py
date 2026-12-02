@@ -13,22 +13,21 @@ def test_prepare_resize_and_limits(borg_repo, monkeypatch):
     transfer.configure(lambda: 1, lambda: resized.append(1))
     resized = []
     size, why = transfer.wanted()
-    assert size == 2**30 or why                 # 1 GiB oder durch freien Platz begrenzt
+    one_gib = 2**30
+    assert size == one_gib or why, "1 GiB oder durch freien Platz begrenzt"
     monkeypatch.setattr(transfer, "TEST_SIZE", 16 * MiB)
     transfer.prepare()
     b = transfer.get()
     assert b.size == 16 * MiB and transfer.config()["size"] == 16 * MiB
-    # neue Größe, Puffer nicht leer: erst später
     b.create_unit("u", {"type": "session", "client": "c", "commits": 1})
     monkeypatch.setattr(transfer, "TEST_SIZE", 24 * MiB)
     transfer.prepare()
     transfer.maybe_resize()
-    assert transfer.get().size == 16 * MiB
+    assert transfer.get().size == 16 * MiB, "Puffer nicht leer: neue Größe erst später"
     b.remove_unit("u")
     transfer.maybe_resize()
     assert transfer.get().size == 24 * MiB and resized == [1]
-    transfer.maybe_resize()                     # passt schon
-    # zu wenig Platz
+    transfer.maybe_resize()
     monkeypatch.setattr(transfer, "TEST_SIZE", 4 * MiB)
     transfer.prepare()
     monkeypatch.setattr(transfer.os, "statvfs", lambda p: (_ for _ in ()).throw(OSError()))
