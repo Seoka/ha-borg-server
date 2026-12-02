@@ -493,6 +493,25 @@ sleep 3
 bc good borg list --short "$R" >/dev/null || fail "Login nach Neustart"
 pass "Neustart: Clients und Zugang bleiben erhalten"
 
+# --- Umstecken an einen neuen Host: Identität kommt von der Platte ------------
+hk_before="$(api GET state | jq -r .host_key)"
+docker exec "$srv" test -f /backup-disk/.borgsrv/identity/ssh/ssh_host_ed25519_key || fail "Host-Key nicht auf der Platte"
+[[ "$(docker exec "$srv" stat -c %a /backup-disk/.borgsrv/identity)" == "700" ]] || fail "Identität auf der Platte nicht 0700"
+echo "borg-alt $(cut -d' ' -f1,2 "$work/data/ssh/ssh_host_ed25519_key.pub")" >"$work/client/known_hosts"
+docker rm -f "$srv" >/dev/null
+mv "$work/data" "$work/data-alt" && mkdir "$work/data"         # neue Installation, leeres /data
+start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5 "${BUF[@]}"
+wait_log "Identität von der Platte übernommen" || fail "Identität nicht übernommen"
+wait_log "sshd läuft" || fail "sshd nach Umstecken"
+[[ "$(api GET state | jq -r .host_key)" == "$hk_before" ]] || fail "Host-Key nach Umstecken anders"
+[[ "$(api GET state | jq -r '.clients[].name')" == "seoka" ]] || fail "Clients nach Umstecken"
+docker exec -e BORG_RSH="ssh -i /keys/good -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/keys/known_hosts -o HostKeyAlias=borg-alt -o LogLevel=ERROR" \
+    -e BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes -e BORG_BASE_DIR=/tmp/borg-good "$cli" borg list --short "$R" >/dev/null \
+    || fail "Login mit altem known_hosts nach Umstecken"
+[[ "$(api GET settings | jq -r .archive_template)" == "$(jq -r .archive_template "$work/data-alt/settings.json")" ]] || fail "Einstellungen nach Umstecken"
+[[ "$(jq -r .token "$work/data/ha_agent_token")" == "$(jq -r .token "$work/data-alt/ha_agent_token")" ]] || fail "Token nach Umstecken"
+pass "Umstecken: neue Installation übernimmt Host-Key, Clients, Einstellungen und Token von der Platte"
+
 # --- Ohne Platte: Oberfläche ja, sshd nein ----------------------------------
 start_srv "$(jq -n '{disk: "/dev/disk/by-id/gibt-es-nicht", maintenance_time: "05:00"}')" --network "$net" --privileged -v /dev:/dev
 sleep 2
@@ -511,5 +530,19 @@ out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' "http://$srv:80
 out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $tok" "http://$srv:8775/api/ha/info")"
 [[ "$out" == "403" ]] || fail "HA-Speicherort außerhalb des HA-Netzes erreichbar ($out)"
 pass "Oberfläche nur über den Ingress-Proxy, HA-Speicherort nur aus dem HA-Netz erreichbar"
+
+# --- HA-Speicherort aus dem LAN freigegeben -------------------------------------
+docker rm -f "$srv" >/dev/null
+jq '.ha_lan = true | .ha_lan_from = ""' "$work/data/settings.json" >"$work/s.json" && mv "$work/s.json" "$work/data/settings.json"
+docker run -d --name "$srv" --network "$net" -v "$work/data:/data" "$TAG" >/dev/null
+sleep 3
+out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer falsch" "http://$srv:8775/api/ha/info")"
+[[ "$out" == "401" ]] || fail "HA im LAN: falsches Token nicht abgelehnt ($out)"
+out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $tok" "http://$srv:8775/api/ha/info")"
+[[ "$out" == "200" ]] || fail "HA im LAN: nicht erreichbar ($out)"
+jq '.ha_lan_from = "10.255.255.0/24"' "$work/data/settings.json" >"$work/s.json" && mv "$work/s.json" "$work/data/settings.json"
+out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $tok" "http://$srv:8775/api/ha/info")"
+[[ "$out" == "403" ]] || fail "HA im LAN: Adressfilter greift nicht ($out)"
+pass "HA-Speicherort im LAN: nur mit Freigabe, Token und passender Adresse"
 
 echo "Alle Tests bestanden."

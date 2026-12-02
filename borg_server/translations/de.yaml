@@ -10,3 +10,4 @@ configuration:
     description: Uhrzeit (HH:MM), zu der täglich aufgeräumt und (am eingestellten Tag) geprüft wird.
 network:
   22/tcp: SSH für borg serve
+  8775/tcp: Backup-Speicherort für ein Home Assistant auf einem anderen Host (Freigabe „HA im LAN“ in der App)
