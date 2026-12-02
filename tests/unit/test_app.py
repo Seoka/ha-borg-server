@@ -119,15 +119,7 @@ def test_ui_clients_settings_state(app, ssh_key):
     assert open(store.AUTH_FILE).read() == ""
 
 
-def test_archives_delete_download(app, ssh_key):
-    app.store.upsert({"name": "seoka", "public_key": ssh_key})
-    src = make_source(None, {"a.txt": "hallo", "d/b.txt": "welt"})
-    borg_create("seoka-2026-01-01-10-00-00", src, timestamp="2026-01-01T09:00:00")
-    borg_create("seoka-2026-01-02-10-00-00", src, timestamp="2026-01-02T09:00:00")
-    st, body, _ = api(app, "GET", "/api/archives")
-    assert st == 200 and [a["name"] for a in body["archives"]][0] == "seoka-2026-01-02-10-00-00"
-    assert "homeassistant" in body["clients"] and "per_client" in body["space"]
-    # Downloads
+def _check_downloads(app):
     st, d, _ = api(app, "POST", "/api/downloads", {"archive": "seoka-2026-01-01-10-00-00", "format": "tar.gz"})
     assert st == 200 and d["state"] == "bereit"
     st, data, _ = api(app, "GET", f"/api/downloads/{d['token']}/file", raw=True)
@@ -150,7 +142,9 @@ def test_archives_delete_download(app, ssh_key):
                 {"archive": "seoka-2026-01-01-10-00-00", "format": "tar.gz", "password": "x"},
                 {"archive": "seoka-2026-01-01-10-00-00", "format": "ha"}):
         assert api(app, "POST", "/api/downloads", bad)[0] == 400
-    # Löschen
+
+
+def _check_delete(app):
     assert api(app, "POST", "/api/archives/delete", {"names": []})[0] == 400
     assert api(app, "POST", "/api/archives/delete", {"names": ["fehlt"]})[0] == 400
     st, job, _ = api(app, "POST", "/api/archives/delete", {"names": ["seoka-2026-01-01-10-00-00"], "compact": True})
@@ -159,6 +153,18 @@ def test_archives_delete_download(app, ssh_key):
     assert j.state == "ok" and "1 gelöscht" in j.message
     assert [a["name"] for a in repo.archives(force=True)] == ["seoka-2026-01-02-10-00-00"]
     downloads.cleanup()
+
+
+def test_archives_delete_download(app, ssh_key):
+    app.store.upsert({"name": "seoka", "public_key": ssh_key})
+    src = make_source({"a.txt": "hallo", "d/b.txt": "welt"})
+    borg_create("seoka-2026-01-01-10-00-00", src, timestamp="2026-01-01T09:00:00")
+    borg_create("seoka-2026-01-02-10-00-00", src, timestamp="2026-01-02T09:00:00")
+    st, body, _ = api(app, "GET", "/api/archives")
+    assert st == 200 and [a["name"] for a in body["archives"]][0] == "seoka-2026-01-02-10-00-00"
+    assert "homeassistant" in body["clients"] and "per_client" in body["space"]
+    _check_downloads(app)
+    _check_delete(app)
 
 
 def test_download_build_errors(app, monkeypatch):
@@ -180,7 +186,7 @@ def test_download_build_errors(app, monkeypatch):
 
 def test_maintenance_and_jobs(app, ssh_key, monkeypatch):
     app.store.upsert({"name": "seoka", "public_key": ssh_key, "retention": "custom", "keep": {"daily": 1}})
-    src = make_source(None, {"a": "1"})
+    src = make_source({"a": "1"})
     for d in (1, 2):
         borg_create(f"seoka-2026-01-0{d}-10-00-00", src, timestamp=f"2026-01-0{d}T09:00:00")
     app.store.set_settings({"check": "daily"})
@@ -233,16 +239,17 @@ def test_repo_turn_waits_for_direct_writer(app):
 
 def test_resume_rename(app, ssh_key, monkeypatch):
     app.store.upsert({"name": "seoka", "public_key": ssh_key})
-    src = make_source(None, {"a": "1"})
+    src = make_source({"a": "1"})
     borg_create("seoka-2026-01-01-10-00-00", src, timestamp="2026-01-01T09:00:00")
-    app.resume_rename()                                    # alles passt: nichts zu tun
+    app.resume_rename()
+    assert not any(j.kind == "rename" for j in app.jobs.all()), "alles passt: nichts umzubenennen"
     app.store.set_settings({"archive_template": "{clientname}_{now:YYYYMMDD}"})
-    app.resume_rename()                                    # früheres Schema bekannt: Umbenennen läuft an
+    app.resume_rename()
     job = next(j for j in app.jobs.all() if j.kind == "rename")
     assert wait_job(app, job.id).state == "ok"
     assert [a["name"] for a in repo.archives(force=True)] == ["seoka_20260101"]
     borg_create("voellig-fremd", src)
-    app.resume_rename()                                    # passt zu keinem Schema: nur Warnung
+    app.resume_rename()
     monkeypatch.setattr(repo, "archives", lambda **kw: (_ for _ in ()).throw(repo.RepoError("x")))
     app.resume_rename()
 
@@ -274,7 +281,7 @@ def test_status_publish_and_scheduler(app, monkeypatch):
     app.refresh_status(force=True)
     assert published and published[-1][0]["mounted"] is True
     app.mqtt = SimpleNamespace(publish_state=lambda s, r: 1 / 0)
-    app.publish()                                       # Fehler nur geloggt
+    app.publish()
     monkeypatch.setattr(app.archive_status, "refresh", lambda force=False: 1 / 0)
     monkeypatch.setattr(main.haagent, "status", lambda: 1 / 0)
     app.refresh_status()
@@ -285,7 +292,10 @@ def test_status_publish_and_scheduler(app, monkeypatch):
     assert app._buffer_state() is None
     t = app._next_maintenance()
     assert (t.hour, t.minute) == (4, 30) and t > util.now()
-    # Zeitplan: eine Runde mit fälliger Wartung, dann Stopp
+    _run_one_scheduler_round_with_due_maintenance(app, monkeypatch)
+
+
+def _run_one_scheduler_round_with_due_maintenance(app, monkeypatch):
     monkeypatch.setattr(main.smart, "read", lambda dev: {"state": "OK"})
     monkeypatch.setattr(app, "_next_maintenance", lambda: util.now())
     started = []
@@ -340,8 +350,7 @@ def test_main_entry(monkeypatch):
 def test_identity_and_network_settings(app, monkeypatch, ssh_key):
     from borgsrv import identity
     identity._state.update(conflict=None, last=None)
-    # Ohne Abgleich gibt es keine Kopie auf der Platte -> Konflikt lösen geht nicht
-    assert api(app, "POST", "/api/identity", {"keep": "disk"})[0] == 409
+    assert api(app, "POST", "/api/identity", {"keep": "disk"})[0] == 409, "ohne Abgleich keine Kopie auf der Platte"
     assert app.sync_identity() == "saved"
     assert api(app, "GET", "/api/state")[1]["identity"]["on_disk"] is True
     assert api(app, "POST", "/api/identity", {"keep": "x"})[0] == 400
@@ -354,9 +363,12 @@ def test_identity_and_network_settings(app, monkeypatch, ssh_key):
         app.resolve_identity("x")
     monkeypatch.setattr(main.identity, "sync", lambda: (_ for _ in ()).throw(OSError("ro")))
     assert app.sync_identity() is None
+    _check_ha_lan_and_own_mqtt_broker(app, monkeypatch)
 
-    # HA im LAN und eigener MQTT-Broker
-    restarted.clear()
+
+def _check_ha_lan_and_own_mqtt_broker(app, monkeypatch):
+    restarted = []
+    monkeypatch.setattr(app, "restart_mqtt", lambda: restarted.append(1))
     st, s, _ = api(app, "POST", "/api/settings", {"ha_lan": True, "ha_lan_from": "192.168.178.0/24",
                                                   "mqtt_host": "192.168.178.97", "mqtt_user": "borg",
                                                   "mqtt_password": "geheim"})
@@ -393,7 +405,7 @@ def test_mqtt_own_broker(app, monkeypatch):
     app.start_mqtt()
     assert made[-1]["host"] == "core-mosquitto"
     app.store.set_settings({"mqtt_host": "mq.lan", "mqtt_port": 8883, "mqtt_tls": True})
-    app.restart_mqtt()                                  # Fehler beim Stoppen des alten nur geloggt
+    app.restart_mqtt()
     assert made[-1] == {"host": "mq.lan", "port": 8883, "username": "", "password": "", "ssl": True}
     app.store.set_settings({"mqtt_host": ""})
     monkeypatch.setattr(main.supervisor, "mqtt", lambda: None)

@@ -131,8 +131,8 @@ def test_full_cycle(agent):
     assert haagent.status()["pending"] == 1
     st, body = call(port, "GET", "/api/ha/backups")
     assert st == 200 and [b["backup_id"] for b in body["backups"]] == ["abc123"]
-    st, got = call(port, "GET", "/api/ha/backups/abc123/download")      # noch im Puffer: unverändert
-    assert st == 200 and got == blob
+    st, still_buffered = call(port, "GET", "/api/ha/backups/abc123/download")
+    assert st == 200 and still_buffered == blob
     assert haagent._process_queue({}) is True
     items = repo.archives(force=True, template=naming.DEFAULT_TEMPLATE, clients=["seoka"])
     (a,) = items
@@ -142,15 +142,14 @@ def test_full_cycle(agent):
     kinds = {e["name"]: e["kind"] for e in info["layout"]}
     assert kinds == {"ordner": "dir", "backup.json": "file", "homeassistant.tar.gz": "tar",
                      "core_mosquitto.tar.gz": "tar", "plain.tar": "file"}
-    st, back = call(port, "GET", "/api/ha/backups/abc123/download")    # aus dem Repo zurückgebaut
+    st, rebuilt_from_repo = call(port, "GET", "/api/ha/backups/abc123/download")
     assert st == 200
-    assert members(back) == members(blob)
+    assert members(rebuilt_from_repo) == members(blob)
     assert call(port, "GET", "/api/ha/backups/abc123")[1]["name"] == "Backup abc123"
     s = haagent.status()
     assert s["backups"] == 1 and s["pending"] == 0 and s["last_backup"].startswith("2026-11-30")
-    # erneut hochladen ersetzt die alte Fassung
     assert upload(port, "abc123", blob, chunked=True)[0] == 200
-    assert haagent._deletions() == [a["name"]]
+    assert haagent._deletions() == [a["name"]], "neue Fassung ersetzt die alte"
     haagent._process_queue({})
     assert len(repo.archives(force=True)) == 1
     assert call(port, "DELETE", "/api/ha/backups/abc123") == (200, {"ok": True})
@@ -184,12 +183,14 @@ def test_errors(agent, monkeypatch):
     assert call(port, "GET", "/api/ha/backups/b%20d")[0] == 400
     assert call(port, "DELETE", "/api/ha/backups/fehlt")[0] == 404
     assert call(port, "GET", "/api/ha/backups/fehlt/download")[0] == 404
-    assert call(port, "PUT", "/api/ha/backups/x1", b"x")[0] == 400                       # ohne Metadaten
+    without_metadata = call(port, "PUT", "/api/ha/backups/x1", b"x")
+    assert without_metadata[0] == 400
     assert call(port, "PUT", "/api/ha/backups/x1", b"x", {"X-Backup-Metadata": "!!"})[0] == 400
     assert upload(port, "x1", b"x", meta={"backup_id": "anders"})[0] == 400
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)       # Content-Length länger als der Body
+    content_length_longer_than_body = "100"
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
     c.putrequest("PUT", "/api/ha/backups/x2")
-    for k, v in {"Authorization": f"Bearer {haapi.token()}", "Content-Length": "100",
+    for k, v in {"Authorization": f"Bearer {haapi.token()}", "Content-Length": content_length_longer_than_body,
                  "X-Backup-Metadata": base64.b64encode(b'{"backup_id": "x2"}').decode()}.items():
         c.putheader(k, v)
     c.endheaders()
@@ -200,7 +201,7 @@ def test_errors(agent, monkeypatch):
     monkeypatch.setattr(haagent, "list_backups", lambda: 1 / 0)
     assert call(port, "GET", "/api/ha/backups")[0] == 500
     monkeypatch.setattr(util, "TEST_MODE", False)
-    assert call(port, "GET", "/api/ha/info")[0] == 403                 # 127.0.0.1 ist nicht das HA-Netz
+    assert call(port, "GET", "/api/ha/info")[0] == 403, "127.0.0.1 ist nicht das HA-Netz"
     monkeypatch.setitem(haapi._lan, "allowed", lambda: (True, []))
     assert call(port, "GET", "/api/ha/info")[0] != 403
 
@@ -236,7 +237,9 @@ def test_legacy_spool_and_failures(agent, monkeypatch):
     monkeypatch.setattr(haagent, "_import", lambda bid: 1 / 0)
     haagent._process_queue(failed)
     assert "old1" in failed
-    haagent._process_queue(failed)               # noch gesperrt: nicht erneut
+    failed_before_retry = dict(failed)
+    haagent._process_queue(failed)
+    assert failed == failed_before_retry, "gesperrtes Backup wird nicht sofort erneut versucht"
     monkeypatch.undo()
     monkeypatch.setattr(util, "is_mounted", lambda: True)
     haagent._process_queue({})
@@ -258,7 +261,9 @@ def test_import_failure_cleans_up(agent, monkeypatch):
     assert "bad1" in failed and repo.archives(force=True) == []
     blob, _ = make_ha_backup("bad2")
     upload(port, "bad2", blob)
-    monkeypatch.setattr(hatar, "flatten", lambda *a: 1 / 0)     # Abbruch mitten im Übernehmen
+    def fail_midway_through_import(*a):
+        raise ZeroDivisionError
+    monkeypatch.setattr(hatar, "flatten", fail_midway_through_import)
     haagent._process_queue(failed)
     assert "bad2" in failed and repo.archives(force=True) == []
 

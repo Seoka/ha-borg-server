@@ -82,8 +82,8 @@ def test_unique_name_gives_up(monkeypatch):
 
 def test_owner_prefers_longest_known_client():
     tpl = "{clientname}-{now:YYYY}"
-    # "a-b-2026" lässt sich als a oder a-b lesen: mit bekannten Clients gewinnt der längste
-    assert naming.owner(tpl, "a-b-2026", ["a", "a-b"]) == "a-b"
+    readable_as_a_or_a_b = "a-b-2026"
+    assert naming.owner(tpl, readable_as_a_or_a_b, ["a", "a-b"]) == "a-b"
     assert naming.owner(tpl, "zzz-2026", ["a"]) == "zzz"
     assert naming.owner(tpl, "???", ["a"]) is None
 

@@ -49,8 +49,7 @@ def base():
 
 
 @pytest.fixture(autouse=True)
-def _clean_state(monkeypatch):
-    """Jeder Test beginnt mit leerer Platte, leerem /data und leeren Zwischenspeichern."""
+def _empty_disk_data_and_caches_after_each_test(monkeypatch):
     yield
     for d in ("data", "etc", "run", "src", "clients"):
         p = os.path.join(BASE, d)
@@ -81,11 +80,11 @@ def as_borg(*cmd, **kw):
     return subprocess.run(["su-exec", "borg", *cmd], capture_output=True, text=True, **kw)
 
 
-def make_source(tmp_path, files):  # tmp_path wird nicht mehr gebraucht
-    """Quellordner für borg create (für borg lesbar)."""
+def make_source(files):
+    """Quellordner für borg create; liegt außerhalb von tmp_path, weil borg dort (0700) nicht lesen darf."""
     import pathlib
     import uuid
-    src = pathlib.Path(BASE) / "src" / uuid.uuid4().hex   # tmp_path ist für borg nicht lesbar (0700)
+    src = pathlib.Path(BASE) / "src" / uuid.uuid4().hex
     src.mkdir(parents=True)
     for name, data in files.items():
         p = src / name
@@ -120,10 +119,11 @@ def ssh_key():
 sys.path.insert(0, HERE)
 
 
-# Echte borg-Clients über den Wächter (ohne SSH: BORG_RSH startet borgsrv.serve direkt) ------------
-
 def borg_client(client, *args, input=None, timeout=300, extra_env=None):
-    """``borg ARGS`` als Client ``client``; das Repo heißt ``::`` bzw. ssh://x/borg."""
+    """``borg ARGS`` als Client ``client`` über den Wächter, ohne SSH: BORG_RSH startet borgsrv.serve direkt.
+
+    Das Repo heißt ``::`` bzw. ssh://x/borg.
+    """
     home = os.path.join(BASE, "clients", client)
     os.makedirs(home, exist_ok=True)
     os.chown(os.path.join(BASE, "clients"), BORG.pw_uid, BORG.pw_gid)

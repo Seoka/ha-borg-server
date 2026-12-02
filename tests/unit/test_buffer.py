@@ -22,7 +22,7 @@ def buf(tmp_path):
 def test_ensure_and_resize(tmp_path, buf):
     assert buf.ready() and buf.count == 4
     assert os.path.getsize(buf.path) == 4 * MiB
-    assert buf.ensure() is False                    # schon passend
+    assert buf.ensure() is False, "Puffer hat schon die gewünschte Größe"
     assert buffer.Buffer.existing(str(tmp_path)).size == 4 * MiB
     assert buffer.Buffer.from_config({"buffer": {"work": str(tmp_path), "size": 1}}).size == 4 * MiB
     assert buffer.Buffer.from_config({"buffer": {"work": str(tmp_path / "neu"), "size": 2 * MiB, "extent": MiB}}).size == 2 * MiB

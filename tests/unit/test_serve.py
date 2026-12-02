@@ -42,28 +42,27 @@ def buffered(borg_repo, monkeypatch):
 
 def test_direct_mode(borg_repo):
     setup_serve()
-    src = make_source(None, {"a.txt": "eins"})
+    src = make_source({"a.txt": "eins"})
     r = borg_client("seoka", "create", "--stats", "::beliebig", src)
     assert r.returncode == 0, r.stderr
     (name,) = names("seoka")
     assert naming.owner(TPL, name) == "seoka"
     assert repo_names() == [name]
-    assert names("other") == []                                       # sieht fremde Archive nicht
+    assert names("other") == [], "sieht fremde Archive nicht"
     r = borg_client("seoka", "extract", "--stdout", f"::{name}", src.lstrip("/") + "/a.txt")
     assert r.stdout == "eins"
 
 
 def test_buffered_then_transferred(buffered):
-    src = make_source(None, {"a.txt": "zwei", "b.bin": os.urandom(200000)})
+    src = make_source({"a.txt": "zwei", "b.bin": os.urandom(200000)})
     r = borg_client("seoka", "create", "--compression", "none", "::x", src)
     assert r.returncode == 0, r.stderr
     (name,) = names("seoka")
-    assert repo_names() == []                                         # noch im Puffer
+    assert repo_names() == [], "noch im Puffer"
     st = transfer.status()
     assert st["clients"]["seoka"]["units"] == 1 and st["used"] > 0
     r = borg_client("seoka", "extract", "--stdout", f"::{name}", src.lstrip("/") + "/a.txt")
-    assert r.stdout == "zwei"                                         # aus dem Puffer gelesen
-    # zweites Backup: setzt auf dem gepufferten Stand auf
+    assert r.stdout == "zwei", "aus dem Puffer gelesen"
     r = borg_client("seoka", "create", "::y", src)
     assert r.returncode == 0, r.stderr
     assert len(names("seoka")) == 2
@@ -76,7 +75,7 @@ def test_buffered_then_transferred(buffered):
 
 
 def test_forbidden_operations(buffered):
-    src = make_source(None, {"a": "1"})
+    src = make_source({"a": "1"})
     assert borg_client("seoka", "create", "::x", src).returncode == 0
     (name,) = names("seoka")
     for args, text in ((("delete", f"::{name}"), "nicht erlaubt"),
@@ -91,12 +90,12 @@ def test_forbidden_operations(buffered):
 
 def test_buffer_full_goes_direct(borg_repo, monkeypatch):
     setup_serve(16 * MiB, extent=4 * MiB)
-    first = make_source(None, {"klein": "x"})
-    assert borg_client("seoka", "create", "::a", first).returncode == 0       # liegt im Puffer
-    big = make_source(None, {f"f{i}": os.urandom(3 * MiB) for i in range(8)})
+    first = make_source({"klein": "x"})
+    assert borg_client("seoka", "create", "::a", first).returncode == 0
+    big = make_source({f"f{i}": os.urandom(3 * MiB) for i in range(8)})
     r = borg_client("seoka", "create", "--compression", "none", "--stats", "::b", big)
     assert r.returncode == 0, r.stderr
-    assert len(repo_names()) == 2                                          # beide direkt im Repo
+    assert len(repo_names()) == 2, "beide direkt im Repo"
     assert buffer.Buffer.existing(repo.WORK).usage()["used"] == 0
 
 
@@ -107,7 +106,7 @@ def test_two_clients_counter_template(borg_repo, monkeypatch):
     b = buffer.Buffer(repo.WORK, 64 * MiB, 4 * MiB)
     b.ensure()
     repo.write_serve_config(tpl, ["seoka", "other"], b.config())
-    src = make_source(None, {"a": "1"})
+    src = make_source({"a": "1"})
     for c in ("seoka", "seoka", "other"):
         assert borg_client(c, "create", "::x", src).returncode == 0
     assert [n.split("-")[1] for n in names("seoka")] == ["001", "002"]
@@ -123,7 +122,7 @@ def test_merge_conflict(buffered):
     os.system(f"chown -R borg {b.dir}")
     r = util.run(["su-exec", "borg", "python3", "-m", "borgsrv.merge", "--client", "seoka", "--config",
                   repo.SERVE_CONFIG], env={**util.borg_env(), "PYTHONPATH": util.APP_DIR})
-    assert r.returncode == 0, r.stderr        # Archiv ohne Objekt: wird ins Manifest übernommen
+    assert r.returncode == 0, r.stderr
     u = buffer.ObjectUnit(b, "seoka-2", client="seoka", create=True)
     u.commit(adds={"seoka-2026": {"id": "11" * 32, "time": "2026-01-01T00:00:00.000000"}})
     u.close()
