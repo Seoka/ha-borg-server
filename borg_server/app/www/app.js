@@ -68,10 +68,18 @@ function show(tab) {
 // Übersicht ------------------------------------------------------------
 let state = null;
 
+// develop-Kanal: Band oben, solange die Version die Kennung „-develop“ trägt
+function renderDevelop() {
+  const el = $("#develop-banner");
+  const dev = /-develop$/.test(state.version || "");
+  el.classList.toggle("hidden", !dev);
+  if (dev) el.innerHTML = `<b>DEVELOP</b>Version ${esc(state.version)}`;
+}
+
 async function load() {
   try {
     state = await api("state");
-    renderBanner(); renderServer(); renderHa(); renderRepos(); renderJobs(); renderClients();
+    renderDevelop(); renderBanner(); renderServer(); renderHa(); renderRepos(); renderJobs(); renderClients();
   } catch (e) {
     $("#banner").textContent = "Keine Verbindung zur App: " + e.message;
     $("#banner").classList.remove("hidden");

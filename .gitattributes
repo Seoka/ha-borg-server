@@ -1,0 +1,3 @@
+# CHANGELOG: Einträge von main (Release/Hotfix) und develop („Unveröffentlicht“) beim Merge
+# beide behalten statt Konflikt (sync-develop.yaml, develop-Wächter rechnet mit derselben Regel).
+borg_server/CHANGELOG.md merge=union
