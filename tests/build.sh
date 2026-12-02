@@ -16,10 +16,12 @@ if [[ -n "$CA" ]]; then
     sed -i '/^FROM /a COPY extra-ca.crt /tmp/extra-ca.crt\nRUN cat /tmp/extra-ca.crt >> /etc/ssl/certs/ca-certificates.crt' "$ctx/Dockerfile"
 fi
 
-docker build --network host -t "$TAG" "$ctx"
+# Hinter einem Proxy (z. B. lokale Sandbox) den Proxy an apk/pip weiterreichen
+proxy=(${HTTPS_PROXY:+--build-arg "HTTPS_PROXY=$HTTPS_PROXY" --build-arg "https_proxy=$HTTPS_PROXY"})
+docker build --network host "${proxy[@]}" -t "$TAG" "$ctx"
 
-# Client-Image für den Integrationstest (borg + ssh-Client)
+# Client-Image für Integrations- und Unit-Tests (borg + ssh-Client + pytest)
 cli_ctx="$(mktemp -d)"
 trap 'rm -rf "$ctx" "$cli_ctx"' EXIT
-printf 'FROM %s\nRUN apk add --no-cache openssh-client-default mosquitto-clients curl\n' "$TAG" >"$cli_ctx/Dockerfile"
-docker build --network host -t "${TAG}-client" "$cli_ctx"
+printf 'FROM %s\nRUN apk add --no-cache openssh-client-default mosquitto-clients curl py3-pytest py3-pytest-cov\n' "$TAG" >"$cli_ctx/Dockerfile"
+docker build --network host "${proxy[@]}" -t "${TAG}-client" "$cli_ctx"

@@ -25,10 +25,20 @@ def host_key_pub():
         return " ".join(f.read().split()[:2])
 
 
+_fp = {}
+
+
 def host_key_fingerprint():
-    r = util.run(["ssh-keygen", "-l", "-f", ED25519 + ".pub"])
-    parts = r.stdout.split()
-    return parts[1] if len(parts) > 1 else ""
+    """Fingerabdruck des Host-Keys (je Key-Datei zwischengespeichert, ändert sich nur bei neuem Key)."""
+    try:
+        mtime = os.path.getmtime(ED25519 + ".pub")
+    except OSError:
+        return ""
+    if _fp.get("mtime") != mtime:
+        r = util.run(["ssh-keygen", "-l", "-f", ED25519 + ".pub"])
+        parts = r.stdout.split()
+        _fp.update(mtime=mtime, value=parts[1] if len(parts) > 1 else "")
+    return _fp["value"]
 
 
 class Sshd:

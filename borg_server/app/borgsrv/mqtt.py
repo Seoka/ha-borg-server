@@ -18,11 +18,7 @@ VERSION = "0"
 
 
 def _client():
-    # paho 2.x braucht die Callback-API-Version, 1.x kennt sie nicht
-    try:
-        return paho.Client(paho.CallbackAPIVersion.VERSION1, client_id="borg_server")
-    except AttributeError:
-        return paho.Client(client_id="borg_server")
+    return paho.Client(paho.CallbackAPIVersion.VERSION2, client_id="borg_server")
 
 
 class Mqtt:
@@ -40,7 +36,7 @@ class Mqtt:
         self.c.will_set(AVAIL, "offline", retain=True)
         self.c.on_connect = self._on_connect
         self.c.on_message = self._on_message
-        self.c.on_disconnect = lambda *a: self.connected.clear()
+        self.c.on_disconnect = self._on_disconnect
         self.repo_names = []
 
     def start(self):
@@ -55,15 +51,18 @@ class Mqtt:
         self.c.loop_stop()
         self.c.disconnect()
 
-    def _on_connect(self, client, userdata, flags, rc, *args):
-        if rc != 0:
-            util.log.warning(f"MQTT: Verbindung abgelehnt (Code {rc}).")
+    def _on_connect(self, client, userdata, flags, reason_code, properties=None):
+        if reason_code.is_failure:
+            util.log.warning(f"MQTT: Verbindung abgelehnt ({reason_code}).")
             return
         util.log.info("MQTT verbunden, melde Geräte bei Home Assistant an.")
         client.subscribe(f"{BASE}/cmd/#")
         self.publish_discovery(self.repo_names)
         client.publish(AVAIL, "online", retain=True)
         self.connected.set()
+
+    def _on_disconnect(self, client, userdata, flags, reason_code, properties=None):
+        self.connected.clear()
 
     def _on_message(self, client, userdata, msg):
         cmd = msg.topic.split("/", 2)[-1]

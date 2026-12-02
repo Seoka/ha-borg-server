@@ -428,9 +428,8 @@ def rebuild(backup_id, dest):
     tmpdir = repo.workdir("tmp", f"rebuild-{backup_id}-{secrets.token_hex(4)}")
     try:
         with repo.gate.read():
-            proc = subprocess.Popen(["su-exec", util.BORG_USER, "borg", "export-tar", "--bypass-lock",
-                                     f"{repo.REPO}::{name}", "-"], stdout=subprocess.PIPE,
-                                    stderr=subprocess.PIPE, env={**os.environ, **util.borg_env()})
+            proc = subprocess.Popen(util.borg_ro(["export-tar", f"{repo.REPO}::{name}", "-"]),
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=util.borg_ro_env())
             members = tarfile.open(fileobj=proc.stdout, mode="r|")
             pending = members.next()
             with tarfile.open(dest, mode="w", format=tarfile.PAX_FORMAT) as out:
@@ -455,6 +454,10 @@ def rebuild(backup_id, dest):
                     kw = {"compresslevel": 6} if e["gzip"] else {}
                     with tarfile.open(inner_path, mode="w:gz" if e["gzip"] else "w",
                                       format=tarfile.PAX_FORMAT, **kw) as it:
+                        if dot:     # HA legt „.“ als ersten Eintrag an; beim Entpacken nicht gespeichert
+                            root = tarfile.TarInfo(".")
+                            root.type, root.mode, root.mtime = tarfile.DIRTYPE, 0o755, e["mtime"]
+                            it.addfile(root)
                         while pending is not None and pending.name.startswith(prefix):
                             n = copy.copy(pending)
                             n.name = dot + pending.name[len(prefix):]

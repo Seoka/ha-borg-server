@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.6
+
+- **Downloads und HA-Rückbau lesen ohne Sperre nur noch über die
+  schreibgeschützte Lesesicht** (wie Archivliste und Belegung seit 0.5.4).
+  Fiel ein Download genau in den Commit eines Clients, konnte borg mit
+  `--bypass-lock` den Index neu schreiben und der Client brach ab.
+- HA-Backups: zurückgebaute innere Archive enthalten wieder den Eintrag
+  „.“ wie das Original.
+- Fremdcode aktualisiert: Alpine 3.24.4 (fest), BorgBackup auf die geprüfte
+  Reihe 1.4 festgelegt (das Image baut nicht, wenn Alpine eine andere
+  Fassung liefert; die Version steht beim Start im Log), paho-mqtt 2.2.0
+  mit der neuen Callback-API.
+- Schneller: Belegung je Archiv in einem Durchlauf statt je Archiv über alle
+  Gruppen; Fingerabdrücke der Schlüssel werden nicht mehr bei jedem
+  Statusabruf neu berechnet.
+- Entwicklung: Unit-Tests (pytest, echtes borg im Testimage) mit mindestens
+  85 % Abdeckung als Schritt der CI; Dependabot meldet neue Fassungen von
+  Actions, Alpine und Python-Paketen.
+
 ## 0.5.5
 
 - Backupliste: Auswahl-Haken stehen links vor jedem Archiv (statt mittig
