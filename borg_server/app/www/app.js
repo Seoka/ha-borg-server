@@ -78,13 +78,37 @@ async function load() {
   }
 }
 
+function identityText(x) {
+  return `Clients: ${x.clients.length ? x.clients.map(esc).join(", ") : "keine"} · Host-Key …${esc(x.host_key || "?")}` +
+    (x.saved_at ? ` · gespeichert ${esc(when(x.saved_at))}` : "");
+}
+
 function renderBanner() {
   const s = state.server;
   const b = $("#banner");
+  const idc = state.identity && state.identity.conflict;
   if (!s.mounted) {
     b.innerHTML = `Platte nicht eingehängt: ${esc(s.disk_error || "unbekannt")}. Backups sind gerade nicht möglich.`;
     b.classList.remove("hidden");
+  } else if (idc) {
+    b.innerHTML = `<b>Diese Platte gehört zu einer anderen Installation</b> (oder beide wurden geändert). Welche Identität
+      (Host-Key, Clients, Einstellungen) soll gelten?
+      <div><small>Auf der Platte: ${identityText(idc.disk)}</small></div>
+      <div><small>In dieser App: ${identityText(idc.data)}</small></div>
+      <div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px"><button type="button" id="id-disk">Von der Platte übernehmen</button>
+      <button type="button" class="ghost" id="id-data">Platte mit dieser App überschreiben</button></div>`;
+    b.classList.remove("hidden");
+    $("#id-disk").onclick = () => resolveIdentity("disk");
+    $("#id-data").onclick = () => resolveIdentity("data");
   } else b.classList.add("hidden");
+}
+
+async function resolveIdentity(keep) {
+  const q = keep === "disk"
+    ? "Host-Keys, Clients und Einstellungen von der Platte übernehmen? Die jetzigen Daten dieser App werden ersetzt."
+    : "Die Identität auf der Platte mit der dieser App überschreiben? Clients der anderen Installation verlieren den Zugang.";
+  if (!confirm(q)) return;
+  try { await api("identity", "POST", { keep }); load(); } catch (e) { alert(e.message); }
 }
 
 function renderServer() {
@@ -136,9 +160,12 @@ $("#ha-manual").addEventListener("toggle", async (ev) => {
   if (!ev.target.open) return;
   try {
     const a = await api("ha-agent");
+    const lan = a.lan && a.lan_port
+      ? `<div><span>Aus dem LAN</span><b><code>${esc((a.lan_hosts || [])[0] || "<adresse>")}</code> Port <code>${esc(a.lan_port)}</code></b></div>`
+      : `<div><span>Aus dem LAN</span><b>${a.lan ? "freigegeben, aber kein Port für 8775 in der App-Konfiguration" : "aus (Einstellungen)"}</b></div>`;
     $("#ha-manual-kv").innerHTML = `<div><span>Host</span><b><code>${esc(a.host || "?")}</code></b></div>
       <div><span>Port</span><b><code>${esc(a.port)}</code></b></div>
-      <div><span>Token</span><b><code>${esc(a.token)}</code></b></div>`;
+      <div><span>Token</span><b><code>${esc(a.token)}</code></b></div>${lan}`;
   } catch (e) {
     $("#ha-manual-kv").textContent = e.message;
   }
@@ -578,6 +605,14 @@ async function loadSettings() {
   sform.check.value = s.check || "sun";
   sform.check_data.checked = !!s.check_data;
   sform.buffer_gib.value = s.buffer_gib || 20;
+  sform.ha_lan.checked = !!s.ha_lan;
+  sform.ha_lan_from.value = s.ha_lan_from || "";
+  sform.mqtt_host.value = s.mqtt_host || "";
+  sform.mqtt_port.value = s.mqtt_port || 1883;
+  sform.mqtt_user.value = s.mqtt_user || "";
+  sform.mqtt_password.value = "";
+  sform.mqtt_tls.checked = !!s.mqtt_tls;
+  $("#mqtt-pw-info").textContent = s.mqtt_password_set ? "gespeichert; leer lassen = unverändert" : "";
   const b = state && state.server && state.server.buffer;
   $("#buffer-info").textContent = b ? `Jetzt ${size(b.size)}, davon ${size(b.used)} belegt` +
     (b.wanted !== b.size ? ` · nächste Größe ${size(b.wanted)}` : "") + (b.limit ? ` (${b.limit})` : "") : "";
@@ -591,6 +626,7 @@ async function loadSettings() {
       <dt>SSH-Port</dt><dd>${esc(state.port)}</dd>
       <dt>Host-Key</dt><dd><code>${esc(state.host_key)}</code></dd>
       <dt>Platte</dt><dd><code>${esc(state.disk_value || "keine")}</code></dd>
+      <dt>Identität</dt><dd>${state.identity && state.identity.on_disk ? "auch auf der Platte (Umstecken an einen anderen Host möglich)" : "nur in der App"}</dd>
       <dt>Wartung</dt><dd>täglich ${esc(state.maintenance_time)} (App-Konfiguration)</dd>`;
   }
 }
@@ -603,6 +639,9 @@ sform.addEventListener("submit", async (ev) => {
     await api("settings", "POST", {
       client_host: sform.client_host.value.trim(), archive_template: tpl,
       check: sform.check.value, check_data: sform.check_data.checked, buffer_gib: Number(sform.buffer_gib.value),
+      ha_lan: sform.ha_lan.checked, ha_lan_from: sform.ha_lan_from.value.trim(),
+      mqtt_host: sform.mqtt_host.value.trim(), mqtt_port: Number(sform.mqtt_port.value) || 1883,
+      mqtt_user: sform.mqtt_user.value.trim(), mqtt_password: sform.mqtt_password.value, mqtt_tls: sform.mqtt_tls.checked,
     });
     $("#settings-error").classList.add("hidden");
     loadSettings();
