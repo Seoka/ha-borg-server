@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Client für die interne API der App Borg Server."""
 
 from __future__ import annotations

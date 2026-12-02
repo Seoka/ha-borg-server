@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Gemeinsame Umgebung der Unit-Tests.
 
 Läuft im Client-Image als root (wie die App) mit echtem borg. Alle Pfade der App

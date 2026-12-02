@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Einstiegspunkt: Platte einhängen, sshd, Zeitpläne, MQTT und Oberfläche."""
 
 import datetime as dt

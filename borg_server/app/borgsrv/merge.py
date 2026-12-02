@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Gepufferte Client-Stände ins Repo übertragen (läuft als borg).
 
 Wird von der App aufgerufen, sobald das Repo frei ist und der Client gerade

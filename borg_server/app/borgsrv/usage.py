@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Belegung: wie viel Platz ein Archiv, ein Client oder eine Auswahl exklusiv belegt.
 
 Jeder Chunk im Repo gehört zu genau einer Gruppe: der Menge der Archive, die ihn

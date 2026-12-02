@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # End-to-End mit echtem Home Assistant (Container): Erkennung, Backup in Borg,
 # Download, Löschen. Die Supervisor-Erkennung spielt eine Test-Integration nach.
 set -euo pipefail

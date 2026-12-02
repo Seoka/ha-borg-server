@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Das gemeinsame Repo aller Clients: anlegen, Übernahme alter Repos, Archivliste, Sperren.
 
 Schreibende Aufrufe der App (HA-Import, Löschen, Umbenennen, Wartung) laufen

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Borg als Backup-Speicherort für Home Assistant.
 
 Die Integration custom_components/borg_server spricht diese API an. Ablauf:
