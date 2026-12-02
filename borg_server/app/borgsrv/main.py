@@ -14,6 +14,7 @@ from . import (
     disks,
     downloads,
     haagent,
+    haapi,
     identity,
     mqtt,
     naming,
@@ -114,7 +115,7 @@ class App:
             identity.restore()
             util.log.info("Identität von der Platte übernommen (aus der Oberfläche).")
             self._restart_sshd_with_new_host_key()
-            haagent.announce()
+            haapi.announce()
             self.restart_mqtt()
         elif keep == "data":
             identity.save(force=True)
@@ -504,7 +505,7 @@ class App:
     def _take_identity_from_disk_then_mirror_new_keys(self):
         self.sync_identity()
         sshd.ensure_host_keys()
-        haagent.token()
+        haapi.token()
         self.sync_identity()
 
     def run(self):
@@ -518,9 +519,10 @@ class App:
 
         self.prepare_repo()
         self.apply_clients()
-        haagent.configure(self.template, self.refresh_status, self.client_names, self.ha_lan)
-        haagent.serve()
-        haagent.announce()
+        haagent.configure(self.template, self.refresh_status, self.client_names)
+        haapi.configure(self.ha_lan)
+        haapi.serve()
+        haapi.announce()
         downloads.cleanup()
 
         self.start_mqtt()

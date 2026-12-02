@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 
-from . import haagent, repo, util
+from . import haagent, hatar, repo, util
 
 FORMATS = ("tar.gz", "zip", "7z", "ha")
 KEEP_SECONDS = 24 * 3600
@@ -75,7 +75,7 @@ def start(archive, fmt, password, archives):
     if password and fmt not in ("zip", "7z"):
         raise DownloadError("Ein Passwort geht nur bei zip und 7z.")
     if fmt == "ha":
-        info = haagent.decode_comment(a.get("comment"))
+        info = hatar.decode_comment(a.get("comment"))
         if a.get("client") != haagent.CLIENT or not info:
             raise DownloadError("Als HA-Backup lassen sich nur Archive von Home Assistant herunterladen.")
     tok = secrets.token_urlsafe(18)
@@ -97,7 +97,7 @@ def _build(it, a, password):
         if need and need > util.free_bytes():
             raise DownloadError(f"Zu wenig Platz auf der Platte (brauche etwa {need / 2**30:.1f} GiB).")
         if it["fmt"] == "ha":
-            bid = haagent.decode_comment(a.get("comment"))["meta"]["backup_id"]
+            bid = hatar.decode_comment(a.get("comment"))["meta"]["backup_id"]
             haagent.rebuild(bid, out)
         else:
             os.makedirs(tmp, exist_ok=True)

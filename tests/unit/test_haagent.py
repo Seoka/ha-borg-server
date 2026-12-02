@@ -11,7 +11,7 @@ import threading
 from http.server import ThreadingHTTPServer
 
 import pytest
-from borgsrv import haagent, naming, repo, transfer, util
+from borgsrv import haagent, haapi, hatar, naming, repo, transfer, util
 
 MiB = 1024 * 1024
 
@@ -84,7 +84,7 @@ def agent(borg_repo, monkeypatch):
     transfer.prepare()
     changes = []
     haagent.configure(lambda: naming.DEFAULT_TEMPLATE, lambda: changes.append(1), lambda: ["seoka"])
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), haagent.Handler)
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), haapi.Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield srv.server_address[1], changes
     srv.shutdown()
@@ -95,7 +95,7 @@ def call(port, method, path, body=None, headers=None, token=True, chunked=False)
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
     h = dict(headers or {})
     if token:
-        h["Authorization"] = f"Bearer {haagent.token()}"
+        h["Authorization"] = f"Bearer {haapi.token()}"
     if chunked:
         h["Transfer-Encoding"] = "chunked"
         c.putrequest(method, path)
@@ -137,7 +137,7 @@ def test_full_cycle(agent):
     items = repo.archives(force=True, template=naming.DEFAULT_TEMPLATE, clients=["seoka"])
     (a,) = items
     assert a["client"] == "homeassistant" and a["name"].startswith("homeassistant-2026-11-30-03-00")
-    info = haagent.decode_comment(a["comment"])
+    info = hatar.decode_comment(a["comment"])
     assert info["meta"]["name"] == "Backup abc123"
     kinds = {e["name"]: e["kind"] for e in info["layout"]}
     assert kinds == {"ordner": "dir", "backup.json": "file", "homeassistant.tar.gz": "tar",
@@ -166,7 +166,7 @@ def test_encrypted_backup_is_kept_raw(agent):
     assert upload(port, "enc1", blob)[0] == 200
     haagent._process_queue({})
     (a,) = repo.archives(force=True, template=naming.DEFAULT_TEMPLATE)
-    kinds = {e["name"]: e.get("path") for e in haagent.decode_comment(a["comment"])["layout"]}
+    kinds = {e["name"]: e.get("path") for e in hatar.decode_comment(a["comment"])["layout"]}
     assert kinds["homeassistant.tar.gz"] == "_raw/homeassistant.tar.gz"
     dest = os.path.join(repo.workdir("tmp"), "out.tar")
     haagent.rebuild("enc1", dest)
@@ -189,7 +189,7 @@ def test_errors(agent, monkeypatch):
     assert upload(port, "x1", b"x", meta={"backup_id": "anders"})[0] == 400
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)       # Content-Length länger als der Body
     c.putrequest("PUT", "/api/ha/backups/x2")
-    for k, v in {"Authorization": f"Bearer {haagent.token()}", "Content-Length": "100",
+    for k, v in {"Authorization": f"Bearer {haapi.token()}", "Content-Length": "100",
                  "X-Backup-Metadata": base64.b64encode(b'{"backup_id": "x2"}').decode()}.items():
         c.putheader(k, v)
     c.endheaders()
@@ -201,7 +201,7 @@ def test_errors(agent, monkeypatch):
     assert call(port, "GET", "/api/ha/backups")[0] == 500
     monkeypatch.setattr(util, "TEST_MODE", False)
     assert call(port, "GET", "/api/ha/info")[0] == 403                 # 127.0.0.1 ist nicht das HA-Netz
-    monkeypatch.setitem(haagent._cfg, "lan", lambda: (True, []))      # Freigabe „HA im LAN“
+    monkeypatch.setitem(haapi._lan, "allowed", lambda: (True, []))
     assert call(port, "GET", "/api/ha/info")[0] != 403
 
 
@@ -258,7 +258,7 @@ def test_import_failure_cleans_up(agent, monkeypatch):
     assert "bad1" in failed and repo.archives(force=True) == []
     blob, _ = make_ha_backup("bad2")
     upload(port, "bad2", blob)
-    monkeypatch.setattr(haagent, "flatten", lambda *a: 1 / 0)     # Abbruch mitten im Übernehmen
+    monkeypatch.setattr(hatar, "flatten", lambda *a: 1 / 0)     # Abbruch mitten im Übernehmen
     haagent._process_queue(failed)
     assert "bad2" in failed and repo.archives(force=True) == []
 
@@ -279,27 +279,27 @@ def test_wait_while_client_writes_directly(agent, monkeypatch):
 
 
 def test_status_and_announce(agent, monkeypatch):
-    monkeypatch.setattr(haagent.supervisor, "self_info", lambda: {})
-    haagent.announce()
+    monkeypatch.setattr(haapi.supervisor, "self_info", lambda: {})
+    haapi.announce()
     posted = []
-    monkeypatch.setattr(haagent.supervisor, "self_info", lambda: {"hostname": "abc-borg"})
-    monkeypatch.setattr(haagent.supervisor, "api", lambda path, **kw: posted.append(kw["body"]) or {})
-    haagent.announce()
-    assert posted[0]["config"]["host"] == "abc-borg" and posted[0]["config"]["token"] == haagent.token()
+    monkeypatch.setattr(haapi.supervisor, "self_info", lambda: {"hostname": "abc-borg"})
+    monkeypatch.setattr(haapi.supervisor, "api", lambda path, **kw: posted.append(kw["body"]) or {})
+    haapi.announce()
+    assert posted[0]["config"]["host"] == "abc-borg" and posted[0]["config"]["token"] == haapi.token()
     monkeypatch.setattr(haagent, "_archived", lambda: (_ for _ in ()).throw(repo.RepoError("x")))
     assert haagent.status() == {"enabled": True, "error": "x"}
     monkeypatch.setattr(util, "is_mounted", lambda: False)
     assert haagent.status()["backups"] == 0
     with pytest.raises(haagent.AgentError):
         haagent.list_backups()
-    assert haagent.decode_comment("ha1:!!!") is None and haagent.decode_comment(None) is None
+    assert hatar.decode_comment("ha1:!!!") is None and hatar.decode_comment(None) is None
 
 
 def test_address_allowed(monkeypatch):
     import ipaddress
-    monkeypatch.setitem(haagent._cfg, "lan", lambda: (False, []))
-    assert haagent.address_allowed("172.30.32.1") and not haagent.address_allowed("192.168.178.97")
-    monkeypatch.setitem(haagent._cfg, "lan", lambda: (True, [ipaddress.ip_network("192.168.178.0/24")]))
-    assert haagent.address_allowed("192.168.178.97") and not haagent.address_allowed("10.0.0.1")
-    haagent.configure(haagent._cfg["template"], haagent._cfg["on_change"], haagent._cfg["clients"])
-    assert haagent._cfg["lan"]()[0] is True                           # ohne lan_fn bleibt die Einstellung
+    monkeypatch.setitem(haapi._lan, "allowed", lambda: (False, []))
+    assert haapi.address_allowed("172.30.32.1") and not haapi.address_allowed("192.168.178.97")
+    monkeypatch.setitem(haapi._lan, "allowed", lambda: (True, [ipaddress.ip_network("192.168.178.0/24")]))
+    assert haapi.address_allowed("192.168.178.97") and not haapi.address_allowed("10.0.0.1")
+    haapi.configure(lambda: (False, []))
+    assert haapi._lan["allowed"]()[0] is False
