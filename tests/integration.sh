@@ -532,7 +532,7 @@ clients_survive_restart() {
     docker restart -t 20 "$srv" >/dev/null
     wait_web || fail "nach Neustart"
     sleep 3
-    [[ "$(api GET state | jq -r '.clients[].name')" == "seoka" ]] || fail "Clients nach Neustart"
+    [[ "$(api GET state | jq -r '[.clients[].name] | join(",")')" == "homeassistant,seoka" ]] || fail "Clients nach Neustart"
     bc good borg list --short "$R" >/dev/null || fail "Login nach Neustart"
     pass "Neustart: Clients und Zugang bleiben erhalten"
 }
@@ -549,7 +549,7 @@ identity_moves_with_disk_to_new_host() {
     wait_log "Identität von der Platte übernommen" || fail "Identität nicht übernommen"
     wait_log "sshd läuft" || fail "sshd nach Umstecken"
     [[ "$(api GET state | jq -r .host_key)" == "$hk_before" ]] || fail "Host-Key nach Umstecken anders"
-    [[ "$(api GET state | jq -r '.clients[].name')" == "seoka" ]] || fail "Clients nach Umstecken"
+    [[ "$(api GET state | jq -r '[.clients[].name] | join(",")')" == "homeassistant,seoka" ]] || fail "Clients nach Umstecken"
     docker exec -e BORG_RSH="ssh -i /keys/good -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/keys/known_hosts -o HostKeyAlias=borg-alt -o LogLevel=ERROR" \
         -e BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes -e BORG_BASE_DIR=/tmp/borg-good "$cli" borg list --short "$R" >/dev/null \
         || fail "Login mit altem known_hosts nach Umstecken"
