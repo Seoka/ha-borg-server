@@ -11,9 +11,16 @@ ruleset**, jede Datei einzeln:
 
 | Datei | Wirkung |
 |---|---|
-| `01-branchnamen.json` | Neue Branches nur mit erlaubtem Namen (Regel „Restrict creations“ auf alle Branches außer den erlaubten). Keine Ausnahme, gilt auch für den Admin. Bestehende Branches (z. B. `v0.5.0`) bleiben, nur neue werden verhindert. |
-| `02-main.json` | `main`: nicht löschen, kein Force-Push, nur per PR, nur Merge-Commit, Kommentare aufgelöst, CI (`lint`, `test`) und `Git-Flow prüfen` grün. Keine Ausnahme. |
-| `03-develop.json` | Dasselbe für `develop`, mit einer Ausnahme: Deploy-Keys dürfen direkt pushen (nur für den automatischen Merge main → develop, siehe unten). |
+| `01-branchnamen.json` | Neue Branches nur mit erlaubtem Namen (Regel „Restrict creations“ auf alle Branches außer den erlaubten). Bestehende Branches (z. B. `v0.5.0`) bleiben, nur neue werden verhindert. |
+| `02-main.json` | `main`: nicht löschen, kein Force-Push, nur per PR, nur Merge-Commit, Kommentare aufgelöst, CI (`lint`, `test`) und `Git-Flow prüfen` grün. |
+| `03-develop.json` | Dasselbe für `develop`; zusätzlich muss ein PR-Branch vor dem Merge auf dem Stand von develop sein, und beim Anlegen von develop gelten die Checks nicht. Deploy-Keys dürfen direkt pushen (nur für den automatischen Merge main → develop, siehe unten). |
+
+**Ausnahme für Martin:** In allen drei Rulesets steht Martins Account (`Seoka`) als Ausnahme mit „Always allow“ (Martins Entscheidung vom 02.12.2026). Damit kann er direkt nach main und develop pushen, Checks übergehen und Branches mit beliebigem Namen anlegen. Weil Claude-Sitzungen mit Martins Account arbeiten, gilt das technisch auch für sie.
+
+> [!IMPORTANT]
+> **Diese Ausnahme ist nur ein Notausgang.** Sie wird ausschließlich genutzt, um Probleme zu beheben, die anders nicht lösbar sind (z. B. ein kaputter Pflicht-Check, der jeden PR blockiert). Regulär geht jede Änderung über einen PR mit grünen Checks, für Martin genauso wie für Claude. Claude pusht nie direkt nach main oder develop, hält sich an die Branchnamen und mergt nach main nur nach Martins ausdrücklichem Ja. Wird die Ausnahme doch einmal gebraucht, wird vorher gesagt, warum, und danach festgehalten, was gemacht wurde.
+
+Die Pflicht-Checks laufen trotzdem bei jedem PR und zeigen Verstöße an.
 
 Reihenfolge: zuerst den Workflow `gitflow.yaml` nach `develop` bringen (damit
 der Check `Git-Flow prüfen` existiert), dann die Rulesets einspielen.
@@ -43,8 +50,8 @@ Chat), nicht das Ruleset.
 
 Der Push nach develop läuft über einen **Deploy-Key**. Der kann nur dieses
 Repo per git lesen und schreiben, hat keinen API-Zugriff und kann keine
-Einstellungen ändern. Im develop-Ruleset ist er die einzige Ausnahme, in
-main gibt es keine.
+Einstellungen ändern. Im develop-Ruleset ist er neben Martin die einzige
+Ausnahme, in main gibt es für ihn keine.
 
 Das Schlüsselpaar `borg-server-sync-develop` ist schon erzeugt
 (Fingerabdruck `SHA256:BQEE4sLGbJfWtM0Fddv74sytaYy782/HMDCoaPSQkfc`). Der
@@ -60,7 +67,7 @@ ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAOUioQHHJ+0FWiZCNotAhg1TijBzt393KtNKeFIU4H+
    Name `SYNC_DEPLOY_KEY`, Inhalt der privaten Schlüsseldatei. Danach die
    private Datei löschen; sie wird nirgends sonst gebraucht.
 3. Settings → Rules → Rulesets → „Git-Flow: develop nur per PR“ →
-   Bypass list → **Add bypass** → **Deploy keys** (Modus „Always“). Beim
+   Bypass list → **Add bypass** → **Deploy keys** (Modus „Exempt“). Beim
    Neu-Import von `03-develop.json` ist das schon eingetragen.
 
 Neuer Schlüssel (z. B. wenn er verloren ging):
