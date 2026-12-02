@@ -3,7 +3,7 @@
 # Gemeinsame Helfer für die Tests. Wird per "source" geladen.
 # Erwartet: $TAG, $srv (Containername des Servers), $work (Arbeitsordner).
 
-# shellcheck disable=SC2154  # srv und work setzt das aufrufende Skript
+# shellcheck disable=SC2154
 TAG="${TAG:-borg-server:test}"
 
 pass() { echo "OK   $*"; }
