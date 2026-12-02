@@ -2,7 +2,9 @@
 # borg selbst für den Serve-Wächter), Platten-Schritte in scripts/disk.sh.
 FROM alpine:3.24.4
 
-RUN apk add --no-cache \
+# apk upgrade: Basispakete auf den Stand des Zweigs (Sicherheitsupdates; passt dann zu tools/source-bundle.py)
+RUN apk upgrade --no-cache \
+    && apk add --no-cache \
         7zip \
         bash \
         'borgbackup~1.4' \
@@ -48,6 +50,11 @@ RUN chmod 0755 /opt/borg-server/scripts/*.sh \
     && printf '#!/bin/sh\ncd /\nexec env PYTHONPATH=/opt/borg-server/app python3 -B -m borgsrv.serve "$@"\n' \
         > /usr/local/bin/borgsrv-serve \
     && chmod 0755 /usr/local/bin/borgsrv-serve
+
+# Lizenz der App, Hinweise zum Fremdcode und die Paketliste dieses Images (Version, Herkunft, Lizenz)
+COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/borg-server/
+RUN { apk list -I 2>/dev/null; python3 -c 'import importlib.metadata as m; d = m.distribution("paho-mqtt"); print("paho-mqtt-" + d.version, "(pip)", "(" + d.metadata.get("License-Expression") + ")")'; } \
+        | sort > /usr/share/doc/borg-server/PACKAGES.txt
 
 WORKDIR /opt/borg-server/app
 CMD ["python3", "-m", "borgsrv.main"]

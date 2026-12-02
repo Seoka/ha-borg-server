@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Clients und Einstellungen, gespeichert in /data (nicht in den App-Optionen).
 
 /data gehört der App und ist in ihren Home-Assistant-Backups enthalten.

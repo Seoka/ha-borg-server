@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Läuft im HA-Container: Onboarding, Erkennung bestätigen, Backup in Borg, Download, Löschen."""
 
 import asyncio

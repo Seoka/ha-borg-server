@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # End-to-End-Test ohne Home Assistant: Loop-Device als Platte, Mosquitto als
 # Broker, echte borg-Clients über SSH gegen das gemeinsame Repo mit Wächter.
 set -euo pipefail

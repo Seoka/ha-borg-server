@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Ausgewählte Platte auflösen, optional löschen + formatieren, prüfen, einhängen.
 set -euo pipefail
 # shellcheck source=common.sh

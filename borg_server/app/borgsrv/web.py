@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Oberfläche über HA-Ingress: statische Seite + JSON-API.
 
 Erreichbar nur über den Ingress-Proxy des Supervisors (172.30.32.2); die

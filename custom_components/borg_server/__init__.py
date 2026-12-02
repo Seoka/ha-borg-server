@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Borg Server: Backup-Speicherort auf der Borg-Platte der App Borg Server."""
 
 from __future__ import annotations

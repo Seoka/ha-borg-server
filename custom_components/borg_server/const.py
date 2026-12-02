@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Konstanten der Integration Borg Server."""
 
 from collections.abc import Callable

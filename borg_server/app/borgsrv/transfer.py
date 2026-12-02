@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Puffer der App: anlegen, Belegung anzeigen und gepufferte Client-Stände ins Repo übertragen.
 
 Die Übertragung läuft je Client, sobald keine Sitzung dieses Clients mehr

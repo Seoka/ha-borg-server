@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Hauptprogramm, Oberfläche (JSON-API über HTTP) und Downloads gegen ein echtes Repo."""
 
 import http.client
