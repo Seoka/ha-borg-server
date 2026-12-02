@@ -138,6 +138,16 @@ ssh-keygen -t ed25519 -N '' -f ~/.ssh/borg_ha
 cat ~/.ssh/borg_ha.pub
 ```
 
+**Schlüssel ersetzen** (SSH-Clients, z. B. neues Handy oder neuer
+Rechner): Auf dem neuen Gerät einen Schlüssel erzeugen (siehe oben), den
+Public-Key in den Dialog einfügen. Name, Archive, Aufbewahrung und
+Einstellungen bleiben; der alte Schlüssel gilt sofort nicht mehr (eine
+gerade laufende Sitzung läuft noch zu Ende). Danach zeigt die App wieder den
+Einrichtungsblock, und das neue Gerät kommt mit `borg list` und
+`borg extract` an alle bisherigen Archive dieses Clients. Das Log nennt
+alten und neuen Fingerabdruck. Den Schlüssel im Formular „Bearbeiten“ zu
+ändern, wirkt genauso.
+
 **Zugang entfernen** sperrt den Client aus. Seine Backups bleiben im Repo
 (und werden nicht mehr aufgeräumt).
 

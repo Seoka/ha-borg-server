@@ -23,7 +23,7 @@ truncate -s 3G "$work/disk.img"
 mkfs.ext4 -q -L borgbackup "$work/disk.img"
 loop="$(losetup -f --show "$work/disk.img")"
 mkdir -p "$work/client" "$work/data"
-for k in good evil; do
+for k in good evil neu; do
     docker run --rm --entrypoint ssh-keygen -v "$work/client:/k" "$TAG" -q -t ed25519 -N '' -f "/k/$k" -C "test-$k"
 done
 chmod 0600 "$work/client/"*
@@ -472,6 +472,17 @@ two_clients_and_home_assistant_at_once() {
     pass "zwei Clients und HA sichern gleichzeitig: Puffer statt Warten, Übertragung ins Repo danach"
 }
 two_clients_and_home_assistant_at_once
+
+replaced_key_moves_access_to_new_device() {
+    api POST clients/seoka/key "$(jq -n --arg k "$(cat "$work/client/neu.pub")" '{public_key:$k}')" >/dev/null
+    [[ "$(http_status)" == "200" ]] || fail "Schlüssel ersetzen"
+    if bc good borg list "$R" >/dev/null 2>&1; then fail "alter Schlüssel kommt nach dem Ersetzen noch rein"; fi
+    [[ "$(bc neu borg list --short "$R")" == *seoka-* ]] || fail "neuer Schlüssel sieht die Archive von seoka nicht"
+    api POST clients/seoka/key "$(jq -n --arg k "$(cat "$work/client/good.pub")" '{public_key:$k}')" >/dev/null
+    [[ "$(http_status)" == "200" ]] || fail "Schlüssel zurücksetzen"
+    pass "Schlüssel ersetzt: alter Schlüssel abgewiesen, neuer sieht die bisherigen Archive"
+}
+replaced_key_moves_access_to_new_device
 
 removed_client_loses_access() {
     api DELETE clients/other >/dev/null

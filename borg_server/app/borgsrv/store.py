@@ -178,6 +178,10 @@ def _validated_public_key(client):
     return key
 
 
+def _key_body(key):
+    return key.split()[1]
+
+
 def _validated_keep(client):
     keep = {}
     for rule in KEEP_KEYS:
@@ -471,11 +475,31 @@ class Store:
             raise ValidationError(f"Einen Client „{name}“ gibt es schon. Namen müssen eindeutig sein.")
         return None
 
+    def replace_key(self, name, public_key):
+        """Public-Key eines SSH-Clients ersetzen (z. B. neues Gerät); liefert (Client, alter Fingerabdruck).
+
+        Name, Archive, Aufbewahrung und Einstellungen bleiben; der alte Schlüssel gilt danach nicht mehr.
+        """
+        with self.lock:
+            clients = self.clients()
+            existing = next((c for c in clients if c["name"] == name), None)
+            if not existing:
+                raise ValidationError(f"Client '{name}' gibt es nicht.")
+            if is_ha(existing):
+                raise ValidationError("Ein Home-Assistant-Client hat keinen Schlüssel, sondern ein Token („Neues Token“).")
+            new_key = _validated_public_key({"public_key": public_key})
+            if _key_body(new_key) == _key_body(existing["public_key"]):
+                raise ValidationError("Das ist der bisherige Schlüssel, nichts geändert.")
+            client = {**existing, "public_key": new_key}
+            self._ensure_key_unused(clients, client)
+            self._save([x for x in clients if x["name"] != name] + [client])
+            return client, fingerprint(existing["public_key"])
+
     @staticmethod
     def _ensure_key_unused(clients, client):
-        key_body = client["public_key"].split()[1]
+        key_body = _key_body(client["public_key"])
         owner = next((x["name"] for x in clients if x["name"] != client["name"] and not is_ha(x)
-                      and x["public_key"].split()[1] == key_body), None)
+                      and _key_body(x["public_key"]) == key_body), None)
         if owner:
             raise ValidationError(f"Dieser Public-Key gehört schon zu „{owner}“. Jeder Client braucht einen eigenen Schlüssel.")
 

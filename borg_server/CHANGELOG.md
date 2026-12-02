@@ -1,5 +1,14 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Schlüssel ersetzen**: Neuer Knopf an jedem SSH-Client. Für ein neues
+  Gerät (z. B. Handy-Wechsel) den neuen Public-Key einfügen; Name, Archive
+  und Einstellungen bleiben, der alte Schlüssel gilt nicht mehr, und das
+  neue Gerät kommt per `borg extract` an alle bisherigen Archive. Das Log
+  nennt alten und neuen Fingerabdruck, auch wenn der Schlüssel über
+  „Bearbeiten“ geändert wird.
+
 ## 0.5.8
 
 - **Ein Client je Home Assistant**: Beim Anlegen eines Clients wählt man

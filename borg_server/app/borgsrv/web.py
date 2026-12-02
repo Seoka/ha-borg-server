@@ -369,11 +369,27 @@ def _get_client(app, request):
 
 def _update_client(app, request):
     name = request.params[0]
-    _existing_client(app, name)
+    before = _existing_client(app, name)
     client = app.store.upsert({**request.body, "name": name}, original_name=name)
     _after_client_change(app)
     util.log.info(f"Client '{client['name']}' geändert.")
+    if not store.is_ha(client) and before.get("public_key") != client["public_key"]:
+        _log_key_replaced(name, store.fingerprint(before["public_key"]), client)
     return _client_view(app, client)
+
+
+def _replace_client_key(app, request):
+    name = request.params[0]
+    _existing_client(app, name)
+    client, old_fingerprint = app.store.replace_key(name, request.body.get("public_key", ""))
+    _after_client_change(app)
+    _log_key_replaced(name, old_fingerprint, client)
+    return _client_view(app, client)
+
+
+def _log_key_replaced(name, old_fingerprint, client):
+    util.log.info(f"Schlüssel für Client '{name}' ersetzt ({old_fingerprint} → "
+                  f"{store.fingerprint(client['public_key'])}); der alte gilt nicht mehr.")
 
 
 def _delete_client(app, request):
@@ -424,6 +440,7 @@ ROUTES = (
     ("POST", ("clients", ANY), _update_client),
     ("DELETE", ("clients", ANY), _delete_client),
     ("POST", ("clients", ANY, "token"), _new_client_token),
+    ("POST", ("clients", ANY, "key"), _replace_client_key),
     ("POST", ("run",), _run),
     ("POST", ("format",), _start_format),
 )

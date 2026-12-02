@@ -255,6 +255,7 @@ function renderClients() {
       <div class="actions">
         <button class="small" data-setup="${esc(c.name)}">Einrichtung</button>
         ${ha && !c.local ? `<button class="small ghost" data-token="${esc(c.name)}">Neues Token</button>` : ""}
+        ${ha ? "" : `<button class="small ghost" data-key="${esc(c.name)}">Schlüssel ersetzen</button>`}
         <button class="small ghost" data-edit="${esc(c.name)}">Bearbeiten</button>
         ${c.local ? "" : `<button class="small ghost" data-del="${esc(c.name)}">Zugang entfernen</button>`}
       </div></div>`;
@@ -263,6 +264,17 @@ function renderClients() {
   document.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", () => showSetup(b.dataset.setup)));
   document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteClient(b.dataset.del)));
   document.querySelectorAll("[data-token]").forEach((b) => b.addEventListener("click", () => newToken(b.dataset.token)));
+  document.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => replaceKey(b.dataset.key)));
+}
+
+async function replaceKey(name) {
+  const key = prompt(`Neuen Public-Key für „${name}“ einfügen (auf dem neuen Gerät: cat ~/.ssh/borg_ha.pub).\n\nDer bisherige Schlüssel gilt danach nicht mehr. Archive, Aufbewahrung und Einstellungen bleiben.`);
+  if (!key || !key.trim()) return;
+  try {
+    const c = await api("clients/" + encodeURIComponent(name) + "/key", "POST", { public_key: key.trim() });
+    await load();
+    showSetup(c.name, c.setup, c.kind);
+  } catch (e) { alert(e.message); }
 }
 
 async function newToken(name) {

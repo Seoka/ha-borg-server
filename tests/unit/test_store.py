@@ -74,6 +74,25 @@ def test_crud(st, ssh_key):
         st.delete("seoka")
 
 
+def test_replace_key(st, ssh_key, other_ssh_key):
+    st.upsert({"name": "handy", "public_key": ssh_key, "overdue_hours": 48, "retention": "lang"})
+    client, old_fingerprint = st.replace_key("handy", "  " + other_ssh_key + "\n")
+    assert old_fingerprint == store.fingerprint(ssh_key)
+    assert client["public_key"] == other_ssh_key and st.get("handy")["public_key"] == other_ssh_key
+    assert st.get("handy")["overdue_hours"] == 48 and st.get("handy")["retention"] == "lang"
+    with pytest.raises(store.ValidationError, match="bisherige"):
+        st.replace_key("handy", other_ssh_key.replace(" test", " neuer-kommentar"))
+    with pytest.raises(store.ValidationError, match="kein gültiger"):
+        st.replace_key("handy", "ssh-ed25519 kaputt")
+    st.upsert({"name": "laptop", "public_key": ssh_key})
+    with pytest.raises(store.ValidationError, match="gehört schon zu „laptop“"):
+        st.replace_key("handy", ssh_key)
+    with pytest.raises(store.ValidationError, match="Token"):
+        st.replace_key("homeassistant", other_ssh_key)
+    with pytest.raises(store.ValidationError, match="gibt es nicht"):
+        st.replace_key("fehlt", other_ssh_key)
+
+
 def test_old_records_are_cleaned_on_read(st, ssh_key):
     from borgsrv import util
     util.write_json(store.CLIENTS_FILE, [{"name": "a", "public_key": ssh_key, "retention": "client",
