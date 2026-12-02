@@ -13,7 +13,7 @@ ruleset**, jede Datei einzeln:
 |---|---|
 | `01-branchnamen.json` | Neue Branches nur mit erlaubtem Namen (Regel „Restrict creations“ auf alle Branches außer den erlaubten). Keine Ausnahme, gilt auch für den Admin. Bestehende Branches (z. B. `v0.5.0`) bleiben, nur neue werden verhindert. |
 | `02-main.json` | `main`: nicht löschen, kein Force-Push, nur per PR, nur Merge-Commit, Kommentare aufgelöst, CI (`lint`, `test`) und `Git-Flow prüfen` grün. Keine Ausnahme. |
-| `03-develop.json` | Dasselbe für `develop`. |
+| `03-develop.json` | Dasselbe für `develop`, mit einer Ausnahme: Deploy-Keys dürfen direkt pushen (nur für den automatischen Merge main → develop, siehe unten). |
 
 Reihenfolge: zuerst den Workflow `gitflow.yaml` nach `develop` bringen (damit
 der Check `Git-Flow prüfen` existiert), dann die Rulesets einspielen.
@@ -37,9 +37,26 @@ Chat), nicht das Ruleset.
 | Nach main nur aus `release/*`/`hotfix/*` | nein | `gitflow.yaml` (Pflicht-Check) |
 | Nach develop nur aus `feature/*`, `release/*`, `hotfix/*` | nein | `gitflow.yaml` |
 | `release/*` zweigt von develop ab, `feature/*` von develop oder feature | nein | `gitflow.yaml` prüft beim PR, dass der Branch keine Commits enthält, die nur in main stehen. Nicht erkennbar: ein `release/*` von einem `feature/*` statt direkt von develop. |
-| `release/*` landet in main **und** develop | nein | `gitflow.yaml` legt nach dem Merge nach main einen PR nach develop an (oder ein Issue, falls der Branch schon gelöscht ist). Gilt auch für `hotfix/*`. |
+| `release/*` landet in main **und** develop | nein | `sync-develop.yaml`: Nach jedem grünen CI-Lauf auf main wird genau dieser Stand per Merge-Commit direkt nach develop gepusht (ohne PR). Bei einem Konflikt wird nichts erzwungen: Der Lauf schlägt fehl und legt ein Issue an. Gilt auch für `hotfix/*`. |
 
-Für den automatischen PR muss unter Settings → Actions → General „Allow
-GitHub Actions to create and approve pull requests“ an sein; sonst entsteht
-ein Issue. Von Actions angelegte PRs starten die CI nicht von selbst:
-einmal schließen und wieder öffnen.
+## Automatischer Merge main → develop einrichten (einmalig)
+
+Der Push nach develop läuft über einen **Deploy-Key**. Der kann nur dieses
+Repo per git lesen und schreiben, hat keinen API-Zugriff und kann keine
+Einstellungen ändern. Im develop-Ruleset ist er die einzige Ausnahme, in
+main gibt es keine.
+
+1. Schlüsselpaar erzeugen (lokal, ohne Passphrase):
+   `ssh-keygen -t ed25519 -N '' -C borg-server-sync -f sync_key`
+2. Settings → Deploy keys → **Add deploy key**: Titel `sync-develop`, Inhalt
+   von `sync_key.pub`, **Allow write access** anhaken.
+3. Settings → Secrets and variables → Actions → **New repository secret**:
+   Name `SYNC_DEPLOY_KEY`, Inhalt von `sync_key` (privater Schlüssel). Danach
+   beide Dateien lokal löschen.
+4. Settings → Rules → Rulesets → „Git-Flow: develop nur per PR“ →
+   Bypass list → **Add bypass** → **Deploy keys** (Modus „Always“). Beim
+   Neu-Import von `03-develop.json` ist das schon eingetragen.
+
+Der Workflow greift erst, wenn `sync-develop.yaml` in main steht (GitHub
+startet `workflow_run` nur aus dem Standard-Branch), also ab dem nächsten
+Release.
