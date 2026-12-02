@@ -1,15 +1,19 @@
-# Meldet neue Fassungen von Fremdcode als Pull Request (die CI testet sie wie jede Änderung).
+# Meldet neue Fassungen von Fremdcode als Pull Request nach develop (Git-Flow;
+# die CI testet sie wie jede Änderung).
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: develop
     schedule:
       interval: weekly
   - package-ecosystem: docker
     directory: /borg_server
+    target-branch: develop
     schedule:
       interval: weekly
   - package-ecosystem: pip
     directory: /borg_server
+    target-branch: develop
     schedule:
       interval: weekly
