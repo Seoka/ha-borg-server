@@ -50,3 +50,19 @@ jobs:
         run: sudo tests/protected.sh
       - name: Home Assistant End-to-End (Backup-Speicherort)
         run: sudo tests/ha_e2e.sh
+
+  arm64:
+    # aarch64 (z. B. Raspberry Pi 4): Image bauen und Unit-Tests nativ auf ARM
+    runs-on: ubuntu-24.04-arm
+    needs: lint
+    steps:
+      - uses: actions/checkout@v7
+      - name: Image bauen (arm64)
+        run: tests/build.sh
+      - name: Architektur prüfen
+        run: |
+          arch="$(docker run --rm --entrypoint uname borg-server:test -m)"
+          [ "$arch" = "aarch64" ] || { echo "Image ist $arch, nicht aarch64"; exit 1; }
+          docker run --rm --entrypoint borg borg-server:test --version
+      - name: Unit-Tests (arm64)
+        run: tests/unit.sh

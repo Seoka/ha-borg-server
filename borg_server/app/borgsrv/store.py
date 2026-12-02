@@ -5,13 +5,14 @@
 """
 
 import functools
+import ipaddress
 import os
 import re
 import subprocess
 import tempfile
 import threading
 
-from . import naming, util
+from . import identity, naming, util
 
 CLIENTS_FILE = os.path.join(util.DATA_DIR, "clients.json")
 SETTINGS_FILE = os.path.join(util.DATA_DIR, "settings.json")
@@ -53,6 +54,15 @@ DEFAULT_SETTINGS = {
     "check": "sun",
     "check_data": False,
     "buffer_gib": 20,
+    # HA-Speicherort auch aus dem LAN (für ein Home Assistant auf einem anderen Host)
+    "ha_lan": False,
+    "ha_lan_from": "",
+    # Eigener MQTT-Broker (leer = der von Home Assistant auf diesem Host)
+    "mqtt_host": "",
+    "mqtt_port": 1883,
+    "mqtt_user": "",
+    "mqtt_password": "",
+    "mqtt_tls": False,
 }
 BUFFER_GIB_MAX = 2000
 
@@ -161,6 +171,34 @@ def public_view(c):
     return v
 
 
+def mirror():
+    """Geänderte Identität auf die Platte spiegeln (siehe identity.py)."""
+    try:
+        identity.save()
+    except OSError as e:
+        util.log.warning(f"Identität auf der Platte nicht aktualisiert: {e}")
+
+
+def lan_networks(text):
+    """„192.168.178.0/24, 10.0.0.5“ -> Liste von Netzen; ValueError bei Unsinn."""
+    return [ipaddress.ip_network(p.strip(), strict=False) for p in (text or "").split(",") if p.strip()]
+
+
+def public_settings(s):
+    """Einstellungen für die Oberfläche: das MQTT-Passwort verlässt die App nicht."""
+    v = {k: val for k, val in s.items() if k != "mqtt_password"}
+    v["mqtt_password_set"] = bool(s.get("mqtt_password"))
+    return v
+
+
+def mqtt_config(s):
+    """Eigener Broker aus den Einstellungen oder None (dann der vom Supervisor)."""
+    if not s.get("mqtt_host"):
+        return None
+    return {"host": s["mqtt_host"], "port": int(s.get("mqtt_port") or 1883), "username": s.get("mqtt_user") or "",
+            "password": s.get("mqtt_password") or "", "ssl": bool(s.get("mqtt_tls"))}
+
+
 class Store:
     def __init__(self):
         self.lock = threading.RLock()
@@ -206,6 +244,7 @@ class Store:
             clients = [x for x in clients if x["name"] != c["name"]] + [c]
             clients.sort(key=lambda x: x["name"])
             util.write_json(CLIENTS_FILE, clients)
+            mirror()
             return c
 
     def delete(self, name):
@@ -214,6 +253,7 @@ class Store:
             if not any(c["name"] == name for c in clients):
                 raise ValidationError(f"Client '{name}' gibt es nicht.")
             util.write_json(CLIENTS_FILE, [c for c in clients if c["name"] != name])
+            mirror()
 
     # Einstellungen -------------------------------------------------------
     def settings(self):
@@ -250,8 +290,39 @@ class Store:
             if not 1 <= gib <= BUFFER_GIB_MAX:
                 raise ValidationError(f"Puffer: 1 bis {BUFFER_GIB_MAX} GiB.")
             s["buffer_gib"] = gib
+            self._set_network(s, data)
             util.write_json(SETTINGS_FILE, s)
+            mirror()
             return s
+
+    @staticmethod
+    def _set_network(s, data):
+        """HA-Speicherort im LAN und eigener MQTT-Broker."""
+        s["ha_lan"] = bool(data.get("ha_lan", s["ha_lan"]))
+        frm = str(data.get("ha_lan_from", s["ha_lan_from"]) or "").replace(" ", "")
+        try:
+            lan_networks(frm)
+        except ValueError as e:
+            raise ValidationError("HA im LAN, erlaubte Adressen: IPs oder Netze, mit Komma getrennt.") from e
+        s["ha_lan_from"] = frm
+        host = str(data.get("mqtt_host", s["mqtt_host"]) or "").strip()
+        if host and not re.match(r"^[A-Za-z0-9.:\-\[\]]{1,253}$", host):
+            raise ValidationError("MQTT-Broker: Hostname oder IP ohne Port.")
+        s["mqtt_host"] = host
+        try:
+            port = int(data.get("mqtt_port", s["mqtt_port"]) or 1883)
+        except (TypeError, ValueError) as e:
+            raise ValidationError("MQTT-Port: Zahl.") from e
+        if not 1 <= port <= 65535:
+            raise ValidationError("MQTT-Port: 1 bis 65535.")
+        s["mqtt_port"] = port
+        s["mqtt_user"] = str(data.get("mqtt_user", s["mqtt_user"]) or "").strip()
+        pw = data.get("mqtt_password")
+        if pw:                                  # leer = unverändert
+            s["mqtt_password"] = str(pw)
+        if not s["mqtt_user"] or not host:
+            s["mqtt_password"] = ""
+        s["mqtt_tls"] = bool(data.get("mqtt_tls", s["mqtt_tls"]))
 
 
 def authorized_keys_line(c):
