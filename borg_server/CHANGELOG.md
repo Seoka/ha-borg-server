@@ -26,6 +26,9 @@
   Client) und `maintenance.py` (prune, compact, check); Jobs der Oberfläche
   in `jobs.py`; die API der Oberfläche (`web.py`) arbeitet mit einer
   Routing-Tabelle statt einer langen if-Kette.
+- Tests und Shell-Skripte nach derselben Regel aufgeräumt: `disk.sh` in kleine
+  benannte Schritte zerlegt (Ablauf unverändert), Test-Szenarien als benannte
+  Funktionen, Erwartungen als Assert-Meldungen statt Kommentaren.
 
 ## 0.5.7
 
