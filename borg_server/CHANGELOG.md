@@ -10,6 +10,12 @@
 - Module neu geschnitten: `readview.py` (Lesen ohne Sperre), `manifest.py`
   (Archivliste im Repo lesen/schreiben) und `sessionstatus.py` (Statusdatei
   einer Sitzung) aus dem Wächter `serve.py` bzw. `merge.py` herausgelöst.
+- **develop-Kanal**: Auf `develop` trägt die Version die Kennung `-develop`
+  (z. B. `0.5.8-develop`), die Oberfläche zeigt dann oben ein Banner
+  „DEVELOP“ mit der Version. Ein Release setzt die echte Nummer
+  (`tools/version.py set X.Y.Z`), der Rückweg main → develop setzt die
+  Kennung automatisch wieder. Test-Kanal in HA: Repository-URL
+  `https://github.com/Seoka/ha-borg-server#develop`.
 
 ## 0.5.7
 
