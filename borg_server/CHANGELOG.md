@@ -7,6 +7,9 @@
   Einstellungen, Namensschema), doppelte Logik zusammengeführt (Löschen in
   Paketen, „schreibt ein Client direkt?“, freier Platz, flock-Warten,
   Checkpoint-Erkennung). Docstrings nur noch an öffentlichen Funktionen.
+- Module neu geschnitten: `readview.py` (Lesen ohne Sperre), `manifest.py`
+  (Archivliste im Repo lesen/schreiben) und `sessionstatus.py` (Statusdatei
+  einer Sitzung) aus dem Wächter `serve.py` bzw. `merge.py` herausgelöst.
 
 ## 0.5.7
 

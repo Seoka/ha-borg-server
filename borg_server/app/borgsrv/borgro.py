@@ -19,7 +19,7 @@ READ_ONLY = ("export-tar", "extract", "list", "info")
 def _patch():
     import borg.archiver
 
-    from .serve import ReadView
+    from .readview import ReadView
 
     class _ReadOnly(ReadView):
         def open(self, *a, **kw):
