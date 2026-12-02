@@ -298,7 +298,7 @@ def test_status_publish_and_scheduler(app, monkeypatch):
 
 def test_run_and_shutdown(app, monkeypatch):
     for name in ("serve", "announce"):
-        monkeypatch.setattr(main.haagent, name, lambda: None)
+        monkeypatch.setattr(main.haapi, name, lambda: None)
     monkeypatch.setattr(main.web, "serve", lambda a: None)
     monkeypatch.setattr(main.supervisor, "mqtt", lambda: None)
     monkeypatch.setattr(main.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
@@ -347,7 +347,7 @@ def test_identity_and_network_settings(app, monkeypatch, ssh_key):
     assert api(app, "POST", "/api/identity", {"keep": "x"})[0] == 400
     restarted = []
     monkeypatch.setattr(app, "restart_mqtt", lambda: restarted.append(1))
-    monkeypatch.setattr(main.haagent, "announce", lambda: None)
+    monkeypatch.setattr(main.haapi, "announce", lambda: None)
     assert api(app, "POST", "/api/identity", {"keep": "disk"})[0] == 200 and restarted
     assert api(app, "POST", "/api/identity", {"keep": "data"})[0] == 200
     with pytest.raises(ValueError):

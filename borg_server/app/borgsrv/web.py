@@ -18,6 +18,8 @@ from . import (
     disks,
     downloads,
     haagent,
+    haapi,
+    hatar,
     identity,
     naming,
     sshd,
@@ -77,7 +79,7 @@ def archive_list(app):
     out = []
     for a in reversed(app.repos.items):
         e = {k: a.get(k) for k in ("name", "client", "time", "time_end", "size", "nfiles", "checkpoint", "hostname")}
-        info = haagent.decode_comment(a.get("comment")) if a.get("client") == haagent.CLIENT else None
+        info = hatar.decode_comment(a.get("comment")) if a.get("client") == haagent.CLIENT else None
         if info:
             e["ha_name"] = info["meta"].get("name")
         out.append(e)
@@ -255,9 +257,9 @@ def route(app, method, path, body, query=None):
     if parts == ["ha-agent"] and method == "GET":
         info = supervisor.self_info()
         s = app.store.settings()
-        return {"host": info.get("hostname"), "port": haagent.PORT, "token": haagent.token(),
+        return {"host": info.get("hostname"), "port": haapi.PORT, "token": haapi.token(),
                 "lan": bool(s.get("ha_lan")), "lan_from": s.get("ha_lan_from") or "",
-                "lan_port": (info.get("network") or {}).get(f"{haagent.PORT}/tcp"),
+                "lan_port": (info.get("network") or {}).get(f"{haapi.PORT}/tcp"),
                 "lan_hosts": supervisor.host_addresses()}
 
     if parts == ["identity"] and method == "POST":

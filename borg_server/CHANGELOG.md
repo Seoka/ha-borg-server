@@ -19,6 +19,9 @@
 - README und Doku: Claude (Anthropic) als Entwickler genannt. Alle Commits
   laufen als „Seoka (Claude)“ (Historie umgeschrieben, Inhalte unverändert);
   PRs werden als Merge-Commit zusammengeführt, damit das in `git blame` bleibt.
+- HA-Speicherort in drei Module geteilt: `hatar.py` (Format der HA-Backups:
+  entpacken und zusammenbauen), `haapi.py` (HTTP-API, Token, Erkennung) und
+  `haagent.py` (Warteschlange und Übernahme ins Repo).
 
 ## 0.5.7
 
