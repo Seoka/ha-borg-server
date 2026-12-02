@@ -45,12 +45,13 @@ Der **Schutzmodus** kann an bleiben.
 
 - Platte: eingehängt, Belegung, Größe des Repos, Belegung des Puffers,
   SMART-Zustand, Temperatur, letzte Wartung.
-- Home Assistant: Anzahl Backups, letztes Backup, wie viele noch
-  **gepuffert** sind.
-- Je Client: Zustand, **letztes Backup**, Anzahl Archive (unvollständige und
+- Home Assistant als Speicherort: wie viele Home-Assistant-Instanzen
+  sichern; „Von Hand einrichten“ zeigt Host, Port und Token des eigenen HA.
+- Je Client (auch jede Home-Assistant-Instanz, markiert mit „Home
+  Assistant“): Zustand, **letztes Backup**, Anzahl Archive (unvollständige und
   noch gepufferte extra), Größe des letzten Backups, **exklusiv belegt** und
   **gemeinsam genutzt** (siehe Belegung), letztes Aufräumen, ob das Backup
-  **überfällig** ist. Für Home Assistant dasselbe.
+  **überfällig** ist.
 - Zustände (Client und Home Assistant), in dieser Reihenfolge:
   **sichert** (blinkt blau: der Client bzw. Home Assistant lädt hoch),
   **gepuffert** (fertig hochgeladen, liegt im Puffer und wartet aufs Repo),
@@ -97,17 +98,31 @@ kein neues Lesen aus.
 
 ### Clients
 
-**Client hinzufügen**: Name, Public-Key und Aufbewahrung wählen. Der
-Name muss eindeutig sein, steckt in jedem Archivnamen und lässt sich
-später nicht ändern (`homeassistant` ist reserviert). Danach zeigt die App
-einen fertigen Block zum Kopieren für den Client: Host-Key für
-`known_hosts`, `BORG_RSH`, `BORG_REPO`, `borg create`. Ein `borg init`
-ist nicht nötig; der Pfad in `BORG_REPO` spielt keine Rolle.
+**Client hinzufügen**: Zuerst die **Art** wählen, sie lässt sich später
+nicht ändern:
+
+- **Borg über SSH** (Rechner, Server, NAS): Name, Public-Key und
+  Aufbewahrung. Danach zeigt die App einen fertigen Block zum Kopieren für
+  den Client: Host-Key für `known_hosts`, `BORG_RSH`, `BORG_REPO`,
+  `borg create`. Ein `borg init` ist nicht nötig; der Pfad in `BORG_REPO`
+  spielt keine Rolle.
+- **Home Assistant** (eine weitere HA-Instanz, z. B. das HA eines zweiten
+  Hauses): nur Name, „Überfällig nach“ und optional erlaubte Adressen. Die
+  App erzeugt ein eigenes **Token** und zeigt es **einmal** zusammen mit
+  Host und Port (siehe „Weitere Home-Assistant-Instanzen“). Gespeichert wird
+  nur sein Hash; „Neues Token“ erzeugt ein neues, das alte gilt dann nicht
+  mehr.
+
+Der Name muss eindeutig sein, steckt in jedem Archivnamen und lässt sich
+später nicht ändern. Den Client `homeassistant` (das Home Assistant, in dem
+die App läuft) gibt es immer; er lässt sich bearbeiten, aber nicht
+entfernen.
 
 | Einstellung | Bedeutung |
 |---|---|
 | Aufbewahrung | **Standard** (7 Tage, 4 Wochen, 12 Monate), **Lang** (14 Tage, 8 Wochen, 24 Monate, 5 Jahre), **Alles behalten** oder **Eigene Regeln**. Die App räumt nur Archive dieses Clients auf. |
-| Überfällig nach | Nach so vielen Stunden ohne neues Archiv meldet die App „überfällig“ (0 = nie). |
+| Überfällig nach | Nach so vielen Stunden ohne neues Archiv meldet die App „überfällig“ (0 = nie). Beim Client `homeassistant` steht es anfangs auf 0. |
+| Erlaubte Adressen | SSH: IPs, Netze oder Muster wie in `authorized_keys` (`from=`). Home Assistant: IPs oder Netze, von denen dieses Token gilt. Leer = überall. |
 | Erlaubte Adressen | Nur von diesen IPs/Netzen (z. B. die VPN-Adresse des Clients). |
 
 Wiederherstellen auf dem Client: `borg list` und `borg extract ::<archiv>`
@@ -242,6 +257,26 @@ erreichbar und verlangt ein Token, das die App selbst erzeugt und über die
 Supervisor-Erkennung übergibt. Falls die Erkennung nicht greift: Übersicht →
 Home Assistant → „Von Hand einrichten“ zeigt Host, Port und Token.
 
+### Weitere Home-Assistant-Instanzen
+
+Jedes weitere Home Assistant ist ein **eigener Client** mit eigenem Token.
+Es sichert unter seinem eigenen Namen (`<name>-…` nach dem Namensschema),
+sieht und löscht in Home Assistant **nur seine eigenen** Backups, hat eine
+eigene Überfällig-Grenze und ein eigenes MQTT-Gerät „Borg &lt;name&gt;“.
+
+1. In den Einstellungen „Backups aus dem LAN annehmen“ einschalten und in
+   der App-Konfiguration unter „Netzwerk“ einen Host-Port für 8775 eintragen.
+2. Clients → Client hinzufügen → Art **Home Assistant**, Namen vergeben,
+   speichern. Die App zeigt Host, Port und das Token (nur jetzt).
+3. Im anderen Home Assistant die Integration **Borg Server** installieren
+   (HACS wie oben) und von Hand mit Host, Port und Token einrichten.
+4. Dort unter Einstellungen → System → Backups den Speicherort **Borg
+   Server** wählen und die Verschlüsselung dafür ausschalten.
+
+Der Zugang läuft über HTTP ohne Verschlüsselung: nur im eigenen Netz oder
+über VPN. Bis 0.5.7 landeten alle Home Assistants gemeinsam im Client
+`homeassistant`; diese Backups bleiben dort.
+
 ## Puffer
 
 Auf der Platte reserviert die App einmalig eine Datei fester Größe am Stück
@@ -307,12 +342,12 @@ root lesbar). Die App gleicht sie bei jedem Start und jeder Änderung ab.
    setzen. Mit einem festen Namen (DNS oder `/etc/hosts`) statt einer IP
    bleibt der Repo-URL gleich und auch diese Frage entfällt.
 5. Optional: Soll das bisherige Home Assistant weiter seine Backups auf die
-   Platte legen, unter Einstellungen „Backups aus dem LAN annehmen“
-   einschalten, einen Port für 8775 eintragen und dort die Integration
-   **Borg Server** von Hand mit Adresse, Port und Token einrichten
-   (Übersicht → Home Assistant → Von Hand einrichten; das Token zieht mit
-   um). Für die Sensoren im bisherigen Home Assistant dessen MQTT-Broker
-   unter Einstellungen eintragen.
+   Platte legen, bekommt es am besten einen **eigenen Client** (siehe
+   „Weitere Home-Assistant-Instanzen“). Das Home Assistant auf dem neuen
+   Host ist dann `homeassistant`. Die bisherigen Backups des alten HA
+   bleiben unter `homeassistant` und sind dort weiter wiederherstellbar
+   (Backups → als HA-Backup herunterladen). Für die Sensoren im bisherigen
+   Home Assistant dessen MQTT-Broker unter Einstellungen eintragen.
 
 Zurück an den alten Host geht genauso: Seine App erkennt, dass sich die
 Identität auf der Platte inzwischen geändert hat, und übernimmt sie. Wurden
@@ -348,6 +383,12 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
   Sperre, aber nur über eine schreibgeschützte Lesesicht: Fällt das Lesen in
   einen laufenden Commit, wartet es kurz und liest neu, statt am Repo etwas
   zu „reparieren“.
+
+## Wer das gebaut hat
+
+Programmiert hat die App **Claude**, die KI von **Anthropic** (zuletzt
+Claude Opus 5.5), im Auftrag von Martin Alexander Seuser, der sie getestet
+und jede Änderung freigegeben hat.
 
 ## Lizenz
 

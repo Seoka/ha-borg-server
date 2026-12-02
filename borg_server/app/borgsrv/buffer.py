@@ -37,15 +37,15 @@ from contextlib import contextmanager
 DEFAULT_SIZE = 20 * 1024 ** 3
 DEFAULT_EXTENT = 64 * 1024 ** 2
 OWNER = "borg"
-REC = struct.Struct("<4sII")        # Kennung, Länge, CRC32
-REC_MAGIC = b"BSO1"
+RECORD_HEADER = struct.Struct("<4sII")
+RECORD_MAGIC = b"BSO1"
 
 
 class BufferFull(Exception):
     pass
 
 
-class BufferError_(Exception):
+class BufferStorageError(Exception):
     pass
 
 
@@ -102,24 +102,29 @@ def flocked(path, mode=fcntl.LOCK_EX, timeout=None, poll=1.0, on_wait=None):
     except OSError:
         pass
     try:
-        start = time.monotonic()
-        waited = False
-        while True:
-            try:
-                fcntl.flock(fd, mode | fcntl.LOCK_NB)
-                break
-            except OSError as e:
-                if e.errno not in (errno.EAGAIN, errno.EACCES):
-                    raise
-                if timeout is not None and time.monotonic() - start >= timeout:
-                    raise TimeoutError(path) from None
-                if not waited and on_wait:
-                    on_wait()
-                waited = True
-                time.sleep(poll)
+        wait_for_flock(fd, mode, timeout, poll, on_wait, path)
         yield fd
     finally:
         os.close(fd)
+
+
+def wait_for_flock(fd, mode, timeout=None, poll=1.0, on_wait=None, name=None):
+    """flock auf ``fd`` nehmen; ``on_wait`` einmal, sobald gewartet wird; TimeoutError nach ``timeout`` s."""
+    start = time.monotonic()
+    waited = False
+    while True:
+        try:
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
+            return
+        except OSError as e:
+            if e.errno not in (errno.EAGAIN, errno.EACCES):
+                raise
+            if timeout is not None and time.monotonic() - start >= timeout:
+                raise TimeoutError(name) from None
+            if not waited and on_wait:
+                on_wait()
+            waited = True
+            time.sleep(poll)
 
 
 class Buffer:
@@ -151,7 +156,6 @@ class Buffer:
     def config(self):
         return {"work": self.work, "size": self.size, "extent": self.extent}
 
-    # Anlegen ---------------------------------------------------------------
     def ensure(self):
         """Datei und Verzeichnisse anlegen (App, beim Start). Größe nur ändern, wenn der Puffer leer ist."""
         for d in (self.dir, os.path.join(self.dir, "units"), os.path.join(self.dir, "clients")):
@@ -163,9 +167,9 @@ class Buffer:
             if os.path.exists(self.path) and os.path.getsize(self.path) == self.size and len(t["owners"]) == self.count:
                 return False
             if any(t["owners"]) and os.path.exists(self.path):
-                raise BufferError_("Puffergröße geändert, aber der Puffer ist nicht leer.")
+                raise BufferStorageError("Puffergröße geändert, aber der Puffer ist nicht leer.")
             if os.path.exists(self.path):
-                os.unlink(self.path)        # leer: alte Größe freigeben, bevor die neue reserviert wird
+                os.unlink(self.path)
             tmp = self.path + ".new"
             fd = os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_TRUNC, 0o640)
             try:
@@ -189,7 +193,6 @@ class Buffer:
     def ready(self):
         return os.path.exists(self.path) and os.path.exists(self.table_path)
 
-    # Belegungstabelle ------------------------------------------------------
     @contextmanager
     def _table(self):
         with flocked(self.lock_path):
@@ -221,7 +224,6 @@ class Buffer:
         return {"size": self.size, "used": used * self.extent, "free": (len(t["owners"]) - used) * self.extent,
                 "units": per}
 
-    # Lesen/Schreiben -------------------------------------------------------
     def _file(self):
         if self._fd is None:
             self._fd = os.open(self.path, os.O_RDWR)
@@ -240,7 +242,7 @@ class Buffer:
         while len(out) < n:
             chunk = os.pread(self._file(), n - len(out), pos + len(out))
             if not chunk:
-                raise BufferError_("Puffer kürzer als erwartet.")
+                raise BufferStorageError("Puffer kürzer als erwartet.")
             out += chunk
         return bytes(out)
 
@@ -253,7 +255,6 @@ class Buffer:
             os.close(self._fd)
             self._fd = None
 
-    # Einheiten -------------------------------------------------------------
     def unit_dir(self, uid):
         return os.path.join(self.dir, "units", uid)
 
@@ -322,15 +323,14 @@ def pending_summary(buf):
 class ObjectUnit:
     """Objekte einer Client-Sitzung im Puffer."""
 
-    def __init__(self, buf, uid, client=None, create=False, wait=None):
+    def __init__(self, buf, uid, client=None, create=False):
         self.buf = buf
         self.uid = uid
-        self.wait = wait            # Rückruf, wenn der Puffer voll ist; None = BufferFull werfen
-        self.index = {}             # festgeschrieben: id -> (extent, offset, länge)
-        self.pending = {}           # seit dem letzten commit geschrieben
-        self.dropped = set()        # seit dem letzten commit gelöscht
+        self.committed = {}
+        self.uncommitted = {}
+        self.deleted_since_commit = set()
         self.extents = []
-        self.cur = None             # (extent, nächster offset)
+        self.write_position = None
         if create:
             self.meta = {"type": "session", "client": client, "pid": os.getpid(), "state": "open", "commits": 0,
                          "created": time.strftime("%Y-%m-%dT%H:%M:%S"), "bytes": 0, "archives": []}
@@ -339,64 +339,63 @@ class ObjectUnit:
         else:
             self.meta = buf.read_meta(uid) or {}
             self.data = buf.read_index(uid) or {"objects": {}, "adds": {}, "item_keys": []}
-            self.index = {bytes.fromhex(k): tuple(v) for k, v in self.data["objects"].items()}
+            self.committed = {bytes.fromhex(k): tuple(v) for k, v in self.data["objects"].items()}
 
-    # Platz -----------------------------------------------------------------
-    def _room(self, need):
+    def _extent_with_room(self, need):
         if need > self.buf.extent:
-            raise BufferError_("Objekt größer als ein Pufferblock.")
-        if self.cur and self.cur[1] + need <= self.buf.extent:
-            return self.cur
+            raise BufferStorageError("Objekt größer als ein Pufferblock.")
+        if self.write_position and self.write_position[1] + need <= self.buf.extent:
+            return self.write_position
         e = self.buf.alloc(self.uid)
         if e is None:
             raise BufferFull()
         self.extents.append(e)
-        self.cur = (e, 0)
-        return self.cur
+        self.write_position = (e, 0)
+        return self.write_position
 
     def put(self, id, data):
-        rec = REC.pack(REC_MAGIC, len(data), zlib.crc32(data))
+        rec = RECORD_HEADER.pack(RECORD_MAGIC, len(data), zlib.crc32(data))
         need = len(rec) + len(data)
-        e, off = self._room(need)
+        e, off = self._extent_with_room(need)
         self.buf.pwrite(e, off, rec + bytes(data))
-        self.cur = (e, off + need)
-        self.pending[id] = (e, off, len(data))
-        self.dropped.discard(id)
+        self.write_position = (e, off + need)
+        self.uncommitted[id] = (e, off, len(data))
+        self.deleted_since_commit.discard(id)
         self.meta["bytes"] = self.meta.get("bytes", 0) + len(data)
 
-    def _loc(self, id):
-        if id in self.pending:
-            return self.pending[id]
-        if id in self.dropped:
+    def _location(self, id):
+        if id in self.uncommitted:
+            return self.uncommitted[id]
+        if id in self.deleted_since_commit:
             return None
-        return self.index.get(id)
+        return self.committed.get(id)
 
     def __contains__(self, id):
-        return self._loc(id) is not None
+        return self._location(id) is not None
 
     def get(self, id):
-        loc = self._loc(id)
+        loc = self._location(id)
         if loc is None:
             return None
         return read_record(self.buf, *loc)
 
     def delete(self, id):
-        if id in self.pending:
-            del self.pending[id]
-        if id in self.index:
-            self.dropped.add(id)
+        if id in self.uncommitted:
+            del self.uncommitted[id]
+        if id in self.committed:
+            self.deleted_since_commit.add(id)
 
     def all_ids(self):
-        ids = (set(self.index) - self.dropped) | set(self.pending)
+        ids = (set(self.committed) - self.deleted_since_commit) | set(self.uncommitted)
         return ids
 
     def commit(self, adds=None, item_keys=None, timestamp=None, orphans=None):
         """Stand festschreiben: Daten auf die Platte, dann den Index atomar ersetzen."""
         self.buf.sync()
-        for id in self.dropped:
-            self.index.pop(id, None)
-        self.index.update(self.pending)
-        self.pending, self.dropped = {}, set()
+        for id in self.deleted_since_commit:
+            self.committed.pop(id, None)
+        self.committed.update(self.uncommitted)
+        self.uncommitted, self.deleted_since_commit = {}, set()
         if adds is not None:
             self.data["adds"] = adds
         if item_keys is not None:
@@ -405,7 +404,7 @@ class ObjectUnit:
             self.data["timestamp"] = max(self.data.get("timestamp", ""), timestamp)
         if orphans is not None:
             self.data["orphans"] = sorted(i.hex() for i in orphans)
-        self.data["objects"] = {k.hex(): list(v) for k, v in self.index.items()}
+        self.data["objects"] = {k.hex(): list(v) for k, v in self.committed.items()}
         self.buf.write_index(self.uid, self.data)
         self.meta["commits"] = self.meta.get("commits", 0) + 1
         self.meta["archives"] = sorted(self.data["adds"])
@@ -413,7 +412,7 @@ class ObjectUnit:
         self.buf.write_meta(self.uid, self.meta)
 
     def rollback(self):
-        self.pending, self.dropped = {}, set()
+        self.uncommitted, self.deleted_since_commit = {}, set()
 
     def close(self):
         """Sitzungsende: ohne festen Stand verwerfen, sonst zur Übertragung freigeben."""
@@ -426,11 +425,11 @@ class ObjectUnit:
 
 
 def read_record(buf, e, off, n):
-    raw = buf.pread(e, off, REC.size + n)
-    magic, length, crc = REC.unpack_from(raw)
-    data = raw[REC.size:]
-    if magic != REC_MAGIC or length != n or zlib.crc32(data) != crc:
-        raise BufferError_(f"Pufferdatensatz beschädigt (Block {e}, Offset {off}).")
+    raw = buf.pread(e, off, RECORD_HEADER.size + n)
+    magic, length, crc = RECORD_HEADER.unpack_from(raw)
+    data = raw[RECORD_HEADER.size:]
+    if magic != RECORD_MAGIC or length != n or zlib.crc32(data) != crc:
+        raise BufferStorageError(f"Pufferdatensatz beschädigt (Block {e}, Offset {off}).")
     return data
 
 

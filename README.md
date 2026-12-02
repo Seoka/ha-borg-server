@@ -22,6 +22,29 @@ Benutzerdefinierte Repositories → dieses Repository, Typ **Integration** →
 „Borg Server“ herunterladen → HA neu starten. Details in der
 [Doku der App](borg_server/DOCS.md#home-assistant-backups-in-borg).
 
+### Kanäle: stabil und develop
+
+| Kanal | Repository-URL | Stand | Version |
+| --- | --- | --- | --- |
+| stabil | `https://github.com/Seoka/ha-borg-server` | Branch `main` = Stand auf dem Produktiv-HA | `0.5.7` |
+| develop | `https://github.com/Seoka/ha-borg-server#develop` | Branch `develop`, jeder gemergte PR | `0.5.8-develop` |
+
+Home Assistant behandelt beide URLs als eigene Repositories. Nicht beide auf
+demselben Host mit derselben Platte betreiben. Im develop-Kanal zeigt die
+Oberfläche oben ein Band „DEVELOP“ mit der Version. Weil sich die Nummer
+dort erst mit dem nächsten Release ändert, holt man neuere develop-Stände mit
+**Nach Updates suchen** und **Neu bauen**.
+
+**Versionen** (`tools/version.py`): Auf develop steht immer
+`<nächste Patch>-develop`. Ein Release (`release/*` von develop, `hotfix/*`
+von main) setzt die echte Nummer mit `tools/version.py set X.Y.Z` und
+benennt im CHANGELOG „Unveröffentlicht“ in die Nummer um; ein PR nach main
+mit develop-Version wird abgelehnt (`Git-Flow prüfen`). Nach dem grünen
+Build auf main merged `sync-develop.yaml` main nach develop und setzt die
+Kennung wieder (eigener Commit; der develop-Wächter lässt neben PR-Merges
+und reinen Merges von main nur solche reinen Versions-Commits zu). Der
+CHANGELOG wird dabei per `merge=union` zusammengeführt (`.gitattributes`).
+
 ## Entwicklung
 
 ```sh
@@ -48,6 +71,22 @@ Home Assistant in Borg und stellt es daraus wieder her.
 
 In dieses Repo gehören keine Geheimnisse. Public-Keys, Passphrasen und
 Adressen stehen nur in der App-Konfiguration in Home Assistant.
+
+## Wer das gebaut hat
+
+Den Code dieses Repositorys (App, Integration, Tests, CI und Doku) hat
+**Claude** programmiert, die KI von **Anthropic** (zuletzt das Modell
+Claude Opus 5.5), in Sitzungen mit Claude Code. Martin Alexander Seuser hat
+die App in Auftrag gegeben, Anforderungen und Entscheidungen vorgegeben,
+auf seinem Home Assistant getestet und gibt jede Änderung frei; er ist
+Rechteinhaber (siehe [Lizenz](#lizenz)).
+
+Das ist auch in `git blame` zu sehen: Alle Commits tragen als Autor
+`Seoka (Claude) <noreply@anthropic.com>`. Am 02.12.2026 wurde dafür die
+ganze Historie umgeschrieben (nur Autorenangaben, Inhalte unverändert).
+Damit die Zuordnung erhalten bleibt, werden Pull Requests als Merge-Commit
+zusammengeführt, nicht per Squash oder Rebase; ein Squash schreibt alle
+Zeilen dem Account zu, der den PR zusammenführt.
 
 ## Lizenz
 

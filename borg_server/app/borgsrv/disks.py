@@ -51,16 +51,18 @@ def spindown(minutes, disk_value):
 
 
 def format_disk(disk_value, unchecked, filesystem, label):
+    """Platte formatieren (aus der Oberfläche, vom Nutzer ausdrücklich bestätigt).
+
+    Die Markierung „schon formatiert“ schützt nur den Weg über die App-Konfiguration
+    und wird darum hier entfernt.
+    """
     confirm = "ERASE UNGEPRUEFT" if unchecked else "ERASE"
-    # Markierung „schon formatiert“ gilt nur für den Konfigurations-Weg; hier
-    # hat der Nutzer ausdrücklich bestätigt.
     marker = os.path.join(util.STATE_DIR, "formatted.json")
     if os.path.exists(marker):
         os.unlink(marker)
     _script("format", disk_value, confirm, filesystem, label, timeout=3600)
 
 
-# Gerät auflösen ------------------------------------------------------------
 
 def resolve(value):
     """Wert aus der Geräteauswahl (/dev/sdb oder /dev/disk/by-id/…) -> /dev/<name>."""
@@ -151,10 +153,7 @@ def _ro_opts(fs):
 
 
 def _usage(path):
-    st = os.statvfs(path)
-    total = st.f_blocks * st.f_frsize
-    free = st.f_bavail * st.f_frsize
-    return {"total": total, "used": total - st.f_bfree * st.f_frsize, "free": free}
+    return util.disk_usage(path)
 
 
 def _top(path, limit=30):

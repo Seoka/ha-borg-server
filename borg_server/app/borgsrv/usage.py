@@ -28,21 +28,19 @@ import threading
 
 from . import repo, util
 
-REC = struct.Struct("<8sI")
+CHUNK_RECORD = struct.Struct("<8sI")
 DB_NAME = "usage.sqlite"
 
 
-# Lesen (als borg) ---------------------------------------------------------------
 
 def scan(path, archive_hex, out):
+    """Als borg: Inhaltsschlüssel und je Chunk-Verweis (8-Byte-ID, gespeicherte Größe) nach ``out`` schreiben."""
     from borg.helpers import msgpack
     from borg.helpers.manifest import Manifest
     from borg.item import ArchiveItem
 
-    from .serve import ReadView
+    from .readview import ReadView
 
-    # Nie borgs eigenes Öffnen ohne Sperre: das würde bei einem laufenden Commit eines anderen
-    # „reparieren“ (Index schreiben, unfertige Segmente löschen). ReadView liest nur.
     with ReadView(path, create=False, lock=False) as r:
         r.load()
         _, key = Manifest.load(r, (Manifest.Operation.READ,))
@@ -53,14 +51,15 @@ def scan(path, archive_hex, out):
         unpacker = msgpack.Unpacker(use_list=False)
         for cid in ids:
             cdata = r.get(cid)
-            out.write(REC.pack(cid[:8], len(cdata)))
+            out.write(CHUNK_RECORD.pack(cid[:8], len(cdata)))
             unpacker.feed(key.decrypt(cid, cdata))
             for d in unpacker:
                 for e in d.get(b"chunks") or d.get("chunks") or ():
-                    out.write(REC.pack(e[0][:8], e[2]))
+                    out.write(CHUNK_RECORD.pack(e[0][:8], e[2]))
 
 
 def main():
+    """Einstieg als borg: ``python3 -m borgsrv.usage REPO ARCHIV-ID-HEX``."""
     from borg.logger import setup_logging
 
     setup_logging(level="warning")
@@ -70,45 +69,50 @@ def main():
     return 0
 
 
-# Datenbank und Auswertung (in der App) ------------------------------------------------
 
-def _int(b8):
+def _signed_chunk_key(b8):
     return int.from_bytes(b8, "little", signed=True)
 
 
 class Usage:
+    """Belegung je Chunk-Gruppe (Menge der nutzenden Archive), fortgeschrieben in SQLite auf der Platte."""
+
     def __init__(self):
-        self.lock = threading.Lock()        # Daten im Speicher
-        self.dblock = threading.Lock()      # Datenbank (ein Schreiber)
+        self.lock = threading.Lock()
+        self.dblock = threading.Lock()
         self.db = None
         self.db_path = None
-        self.groups = {}    # gid -> (frozenset(aids), csize, nchunks)
-        self.keys = {}      # Inhalt -> aid
+        self.groups = {}
+        self.keys = {}
         self.state = {"scanning": None, "pending": 0, "error": None}
-        self.failed = {}    # Inhalt -> Archiv-ID, deren Lesen fehlschlug (erst nach Änderung neu versuchen)
+        self.failed = {}
         self.wake_event = threading.Event()
         self.paused = False
         self.proc = None
 
     def close(self, pause=False):
-        """Datenbank schließen (vor dem Aushängen der Platte); pause: bis resume() nicht neu öffnen."""
+        """Datenbank schließen und laufendes Lesen abbrechen (vor dem Aushängen der Platte).
+
+        ``pause``: bis ``resume()`` nicht neu öffnen.
+        """
         self.paused = self.paused or pause
         p = self.proc
         if p is not None and p.poll() is None:
-            p.kill()        # laufendes Lesen abbrechen (hält sonst die Platte und die Datenbank)
+            p.kill()
         with self.dblock:
             if self.db is not None:
                 self.db.close()
                 self.db = self.db_path = None
 
     def resume(self):
+        """Nach ``close(pause=True)`` wieder lesen."""
         self.paused = False
         self.wake()
 
     def wake(self):
+        """Abgleich bald anstoßen."""
         self.wake_event.set()
 
-    # Datenbank
     def _open(self):
         path = os.path.join(repo.workdir("usage"), DB_NAME)
         if self.db is not None and self.db_path == path and os.path.exists(path):
@@ -180,7 +184,7 @@ class Usage:
                 aid = db.execute("INSERT INTO archives(content) VALUES(?)", (content,)).lastrowid
                 db.execute("CREATE TEMP TABLE IF NOT EXISTS t(cid INTEGER PRIMARY KEY, csize INTEGER)")
                 db.execute("DELETE FROM t")
-                db.executemany("INSERT OR IGNORE INTO t VALUES(?, ?)", ((_int(i), cs) for i, cs in records))
+                db.executemany("INSERT OR IGNORE INTO t VALUES(?, ?)", ((_signed_chunk_key(i), cs) for i, cs in records))
                 rows = db.execute("SELECT c.gid, count(*), sum(c.csize) FROM t JOIN chunks c USING(cid) "
                                   "GROUP BY c.gid").fetchall()
                 for gid, n, cs in rows:
@@ -241,7 +245,6 @@ class Usage:
                 raise
             self._publish(g)
 
-    # Lesen der Archive
     def _read(self, a):
         env = {**os.environ, **util.borg_env(), "PYTHONPATH": util.APP_DIR}
         with tempfile.TemporaryFile() as err:
@@ -258,12 +261,12 @@ class Usage:
                     if not first:
                         return
                     while True:
-                        b = p.stdout.read(REC.size * 4096)
+                        b = p.stdout.read(CHUNK_RECORD.size * 4096)
                         if not b:
                             break
-                        if len(b) % REC.size:
-                            b += p.stdout.read(REC.size - len(b) % REC.size)
-                        yield from REC.iter_unpack(b)
+                        if len(b) % CHUNK_RECORD.size:
+                            b += p.stdout.read(CHUNK_RECORD.size - len(b) % CHUNK_RECORD.size)
+                        yield from CHUNK_RECORD.iter_unpack(b)
                     if p.wait() != 0:
                         raise RuntimeError("Lesen abgebrochen")
 
@@ -309,7 +312,7 @@ class Usage:
                 with repo.gate.read():
                     self._read(a)
                 self.state["error"] = None
-            except Exception as e:  # noqa: BLE001 - beim nächsten geänderten Stand erneut
+            except Exception as e:
                 if self.paused:
                     break
                 self.failed[a["content"]] = a["id"]
@@ -322,16 +325,16 @@ class Usage:
             on_change()
 
     def worker(self, items_fn, on_change, stop):
+        """Hintergrund-Thread: gleicht mindestens jede Minute mit der Archivliste ab."""
         while not stop.is_set():
             self.wake_event.wait(60)
             self.wake_event.clear()
             try:
                 self.sync(items_fn(), on_change, stop)
-            except Exception as e:  # noqa: BLE001 - Anzeige, nächste Runde neu
+            except Exception as e:
                 self.state["error"] = str(e)
                 util.log.warning(f"Belegung: {e}")
 
-    # Auswertung
     def snapshot(self, items):
         """Archive (Name -> aid) und Gruppen für die Oberfläche, dazu Werte je Archiv und Client."""
         with self.lock:
@@ -346,7 +349,6 @@ class Usage:
         for n, aid in names.items():
             by_aid.setdefault(aid, []).append(n)
         owner = {a["name"]: a.get("client") for a in items}
-        # Je Archiv einmal über alle Gruppen statt je Archiv über alle Gruppen (viele Archive, viele Gruppen)
         total_of, solo_of = {}, {}
         for m, cs, _ in groups:
             for aid in m:
@@ -392,7 +394,7 @@ class Usage:
         return sum(cs for m, cs in snap["groups"] if set(m) <= full)
 
 
-usage = Usage()
+tracker = Usage()
 
 
 if __name__ == "__main__":

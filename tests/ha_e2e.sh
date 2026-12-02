@@ -48,21 +48,23 @@ borg_discovery_test:
   port: 8775
   token: $tok
 YAML
-head -c 30M /dev/urandom >"$work/ha/gross.bin"   # damit das Backup in Stücken fließt
+BIG_ENOUGH_TO_UPLOAD_IN_CHUNKS=30M
+head -c "$BIG_ENOUGH_TO_UPLOAD_IN_CHUNKS" /dev/urandom >"$work/ha/gross.bin"
 docker run -d --name "$ha" --network "$net" -v "$work/ha:/config" -v "$here/ha:/e2e:ro" "$HA_IMAGE" >/dev/null
 ha_fail() { docker logs "$ha" 2>&1 | grep -iE "borg|backup|restore|error" | tail -40; fail "$1"; }
 docker exec "$ha" python3 /e2e/e2e.py || ha_fail "Home Assistant E2E"
-# HA startet zum Wiederherstellen neu; danach muss der alte Stand da sein
-for _ in $(seq 1 120); do
-    [[ "$(docker exec "$ha" cat /config/marker.txt 2>/dev/null)" == "eins" ]] && break
-    sleep 2
-done
+wait_until_ha_restarted_with_restored_marker() {
+    for _ in $(seq 1 120); do
+        [[ "$(docker exec "$ha" cat /config/marker.txt 2>/dev/null)" == "eins" ]] && return 0
+        sleep 2
+    done
+}
+wait_until_ha_restarted_with_restored_marker
 docker exec "$ha" python3 /e2e/e2e.py --nach-restore || ha_fail "nach dem Wiederherstellen"
 [[ "$(srvlog)" == *"HA-Backup "*" gesichert"* ]] || fail "App hat kein Backup angenommen"
 [[ "$(srvlog)" == *"HA-Backup "*" gelöscht"* ]] || fail "App hat nichts gelöscht"
 if docker logs "$ha" 2>&1 | grep -E "ERROR.*(borg_server|custom_components)"; then fail "Fehler im HA-Log"; fi
 
-# Neustart von HA: Eintrag lädt wieder, Speicherort ist sofort da
 docker restart "$ha" >/dev/null
 docker exec "$ha" python3 /e2e/e2e.py --nach-neustart || ha_fail "nach HA-Neustart"
 pass "Home Assistant $(docker exec "$ha" python3 -c 'from homeassistant.const import __version__; print(__version__)'): Backup in Borg, Download, Wiederherstellen, Löschen"

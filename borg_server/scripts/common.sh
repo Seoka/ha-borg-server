@@ -7,7 +7,6 @@ MOUNT_POINT="${MOUNT_POINT:-/backup-disk}"
 STATE_DIR="${STATE_DIR:-/data/state}"
 export BORG_USER="borg"
 
-# Borg-Umgebung für lokale Wartung (Cache auf der Platte, nicht in /data)
 export BORG_BASE_DIR="${MOUNT_POINT}/.borg-home"
 export BORG_CACHE_DIR="${MOUNT_POINT}/.borg-cache"
 export BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes
@@ -57,7 +56,6 @@ ensure_node() {
     mknod "$dev" b "${majmin%%:*}" "${majmin##*:}"
 }
 
-# Systemplatte von Home Assistant OS erkennen (Partitionen hassos-*)
 # Kann der Container das Gerät wirklich lesen? Im Schutzmodus gibt der
 # Supervisor nur das ausgewählte Gerät frei, Partitionen nicht (EPERM).
 can_read() { dd if="$1" of=/dev/null bs=4096 count=1 status=none 2>/dev/null; }
@@ -101,6 +99,7 @@ resolve_device() {
     echo "/dev/$(basename "$(readlink -f "/sys/dev/block/${majmin}")")"
 }
 
+# Gerätetyp laut lsblk (disk, part, loop …); im Test zählt loop als disk.
 dev_type() {
     local t
     t="$(lsblk -dno TYPE "$1" 2>/dev/null | head -n1)"

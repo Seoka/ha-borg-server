@@ -97,7 +97,8 @@ async def after_restore(s):
                         die(f"{msg['type']}: {m['error']}")
                     return m["result"]
 
-        for _ in range(90):   # Speicherort meldet sich nach dem Start an und listet das Backup
+        seconds_until_location_lists_backup_after_start = 90
+        for _ in range(seconds_until_location_lists_backup_after_start):
             info = await call({"type": "backup/info"})
             if any(b["backup_id"] == st["bid"] and st["agent"] in b.get("agents", {}) for b in info["backups"]):
                 break
@@ -145,6 +146,14 @@ async def after_restart(s):
         die(f"nach Neustart: {agents} {errs}")
 
 
+async def restore_while_ha_drops_connection_to_restart(call, bid, agent):
+    try:
+        await call({"type": "backup/restore", "backup_id": bid, "agent_id": agent,
+                    "restore_database": True, "restore_homeassistant": True})
+    except Exception:
+        return
+
+
 async def main():
     async with aiohttp.ClientSession() as s:
         if RESTART:
@@ -179,17 +188,16 @@ async def main():
                             die(f"{msg['type']}: {m['error']}")
                         return m["result"]
 
-            # Erkennung: Flow wartet auf Bestätigung
-            flow = None
+            discovery_flow = None
             for _ in range(60):
                 flows = [f for f in await call({"type": "config_entries/flow/progress"}) if f["handler"] == "borg_server"]
                 if flows:
-                    flow = flows[0]
+                    discovery_flow = flows[0]
                     break
                 await asyncio.sleep(1)
-            if not flow or flow.get("step_id") != "hassio_confirm":
-                die(f"keine Erkennung: {flow}")
-            async with s.post(f"{HA}/api/config/config_entries/flow/{flow['flow_id']}", json={}, headers=hdr) as r:
+            if not discovery_flow or discovery_flow.get("step_id") != "hassio_confirm":
+                die(f"keine Erkennung: {discovery_flow}")
+            async with s.post(f"{HA}/api/config/config_entries/flow/{discovery_flow['flow_id']}", json={}, headers=hdr) as r:
                 res = await r.json()
             if res.get("type") != "create_entry":
                 die(f"Erkennung bestätigen: {res}")
@@ -235,23 +243,18 @@ async def main():
                         async for chunk in r.content.iter_chunked(1 << 20):
                             f.write(chunk)
 
-            # Erst wenn die App das Backup entpackt ins Repo übernommen hat, wird es zusammengebaut
-            await asyncio.sleep(15)
+            seconds_until_app_imported_backup_into_repo = 15
+            await asyncio.sleep(seconds_until_app_imported_backup_into_repo)
             await fetch("backup.local", "/tmp/local.tar")
             await fetch(agent, "/tmp/borg.tar")
             if content("/tmp/local.tar") != content("/tmp/borg.tar"):
                 die("Backup aus Borg weicht inhaltlich vom lokalen ab")
             ok("Download aus Borg inhaltlich gleich dem lokalen Backup (gleiche Einträge und Dateien)")
 
-            # Wiederherstellen aus Borg (HA startet danach neu)
             with open("/config/marker.txt", "w") as f:
                 f.write("zwei")
             json.dump({"bid": bid, "agent": agent}, open("/tmp/e2e.json", "w"))
-            try:
-                await call({"type": "backup/restore", "backup_id": bid, "agent_id": agent,
-                            "restore_database": True, "restore_homeassistant": True})
-            except Exception:  # noqa: BLE001 - HA beendet die Verbindung für den Neustart
-                pass
+            await restore_while_ha_drops_connection_to_restart(call, bid, agent)
             ok("Wiederherstellen aus Borg gestartet")
 
 

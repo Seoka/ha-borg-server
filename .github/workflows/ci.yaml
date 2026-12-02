@@ -29,7 +29,13 @@ jobs:
           app="$(python3 -c 'import yaml; print(yaml.safe_load(open("borg_server/config.yaml"))["version"])')"
           integ="$(python3 -c 'import json; print(json.load(open("custom_components/borg_server/manifest.json"))["version"])')"
           [ "$app" = "$integ" ] || { echo "config.yaml $app ≠ manifest.json $integ"; exit 1; }
-          grep -q "^## $app\$" borg_server/CHANGELOG.md || { echo "CHANGELOG ohne Eintrag für $app"; exit 1; }
+          case "$app" in
+            *-develop)
+              # develop: neue Einträge stehen unter „## Unveröffentlicht“, die Nummer kommt erst beim Release
+              echo "develop-Version $app" ;;
+            *)
+              grep -q "^## $app\$" borg_server/CHANGELOG.md || { echo "CHANGELOG ohne Eintrag für $app"; exit 1; } ;;
+          esac
       - name: Lizenz im Image gleich der im Repo
         run: cmp LICENSE borg_server/LICENSE
 

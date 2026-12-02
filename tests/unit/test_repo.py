@@ -11,7 +11,7 @@ from conftest import as_borg, borg_create, make_source
 def test_ensure_creates_once(borg_repo):
     assert repo.exists()
     assert oct(os.stat(borg_repo).st_mode & 0o777) == "0o700"
-    repo.ensure(naming.DEFAULT_TEMPLATE, [])        # vorhanden: nichts
+    repo.ensure(naming.DEFAULT_TEMPLATE, [])
     assert repo.archives() == []
     assert repo.total_size() > 0
     assert repo.stamp() is not None
@@ -31,7 +31,7 @@ def test_migrates_old_single_repos(mounted, tmp_path):
     old = os.path.join(util.MOUNT_POINT, "repos")
     os.makedirs(old)
     os.chown(old, *repo.borg_ids())
-    src = make_source(tmp_path, {"a.txt": "alt"})
+    src = make_source({"a.txt": "alt"})
     for client, n in (("seoka", 2), ("klein", 1)):
         path = os.path.join(old, client)
         assert util.borg(["init", "--encryption=none", path]).returncode == 0
@@ -41,18 +41,18 @@ def test_migrates_old_single_repos(mounted, tmp_path):
     repo.ensure(naming.DEFAULT_TEMPLATE, ["seoka"])
     assert not os.path.exists(os.path.join(old, "seoka")) and os.path.exists(os.path.join(old, "klein"))
     names = [a["name"] for a in repo.archives(template=naming.DEFAULT_TEMPLATE)]
-    assert names == ["seoka-2020-12-31-00-45-30", "seoka-2021-01-01-00-45-31"]   # Ortszeit (Berlin)
+    assert names == ["seoka-2020-12-31-00-45-30", "seoka-2021-01-01-00-45-31"], "Namen in Ortszeit (Berlin)"
 
 
 def test_archives_cache_and_rename(borg_repo, tmp_path):
-    src = make_source(tmp_path, {"x": "1"})
+    src = make_source({"x": "1"})
     borg_create("seoka-2026-01-01-10-00-00", src, timestamp="2026-01-01T09:00:00")
     borg_create("seoka-2026-01-01-10-00-00.checkpoint", src, timestamp="2026-01-01T09:30:00")
     borg_create("fremd", src, timestamp="2026-01-02T09:00:00")
     items = repo.archives(template=naming.DEFAULT_TEMPLATE, clients=["seoka"])
     assert [(a["client"], a["checkpoint"]) for a in items] == [("seoka", False), ("seoka", True), (None, False)]
     assert items[0]["size"] > 0 and items[0]["content"] and items[0]["time_end"]
-    assert repo.archives(template=naming.DEFAULT_TEMPLATE, clients=["seoka"]) is items      # aus dem Zwischenspeicher
+    assert repo.archives(template=naming.DEFAULT_TEMPLATE, clients=["seoka"]) is items, "aus dem Zwischenspeicher"
     tpl = "{clientname}_{now:YYYYMMDD}_{counter:2}"
     n = repo.rename_all(tpl, old_template=naming.DEFAULT_TEMPLATE, clients=["seoka"])
     assert n == 2
@@ -70,7 +70,7 @@ def test_archives_without_repo_and_error(mounted, monkeypatch):
 
 
 def test_rename_error(borg_repo, tmp_path, monkeypatch):
-    borg_create("seoka-2026-01-01-10-00-00", make_source(tmp_path, {"x": "1"}))
+    borg_create("seoka-2026-01-01-10-00-00", make_source({"x": "1"}))
     from types import SimpleNamespace
     monkeypatch.setattr(repo, "write", lambda *a, **kw: SimpleNamespace(returncode=2, stdout="", stderr="gesperrt"))
     with pytest.raises(repo.RepoError, match="gesperrt"):
@@ -139,8 +139,9 @@ def test_short_error():
 
 def test_borgro_reads_without_lock(borg_repo, tmp_path):
     from borgsrv import borgro
-    borg_create("a-2026-01-01-00-00-00", make_source(tmp_path, {"f.txt": "hallo"}))
-    os.makedirs(os.path.join(borg_repo, "lock.exclusive", "fremder@1"))   # ein Schreiber hält die Sperre
+    borg_create("a-2026-01-01-00-00-00", make_source({"f.txt": "hallo"}))
+    lock_held_by_other_writer = os.path.join(borg_repo, "lock.exclusive", "fremder@1")
+    os.makedirs(lock_held_by_other_writer)
     r = util.run(util.borg_ro(["list", "--short", borg_repo]), env=util.borg_ro_env(), timeout=120)
     assert r.returncode == 0, r.stderr
     assert r.stdout.split() == ["a-2026-01-01-00-00-00"]

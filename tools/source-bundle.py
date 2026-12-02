@@ -65,8 +65,8 @@ def parse_args(argv):
 def main(argv=None):
     args = parse_args(argv)
     release, pkgs = image_packages(args.image)
-    series = ".".join(release.split(".")[:2])          # 3.24
-    branch = f"{series}-stable"                         # Zweig in aports
+    major_minor = ".".join(release.split(".")[:2])
+    aports_branch = f"{major_minor}-stable"
     origins = {}
     for p in pkgs:
         origins.setdefault(p["origin"], {"version": p["ver"], "licenses": set(), "packages": []})
@@ -79,12 +79,11 @@ def main(argv=None):
     src = os.path.join(work, "sources")
     os.makedirs(src)
     aports = os.path.join(work, "aports")
-    sh(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse", "-b", branch, APORTS, aports])
+    sh(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse", "-b", aports_branch, APORTS, aports])
     sh(["git", "-C", aports, "sparse-checkout", "set", *[f"{r}/{o}" for o in wanted for r in ("main", "community")]])
     commit = sh(["git", "-C", aports, "rev-parse", "HEAD"]).strip()
 
-    # Rezepte kopieren, Version prüfen und Quellen holen: in einem Alpine-Container mit abuild
-    script = r"""
+    copy_recipes_check_version_fetch_sources_with_abuild = r"""
 set -e
 apk add -q --no-cache abuild >/dev/null
 for d in "$@"; do
@@ -101,13 +100,13 @@ done
     for o in wanted:
         os.makedirs(os.path.join(src, o), exist_ok=True)
     proxy = os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")
-    env_args = ["-e", f"SERIES={series}"] + (["-e", f"https_proxy={proxy}", "-e", f"HTTPS_PROXY={proxy}"]
+    env_args = ["-e", f"SERIES={major_minor}"] + (["-e", f"https_proxy={proxy}", "-e", f"HTTPS_PROXY={proxy}"]
                                                             if proxy else [])
     ca = os.environ.get("EXTRA_CA")
     vol_ca = ["-v", f"{ca}:/etc/ssl/certs/ca-certificates.crt:ro"] if ca else []
     res = subprocess.run(["docker", "run", "--rm", "--network", "host", *env_args, *vol_ca,
                           "-v", f"{aports}:/aports", "-v", f"{work}:/out", "--entrypoint", "sh", args.image,
-                          "-c", script, "sh", *dirs], text=True, capture_output=True)
+                          "-c", copy_recipes_check_version_fetch_sources_with_abuild, "sh", *dirs], text=True, capture_output=True)
     if res.returncode != 0:
         sys.exit(f"abuild: {res.stderr[-2000:]}")
     problems, versions = [], {}
@@ -120,12 +119,11 @@ done
                 problems.append(f"{o}: Rezept {rest[0]}, im Image {origins[o]['version']}")
         else:
             problems.append(f"{o}: {kind}")
-    problems += [f"{o}: kein Rezept in aports {branch}" for o in missing]
+    problems += [f"{o}: kein Rezept in aports {aports_branch}" for o in missing]
     for d in dirs:
         shutil.copytree(os.path.join(aports, d), os.path.join(src, os.path.basename(d), "aports"), dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns("src", "pkg"))
 
-    # Python-Pakete (pip) als Quell-Archiv
     req = os.path.join(ROOT, "borg_server", "requirements.txt")
     sh([sys.executable, "-m", "pip", "download", "-q", "--no-deps", "--no-binary", ":all:", "-r", req,
         "-d", os.path.join(src, "pypi")])
@@ -133,7 +131,7 @@ done
     version = sh(["docker", "run", "--rm", "--entrypoint", "sh", args.image, "-c", "echo $APP_VERSION"]).strip()
     with open(os.path.join(work, "SOURCES.md"), "w", encoding="utf-8") as f:
         f.write(f"# Quellcode zum Image Borg Server {version}\n\n")
-        f.write(f"Image: `{args.image}` (Alpine {release}). Paketrezepte: aports `{branch}`, Commit `{commit}` "
+        f.write(f"Image: `{args.image}` (Alpine {release}). Paketrezepte: aports `{aports_branch}`, Commit `{commit}` "
                 f"({APORTS}).\n\nDie App selbst: https://github.com/Seoka/ha-borg-server, Tag `v{version}`.\n\n")
         f.write("| Herkunft | Version | Lizenz | Pakete im Image |\n| --- | --- | --- | --- |\n")
         for o in wanted:

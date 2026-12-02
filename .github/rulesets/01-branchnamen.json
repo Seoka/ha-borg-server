@@ -4,7 +4,9 @@
   "enforcement": "active",
   "conditions": {
     "ref_name": {
-      "include": ["~ALL"],
+      "include": [
+        "~ALL"
+      ],
       "exclude": [
         "refs/heads/main",
         "refs/heads/develop",
@@ -17,7 +19,15 @@
     }
   },
   "rules": [
-    { "type": "creation" }
+    {
+      "type": "creation"
+    }
   ],
-  "bypass_actors": []
+  "bypass_actors": [
+    {
+      "actor_id": 21983112,
+      "actor_type": "User",
+      "bypass_mode": "always"
+    }
+  ]
 }

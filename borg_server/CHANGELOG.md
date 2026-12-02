@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.5.8
+
+- **Ein Client je Home Assistant**: Beim Anlegen eines Clients wählt man
+  die Art, „Borg über SSH“ oder „Home Assistant“. Jedes weitere Home
+  Assistant bekommt ein eigenes Token (nur der Hash wird gespeichert, „Neues
+  Token“ ersetzt es) und optional erlaubte Adressen. Es sichert unter seinem
+  eigenen Namen, sieht und löscht nur seine eigenen Backups und hat eine
+  eigene Überfällig-Grenze und ein eigenes MQTT-Gerät. Bisher landeten alle
+  HAs gemeinsam im Client `homeassistant` und sahen gegenseitig ihre Backups.
+- Client-Karte: Die Aufbewahrung steht lesbar da, z. B. „7 Tage, 52 Wochen,
+  4 Jahre“ statt nur „Eigene Regeln“ (leere Regeln fehlen, Voreinstellungen
+  mit ihren Regeln, z. B. „Standard: 7 Tage, 4 Wochen, 12 Monate“).
+- Der Client `homeassistant` (das HA, in dem die App läuft) steht jetzt
+  ebenfalls in der Client-Liste und hat ein MQTT-Gerät „Borg
+  homeassistant“. Token, Erkennung und Archive bleiben unverändert;
+  „Überfällig nach“ steht anfangs auf 0 (aus). Er lässt sich nicht
+  entfernen.
+- Code aufgeräumt, ohne geänderten Ablauf: sprechende Namen statt
+  Kommentaren, lange Funktionen zerlegt (Wächter, HA-Speicherort, Wartung,
+  Einstellungen, Namensschema), doppelte Logik zusammengeführt (Löschen in
+  Paketen, „schreibt ein Client direkt?“, freier Platz, flock-Warten,
+  Checkpoint-Erkennung). Docstrings nur noch an öffentlichen Funktionen.
+- Module neu geschnitten: `readview.py` (Lesen ohne Sperre), `manifest.py`
+  (Archivliste im Repo lesen/schreiben) und `sessionstatus.py` (Statusdatei
+  einer Sitzung) aus dem Wächter `serve.py` bzw. `merge.py` herausgelöst.
+- **develop-Kanal**: Auf `develop` trägt die Version die Kennung `-develop`
+  (z. B. `0.5.8-develop`), die Oberfläche zeigt dann oben ein Banner
+  „DEVELOP“ mit der Version. Ein Release setzt die echte Nummer
+  (`tools/version.py set X.Y.Z`), der Rückweg main → develop setzt die
+  Kennung automatisch wieder. Test-Kanal in HA: Repository-URL
+  `https://github.com/Seoka/ha-borg-server#develop`.
+- README und Doku: Claude (Anthropic) als Entwickler genannt. Alle Commits
+  laufen als „Seoka (Claude)“ (Historie umgeschrieben, Inhalte unverändert);
+  PRs werden als Merge-Commit zusammengeführt, damit das in `git blame` bleibt.
+- HA-Speicherort in drei Module geteilt: `hatar.py` (Format der HA-Backups:
+  entpacken und zusammenbauen), `haapi.py` (HTTP-API, Token, Erkennung) und
+  `haagent.py` (Warteschlange und Übernahme ins Repo).
+- `borgops.py` aufgeteilt in `archivestatus.py` (Archivliste und Zustand je
+  Client) und `maintenance.py` (prune, compact, check); Jobs der Oberfläche
+  in `jobs.py`; die API der Oberfläche (`web.py`) arbeitet mit einer
+  Routing-Tabelle statt einer langen if-Kette.
+- Tests und Shell-Skripte nach derselben Regel aufgeräumt: `disk.sh` in kleine
+  benannte Schritte zerlegt (Ablauf unverändert), Test-Szenarien als benannte
+  Funktionen, Erwartungen als Assert-Meldungen statt Kommentaren.
+
 ## 0.5.7
 
 Platte umsteckbar, z. B. an einen Raspberry Pi (Details: `RELEASE_NOTES.md`).

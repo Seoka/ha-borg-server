@@ -1,0 +1,113 @@
+# Wächter für develop: Jeder neue Commit auf develop muss entweder
+#   (a) der Merge-Commit eines gemergten Pull Requests sein,
+#   (b) ein reiner Merge von main (sync-develop.yaml): zwei Eltern, der zweite
+#       steht in main, und der Inhalt ist genau das, was git selbst beim Mergen
+#       von develop und main erzeugt (keine zusätzlichen Änderungen), oder
+#   (c) ein reiner Versions-Commit (sync-develop.yaml, develop-Kennung): ein
+#       Elternteil, geändert ist nur die Versionszeile in config.yaml und/oder
+#       manifest.json, sonst nichts.
+# Alles andere (auch ein erzwungener Push) wird als Fehler gemeldet und als
+# Issue angelegt. Hintergrund: Der Deploy-Key für den automatischen Merge
+# main → develop ist im Ruleset als Ausnahme eingetragen und könnte technisch
+# beliebige Commits nach develop pushen. Dieser Wächter macht das sichtbar.
+name: develop-Wächter
+
+on:
+  push:
+    branches: [develop]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  guard:
+    name: develop-Commits prüfen
+    runs-on: ubuntu-latest
+    env:
+      BEFORE: ${{ github.event.before }}
+      AFTER: ${{ github.event.after }}
+      FORCED: ${{ github.event.forced }}
+      REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Commits prüfen
+        run: |
+          set -eu
+          git fetch origin main
+          bad=""
+          if [ "$FORCED" = "true" ]; then
+            bad="erzwungener Push ($BEFORE -> $AFTER)"
+          fi
+          if [ -z "$bad" ] && ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            # neuer Branch oder unbekannter Vorgänger: nur den letzten Commit prüfen
+            range="$AFTER^!"
+          else
+            range="$BEFORE..$AFTER"
+          fi
+          for c in $(git rev-list --first-parent "$range"); do
+            [ -n "$bad" ] && break
+            # (a) Merge-Commit eines gemergten PR
+            pr=$(gh api "repos/$REPO/commits/$c/pulls" \
+                  --jq "[.[] | select(.merge_commit_sha == \"$c\" and .merged_at != null)] | length")
+            if [ "$pr" != "0" ]; then
+              echo "ok  $c  PR-Merge"
+              continue
+            fi
+            # shellcheck disable=SC2046  # Hash-Liste soll aufgeteilt werden
+            set -- $(git rev-list --parents -n1 "$c")
+            # (c) reiner Versions-Commit
+            if [ "$#" -eq 2 ]; then
+              andere=$(git diff --name-only "$2" "$c" | grep -v -x -E 'borg_server/config\.yaml|custom_components/borg_server/manifest\.json' || true)
+              zeilen=$(git diff -U0 "$2" "$c" | grep -E '^[+-]' | grep -v -E '^(\+\+\+|---) ' \
+                        | grep -v -E '^[+-](version: "?[0-9]+\.[0-9]+\.[0-9]+(-develop)?"?|  "version": "[0-9]+\.[0-9]+\.[0-9]+(-develop)?")$' || true)
+              if [ -z "$andere" ] && [ -z "$zeilen" ] && [ -n "$(git diff --name-only "$2" "$c")" ]; then
+                echo "ok  $c  reiner Versions-Commit"
+                continue
+              fi
+              bad="$c ist weder PR-Merge noch Merge von main noch reiner Versions-Commit"
+              break
+            fi
+            # (b) reiner Merge von main
+            if [ "$#" -ne 3 ]; then
+              bad="$c ist weder PR-Merge noch Merge von main (Eltern: $(( $# - 1 )))"
+              break
+            fi
+            p1=$2 p2=$3
+            if ! git merge-base --is-ancestor "$p2" origin/main; then
+              bad="$c: zweiter Elternteil $p2 steht nicht in main"
+              break
+            fi
+            out=$(git merge-tree --write-tree "$p1" "$p2" 2>/dev/null) || {
+              bad="$c: Merge von $p2 hätte Konflikte, Commit ist also kein reiner Merge"
+              break
+            }
+            want=$(printf '%s\n' "$out" | head -n1)
+            have=$(git rev-parse "$c^{tree}")
+            if [ "$want" != "$have" ]; then
+              bad="$c: Inhalt weicht vom reinen Merge ab (zusätzliche Änderungen)"
+              break
+            fi
+            echo "ok  $c  Merge von main ($p2)"
+          done
+          if [ -n "$bad" ]; then
+            echo "::error::$bad"
+            echo "BAD=$bad" >> "$GITHUB_ENV"
+            exit 1
+          fi
+          echo "Alle neuen develop-Commits sind PR-Merges oder reine Merges von main."
+      - name: Bei Verstoß Issue anlegen
+        if: failure()
+        env:
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          titel="develop: unerwarteter Push (${AFTER:0:7})"
+          if [ "$(gh issue list -R "$REPO" --state open --search "in:title \"$titel\"" --json number --jq length)" = "0" ]; then
+            gh issue create -R "$REPO" --title "$titel" \
+              --body "Auf develop ist ein Commit gelandet, der weder ein PR-Merge noch ein reiner Merge von main ist: ${BAD:-siehe Lauf}. Lauf: $RUN. Bitte prüfen und ggf. den Deploy-Key (Settings → Deploy keys) entfernen."
+          fi

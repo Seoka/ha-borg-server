@@ -7,61 +7,30 @@ selbst, wenn sein Puffer voll ist und er danach direkt ins Repo weiterschreibt.
 """
 
 import argparse
-import datetime as dt
-import hashlib
 import json
 import sys
 
 from borg.crypto.key import PlaintextKey
-from borg.helpers import StableDict, msgpack
-from borg.helpers.manifest import Manifest
-from borg.item import ManifestItem
 from borg.logger import setup_logging
 from borg.repository import Repository
 
-from . import buffer
+from . import buffer, manifest
 
-MANIFEST_ID = Manifest.MANIFEST_ID
-ISO = "%Y-%m-%dT%H:%M:%S.%f"
 LOCK_WAIT = 12 * 3600
 
 
 class MergeConflict(Exception):
-    pass
+    """Ein gepuffertes Archiv trägt einen Namen, den im Repo schon ein anderes Archiv hat."""
 
 
-def _s(v):
-    return v.decode() if isinstance(v, bytes) else v
-
-
-def read_manifest(repository, key):
-    data = key.decrypt(None, repository.get(MANIFEST_ID))
-    d, _ = key.unpack_and_verify_manifest(data)
-    return ManifestItem(internal_dict=d)
-
-
-def pack_manifest(key, archives, timestamp, config, item_keys, deterministic=False):
-    m = ManifestItem(version=1, archives=StableDict(archives), timestamp=timestamp, config=StableDict(config),
-                     item_keys=tuple(sorted({_s(k) for k in item_keys})))
-    d = m.as_dict()
-    salt = hashlib.sha512(msgpack.packb(d)).digest() if deterministic else None
-    return key.encrypt(key.pack_and_authenticate_metadata(d, salt=salt))
-
-
-def later_stamp(real_ts, wanted=None):
-    """Zeitstempel für ein neues Manifest: nie älter als das bisherige."""
-    nxt = (dt.datetime.strptime(real_ts, ISO) + dt.timedelta(microseconds=1)).strftime(ISO)
-    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).strftime(ISO)
-    return max(nxt, now, wanted or "")
-
-
-def merge_into(repository, key, buf, metas, extra_objects=None, skip_orphans=True):
+def merge_into(repository, key, buf, metas, extra_objects=None, keep_renamed_originals=False):
     """Objekte und Archive der Einheiten in die offene Transaktion von ``repository`` schreiben.
 
     Committet nicht. Gibt die übernommenen Archivnamen zurück. Originale umbenannter
-    Archive (``orphans``) braucht nur die laufende Sitzung; sie werden übersprungen.
+    Archive (``orphans``) braucht nur die laufende Sitzung; sie werden übersprungen,
+    außer mit ``keep_renamed_originals`` (die Sitzung läuft noch und liest sie evtl.).
     """
-    real = read_manifest(repository, key)
+    real = manifest.read(repository, key)
     archives = dict(real.archives)
     keys = set(real.get("item_keys", ()))
     added = []
@@ -69,8 +38,8 @@ def merge_into(repository, key, buf, metas, extra_objects=None, skip_orphans=Tru
     stamp = ""
     for m in metas:
         u = buffer.ObjectUnit(buf, m["uid"])
-        skip = {bytes.fromhex(h) for h in u.data.get("orphans", [])} if skip_orphans else set()
-        for id, loc in u.index.items():
+        skip = set() if keep_renamed_originals else {bytes.fromhex(h) for h in u.data.get("orphans", [])}
+        for id, loc in u.committed.items():
             if id not in repository and id not in skip:
                 repository.put(id, buffer.read_record(buf, *loc))
                 copied += loc[2]
@@ -79,7 +48,7 @@ def merge_into(repository, key, buf, metas, extra_objects=None, skip_orphans=Tru
             cur = archives.get(name.encode())
             if cur is not None and cur[b"id"] != aid:
                 raise MergeConflict(f"Archivname {name} ist im Repo schon vergeben.")
-            archives[name.encode()] = {b"id": aid, b"time": a["time"].encode()}
+            archives[name.encode()] = manifest.archive_entry(a)
             added.append(name)
         for name in u.data.get("removes", []):
             archives.pop(name.encode(), None)
@@ -89,17 +58,20 @@ def merge_into(repository, key, buf, metas, extra_objects=None, skip_orphans=Tru
         if id not in repository:
             repository.put(id, data)
             copied += len(data)
-    repository.put(MANIFEST_ID, pack_manifest(key, archives, later_stamp(real.timestamp, stamp), real.config, keys))
+    repository.put(manifest.MANIFEST_ID, manifest.pack(key, archives, manifest.later_stamp(real.timestamp, stamp), real.config, keys))
     return added, copied
 
 
 def mergeable(buf, client):
-    """Einheiten eines Clients zum Übertragen und leere Reste (nur mit gehaltener Client-Sperre aufrufen)."""
+    """Einheiten eines Clients zum Übertragen und leere Reste (nur mit gehaltener Client-Sperre aufrufen).
+
+    Weil der Aufrufer die Client-Sperre hält, läuft keine Sitzung dieses Clients:
+    auch eine noch „offene“ Einheit ist verwaist.
+    """
     out, dead = [], []
     for m in buf.units():
         if m.get("type") != "session" or m.get("client") != client:
             continue
-        # Der Aufrufer hält die Client-Sperre: keine Sitzung dieses Clients läuft, auch "open" ist verwaist.
         if m.get("commits", 0) > 0:
             out.append(m)
         else:

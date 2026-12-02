@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pytest
 from borgsrv import smart, sshd, supervisor, util
 
-# SMART ---------------------------------------------------------------------------
 
 def _smartctl(monkeypatch, outputs):
     calls = []
@@ -43,8 +42,6 @@ def test_smart(monkeypatch):
     _smartctl(monkeypatch, ["{}", "{}"])
     assert smart.read("/dev/sdx") == {"state": "nicht verfügbar"}
 
-
-# Supervisor ----------------------------------------------------------------------
 
 class _Sup(BaseHTTPRequestHandler):
     def log_message(self, *a):
@@ -109,8 +106,6 @@ def test_supervisor_without_token(monkeypatch):
     assert supervisor.host_addresses() == []
 
 
-# sshd ----------------------------------------------------------------------------
-
 def test_host_keys(monkeypatch, tmp_path):
     monkeypatch.setattr(sshd, "KEY_DIR", str(tmp_path))
     monkeypatch.setattr(sshd, "ED25519", str(tmp_path / "ed"))
@@ -118,7 +113,9 @@ def test_host_keys(monkeypatch, tmp_path):
     monkeypatch.setattr(sshd, "_fp", {})
     assert sshd.host_key_fingerprint() == ""
     sshd.ensure_host_keys()
-    sshd.ensure_host_keys()     # vorhandene bleiben
+    first_key = sshd.host_key_pub()
+    sshd.ensure_host_keys()
+    assert sshd.host_key_pub() == first_key, "vorhandene Host-Keys bleiben"
     assert sshd.host_key_pub().startswith("ssh-ed25519 ")
     fp = sshd.host_key_fingerprint()
     assert fp.startswith("SHA256:") and sshd.host_key_fingerprint() == fp
@@ -137,7 +134,7 @@ def test_sshd_supervises_and_restarts(monkeypatch):
     monkeypatch.setattr(sshd.time, "sleep", lambda s: None)
     s = sshd.Sshd()
     s.start()
-    s.start()           # zweites start: nichts
+    s.start()
     for _ in range(100):
         if len(starts) >= 2 and s.running:
             break

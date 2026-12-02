@@ -10,14 +10,15 @@ import fcntl
 import json
 import os
 import threading
+import time
 
 from . import buffer, repo, util
 
-ENV_SIZE = int(os.environ.get("BUFFER_SIZE") or 0)          # nur für Tests
+TEST_SIZE = int(os.environ.get("BUFFER_SIZE") or 0)
 EXTENT = int(os.environ.get("BUFFER_EXTENT") or buffer.DEFAULT_EXTENT)
 INTERVAL = 10
 MIN_EXTENTS = 4
-SHARE_PERCENT = 20      # höchstens 20 % des freien Platzes (inklusive des Puffers selbst)
+MAX_SHARE_OF_FREE_SPACE_PERCENT = 20
 
 _state = {"client": None, "since": None}
 _wake = threading.Event()
@@ -26,6 +27,7 @@ _cfg = {"gib": lambda: 20, "on_resized": lambda: None}
 
 
 def configure(gib_fn, on_resized):
+    """Rückrufe der App: gewünschte Größe in GiB, Aufruf nach geänderter Größe."""
     _cfg["gib"] = gib_fn
     _cfg["on_resized"] = on_resized
 
@@ -36,18 +38,18 @@ def get():
 
 
 def config():
+    """Konfiguration des Puffers für den Wächter."""
     return get().config()
 
 
 def wanted(current=None):
-    """(Größe, Grund): eingestellte Größe, aber höchstens SHARE_PERCENT des freien Platzes."""
-    want = ENV_SIZE or int(_cfg["gib"]()) * 2**30
+    """(Größe, Grund): eingestellte Größe, aber höchstens MAX_SHARE_OF_FREE_SPACE_PERCENT des freien Platzes."""
+    want = TEST_SIZE or int(_cfg["gib"]()) * 2**30
     if current is None:
         cur = buffer.Buffer.existing(repo.WORK)
         current = os.path.getsize(cur.path) if cur else 0
     try:
-        st = os.statvfs(util.MOUNT_POINT)
-        cap = (st.f_bavail * st.f_frsize + current) * SHARE_PERCENT // 100
+        cap = (util.free_bytes() + current) * MAX_SHARE_OF_FREE_SPACE_PERCENT // 100
     except OSError:
         cap = want
     size = min(want, cap)
@@ -62,7 +64,7 @@ def _empty(b):
 def _create(b):
     try:
         created = b.ensure()
-    except (OSError, buffer.BufferError_) as e:
+    except (OSError, buffer.BufferStorageError) as e:
         util.log.warning(f"Puffer: {e}")
         try:
             os.unlink(b.path + ".new")
@@ -125,56 +127,68 @@ def status():
 
 
 def transferring():
+    """Client, dessen Puffer gerade übertragen wird, oder None."""
     return _state["client"]
 
 
 def wake():
+    """Übertragung bald anstoßen (z. B. nach Sitzungsende)."""
     _wake.set()
 
 
 def run_once(on_change):
+    """Gepuffertes jedes Clients ins Repo übertragen, dessen Sitzung gerade nicht schreibt."""
     b = get()
     if not b.ready():
         return
     clients = sorted({m["client"] for m in b.units() if m.get("type") == "session"})
-    for c in clients:
+    for client in clients:
         try:
-            with buffer.flocked(b.client_lock(c), timeout=0):
-                metas = [m for m in b.units() if m.get("type") == "session" and m.get("client") == c]
-                if not any(m.get("commits", 0) for m in metas):
-                    for m in metas:
-                        b.remove_unit(m["uid"])
-                    continue
-                _state.update(client=c, since=util.iso(util.now()))
-                on_change()
-                with repo.write_lock:
-                    r = util.run(["su-exec", util.BORG_USER, "python3", "-m", "borgsrv.merge", "--client", c,
-                                  "--config", repo.SERVE_CONFIG],
-                                 env={**util.borg_env(), "PYTHONPATH": util.APP_DIR}, timeout=24 * 3600)
-                repo.invalidate()
-                if r.returncode == 0:
-                    res = json.loads(r.stdout.strip().splitlines()[-1])
-                    _last_error.pop(c, None)
-                    if res.get("units"):
-                        util.log.info(f"Puffer → Repo: {c}, {len(res['archives'])} Archiv(e), "
-                                      f"{res['bytes'] / 2**30:.1f} GiB übertragen ({', '.join(res['archives'])}).")
-                else:
-                    msg = repo.short_error(r)
-                    if _last_error.get(c) != msg:
-                        util.log.warning(f"Puffer → Repo für {c} fehlgeschlagen: {msg}")
-                    _last_error[c] = msg
+            with buffer.flocked(b.client_lock(client), timeout=0):
+                _transfer_client(b, client, on_change)
         except TimeoutError:
-            continue        # dieser Client sichert gerade, später
+            continue
         finally:
-            if _state["client"] == c:
+            if _state["client"] == client:
                 _state.update(client=None, since=None)
                 on_change()
     b.close()
 
 
+def _transfer_client(b, client, on_change):
+    metas = [m for m in b.units() if m.get("type") == "session" and m.get("client") == client]
+    if not any(m.get("commits", 0) for m in metas):
+        for m in metas:
+            b.remove_unit(m["uid"])
+        return
+    _state.update(client=client, since=util.iso(util.now()))
+    on_change()
+    with repo.write_lock:
+        r = util.run(["su-exec", util.BORG_USER, "python3", "-m", "borgsrv.merge", "--client", client,
+                      "--config", repo.SERVE_CONFIG],
+                     env={**util.borg_env(), "PYTHONPATH": util.APP_DIR}, timeout=24 * 3600)
+    repo.invalidate()
+    if r.returncode == 0:
+        _log_transferred(client, json.loads(r.stdout.strip().splitlines()[-1]))
+    else:
+        _remember_error(client, repo.short_error(r))
+
+
+def _log_transferred(client, result):
+    _last_error.pop(client, None)
+    if result.get("units"):
+        util.log.info(f"Puffer → Repo: {client}, {len(result['archives'])} Archiv(e), "
+                      f"{result['bytes'] / 2**30:.1f} GiB übertragen ({', '.join(result['archives'])}).")
+
+
+def _remember_error(client, message):
+    if _last_error.get(client) != message:
+        util.log.warning(f"Puffer → Repo für {client} fehlgeschlagen: {message}")
+    _last_error[client] = message
+
+
 def drain(on_change=lambda: None, timeout=900):
     """Alles Gepufferte übertragen (z. B. vor dem Umbenennen); False, wenn noch Sitzungen schreiben."""
-    import time
     end = time.monotonic() + timeout
     while True:
         run_once(on_change)
@@ -189,12 +203,13 @@ def drain(on_change=lambda: None, timeout=900):
 
 
 def worker(on_change, stopping):
+    """Hintergrund-Thread: überträgt regelmäßig und wendet eine geänderte Größe an."""
     while not stopping.is_set():
         try:
             if util.is_mounted() and repo.exists():
                 run_once(on_change)
                 maybe_resize()
-        except Exception as e:  # noqa: BLE001 - weiterlaufen
+        except Exception as e:
             util.log.warning(f"Puffer-Übertragung: {e}")
         _wake.wait(INTERVAL)
         _wake.clear()

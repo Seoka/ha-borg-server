@@ -19,7 +19,7 @@ READ_ONLY = ("export-tar", "extract", "list", "info")
 def _patch():
     import borg.archiver
 
-    from .serve import ReadView
+    from .readview import ReadView
 
     class _ReadOnly(ReadView):
         def open(self, *a, **kw):
@@ -45,5 +45,5 @@ def main(args=None):
     return borg.archiver.main()
 
 
-if __name__ == "__main__":  # pragma: no cover - Einstieg als Modul
+if __name__ == "__main__":  # pragma: no cover
     sys.exit(main())
