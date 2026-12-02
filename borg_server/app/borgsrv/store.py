@@ -37,6 +37,10 @@ WITHIN_RE = re.compile(r"^[0-9]+[Hdwmy]$")
 HOST_RE = re.compile(r"^[A-Za-z0-9.:\-\[\]]{1,253}$")
 CHECK_VALUES = ("never", "daily", "mon", "tue", "wed", "thu", "fri", "sat", "sun")
 KEEP_KEYS = ("hourly", "daily", "weekly", "monthly", "yearly")
+KEEP_UNITS = {"hourly": ("Stunde", "Stunden"), "daily": ("Tag", "Tage"), "weekly": ("Woche", "Wochen"),
+              "monthly": ("Monat", "Monate"), "yearly": ("Jahr", "Jahre")}
+WITHIN_UNITS = {"H": "hourly", "d": "daily", "w": "weekly", "m": "monthly", "y": "yearly"}
+PRESET_LABELS = {"standard": "Standard", "lang": "Lang", "alle": "Alles behalten", "custom": "Eigene Regeln"}
 
 KEEP_EVERYTHING = None
 PRESETS = {
@@ -129,6 +133,26 @@ def keep_rules(client):
     if preset == "custom":
         return {k: int(v) for k, v in (client.get("keep") or {}).items() if k in KEEP_KEYS and int(v) > 0}
     return dict(PRESETS.get(preset) or {})
+
+
+def _amount(n, rule):
+    one, many = KEEP_UNITS[rule]
+    return f"{n} {one if n == 1 else many}"
+
+
+def retention_text(client):
+    """Aufbewahrung lesbar, z. B. „7 Tage, 52 Wochen, 4 Jahre“ (leere Regeln fehlen)."""
+    if is_ha(client):
+        return "regelt Home Assistant"
+    rules = keep_rules(client)
+    within = client.get("keep_within") or ""
+    parts = [f"alles der letzten {_amount(int(within[:-1]), WITHIN_UNITS[within[-1]])}"] if within else []
+    parts += [_amount(rules[r], r) for r in KEEP_KEYS if rules.get(r)]
+    preset = client.get("retention", "alle")
+    if preset in ("custom", "alle") and parts:
+        return ", ".join(parts)
+    label = PRESET_LABELS.get(preset, preset)
+    return f"{label}: {', '.join(parts)}" if parts else label
 
 
 def _without_old_fields(client):
@@ -261,6 +285,7 @@ def public_view(c):
     else:
         v["fingerprint"] = fingerprint(c["public_key"])
     v["keep_effective"] = keep_rules(c)
+    v["retention_text"] = retention_text(c)
     return v
 
 

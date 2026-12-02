@@ -172,3 +172,18 @@ def test_ha_clients(st, ssh_key):
     store.write_authorized_keys(st.clients(), True)
     keys = open(store.AUTH_FILE).read()
     assert "--client seoka" in keys and "pi" not in keys and "homeassistant" not in keys
+
+
+def test_retention_text():
+    custom = {"retention": "custom", "keep": {"daily": 7, "weekly": 52, "yearly": 4}}
+    assert store.retention_text(custom) == "7 Tage, 52 Wochen, 4 Jahre"
+    assert store.retention_text({"retention": "custom", "keep": {"hourly": 1, "monthly": 1}, "keep_within": "48H"}) == \
+        "alles der letzten 48 Stunden, 1 Stunde, 1 Monat"
+    assert store.retention_text({"retention": "custom", "keep": {}, "keep_within": "1y"}) == "alles der letzten 1 Jahr"
+    assert store.retention_text({"retention": "standard"}) == "Standard: 7 Tage, 4 Wochen, 12 Monate"
+    assert store.retention_text({"retention": "alle"}) == "Alles behalten"
+    assert store.retention_text({"retention": "alle", "keep_within": "3m"}) == "alles der letzten 3 Monate", "prune löscht dann Älteres"
+    assert store.retention_text({"retention": "custom", "keep": {}}) == "Eigene Regeln"
+    assert store.retention_text({"kind": "ha"}) == "regelt Home Assistant"
+    assert store.public_view({**custom, "name": "x", "public_key": "ssh-ed25519 AAAA"})["retention_text"] == \
+        "7 Tage, 52 Wochen, 4 Jahre"
