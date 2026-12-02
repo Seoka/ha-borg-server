@@ -1,8 +1,8 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.5.7
 
-Für 0.5.7 (Platte umsteckbar, z. B. an einen Raspberry Pi):
+Platte umsteckbar, z. B. an einen Raspberry Pi (Details: `RELEASE_NOTES.md`).
 
 - **Identität der App auf der Platte**: SSH-Host-Keys, Clients,
   Einstellungen und das Token des HA-Speicherorts liegen zusätzlich unter
@@ -23,7 +23,6 @@ Für 0.5.7 (Platte umsteckbar, z. B. an einen Raspberry Pi):
 - CI baut das Image zusätzlich für arm64 (aarch64) und lässt dort die
   Unit-Tests laufen.
 - Doku: Abschnitt „Umzug an einen anderen Host“.
-
 - Git-Flow fürs Repo: importierbare GitHub-Rulesets in `.github/rulesets/`
   (erlaubte Branchnamen; main und develop nur per PR mit grüner CI) und die
   Prüfung `.github/workflows/gitflow.yaml` (Quell-/Zielbranch, Abzweig von
