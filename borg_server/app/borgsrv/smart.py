@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """SMART-Zustand der Backup-Platte. Weckt eine schlafende Platte nicht auf."""
 
 import json

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Lizenz: GPL-3.0-or-later** (`LICENSE`), Lizenzkennung in jeder
+  Quelldatei.
+- Hinweise zum Fremdcode in `THIRD_PARTY_NOTICES.md`; das Image enthält
+  Lizenz, Hinweise und eine Paketliste mit Version, Herkunft und Lizenz
+  (`/usr/share/doc/borg-server/`).
+- Image: `apk upgrade` beim Bauen, damit auch die Basispakete auf dem
+  aktuellen Stand (Sicherheitsupdates) von Alpine 3.24 sind.
+- Vorbereitung fertiger Images: `tools/source-bundle.py` sammelt zu einem
+  Image den Quellcode aller GPL/LGPL-Pakete (Rezepte und Quellarchive).
+
 ## 0.5.6
 
 - **Downloads und HA-Rückbau lesen ohne Sperre nur noch über die

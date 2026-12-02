@@ -48,3 +48,30 @@ Home Assistant in Borg und stellt es daraus wieder her.
 
 In dieses Repo gehören keine Geheimnisse. Public-Keys, Passphrasen und
 Adressen stehen nur in der App-Konfiguration in Home Assistant.
+
+## Lizenz
+
+Borg Server (App und Integration) steht unter der
+[GNU GPL, Version 3 oder später](LICENSE) (`GPL-3.0-or-later`),
+Copyright (C) 2026 Martin Alexander Seuser. Fremdcode und
+seine Lizenzen: [THIRD_PARTY_NOTICES.md](borg_server/THIRD_PARTY_NOTICES.md).
+
+### Fertige Images weitergeben
+
+Die App wird derzeit auf dem HA-Host gebaut; dabei gibt dieses Repo nur den
+eigenen Quellcode weiter. Werden fertige Images veröffentlicht (z. B. über
+GHCR mit `image:` in `config.yaml`), enthält jedes Image GPL-Software aus
+Alpine. Dann gehört zu jedem veröffentlichten Image das passende
+Quellcode-Paket an dasselbe Release:
+
+```sh
+tests/build.sh                                        # bzw. das Release-Image
+tools/source-bundle.py borg-server:test /tmp/quellen  # -> borg-server-sources-<version>.tar
+```
+
+Das Skript nimmt die Paketliste aus dem Image, holt für jedes Paket mit
+Copyleft-Lizenz Rezept (aports, Commit notiert) und Quellarchive und bricht
+ab, wenn eine Version nicht zum Image passt. Image und Quellcode-Paket also
+im selben Lauf bauen und gemeinsam veröffentlichen, und beides mindestens
+drei Jahre verfügbar halten.
+

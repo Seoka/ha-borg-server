@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Nur für den Test: spielt die Supervisor-Erkennung der App nach."""
 
 import probatio as vol

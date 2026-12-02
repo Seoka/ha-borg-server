@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Einrichtung: normalerweise automatisch über die Supervisor-Erkennung der App."""
 
 from __future__ import annotations

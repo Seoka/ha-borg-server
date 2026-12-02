@@ -296,3 +296,14 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
   Sperre, aber nur über eine schreibgeschützte Lesesicht: Fällt das Lesen in
   einen laufenden Commit, wartet es kurz und liest neu, statt am Repo etwas
   zu „reparieren“.
+
+## Lizenz
+
+Borg Server steht unter der GNU GPL, Version 3 oder später, Copyright (C) 2026
+Martin Alexander Seuser. Die App bringt
+fremde Software mit eigenen Lizenzen mit (BorgBackup BSD-3-Clause,
+paho-mqtt EPL-2.0/EDL-1.0, Alpine-Pakete, darunter GPL-Software wie BusyBox
+und coreutils). Die Hinweise stehen in `THIRD_PARTY_NOTICES.md`, die
+Paketliste des Images mit Lizenzen unter
+`/usr/share/doc/borg-server/PACKAGES.txt` im Container.
+

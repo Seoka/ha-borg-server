@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Baut das Image lokal. Optional: Pfad zu einem zusätzlichen CA-Bundle
 # (z. B. hinter einem TLS-Proxy). Das Bundle landet nicht im Repo.
 set -euo pipefail

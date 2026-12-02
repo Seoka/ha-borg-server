@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """HA-Backup-Speicherort: Upload in den Puffer, Übernahme ins Repo, Rückbau, Löschen, HTTP-API."""
 
 import base64
