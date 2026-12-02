@@ -1,5 +1,9 @@
 # Changelog
 
+## Unveröffentlicht
+
+- README und Doku: Claude (Anthropic) als Entwickler genannt; PRs werden als Merge-Commit zusammengeführt, damit Claude in `git blame` sichtbar bleibt.
+
 ## 0.5.7
 
 Platte umsteckbar, z. B. an einen Raspberry Pi (Details: `RELEASE_NOTES.md`).
