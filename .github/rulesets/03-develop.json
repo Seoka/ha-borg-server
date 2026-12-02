@@ -33,8 +33,8 @@
     {
       "type": "required_status_checks",
       "parameters": {
-        "strict_required_status_checks_policy": false,
-        "do_not_enforce_on_create": false,
+        "strict_required_status_checks_policy": true,
+        "do_not_enforce_on_create": true,
         "required_status_checks": [
           {
             "context": "lint"
@@ -50,6 +50,11 @@
     }
   ],
   "bypass_actors": [
+    {
+      "actor_id": 21983112,
+      "actor_type": "User",
+      "bypass_mode": "always"
+    },
     {
       "actor_id": null,
       "actor_type": "DeployKey",
