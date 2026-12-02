@@ -42,6 +42,17 @@ jobs:
               esac ;;
           esac
 
+          # Rückführung: ein release/* oder hotfix/*, der schon nach main gemergt
+          # ist, darf nach develop (er steht dann selbst in main, das ist gewollt).
+          case "$HEAD_REF" in
+            release/*|hotfix/*)
+              if [ "$BASE_REF" = develop ] && git merge-base --is-ancestor "$HEAD_SHA" origin/main; then
+                echo "Rückführung von $HEAD_REF (bereits in main) nach develop."
+                echo "Git-Flow passt."
+                exit 0
+              fi ;;
+          esac
+
           # release/* und feature/* müssen auf develop beruhen: Sie dürfen keine
           # Commits enthalten, die nur in main und nicht in develop sind.
           case "$HEAD_REF" in
