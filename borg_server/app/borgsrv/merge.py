@@ -55,11 +55,12 @@ def later_stamp(real_ts, wanted=None):
     return max(nxt, now, wanted or "")
 
 
-def merge_into(repository, key, buf, metas, extra_objects=None, skip_orphans=True):
+def merge_into(repository, key, buf, metas, extra_objects=None, keep_renamed_originals=False):
     """Objekte und Archive der Einheiten in die offene Transaktion von ``repository`` schreiben.
 
     Committet nicht. Gibt die übernommenen Archivnamen zurück. Originale umbenannter
-    Archive (``orphans``) braucht nur die laufende Sitzung; sie werden übersprungen.
+    Archive (``orphans``) braucht nur die laufende Sitzung; sie werden übersprungen,
+    außer mit ``keep_renamed_originals`` (die Sitzung läuft noch und liest sie evtl.).
     """
     real = read_manifest(repository, key)
     archives = dict(real.archives)
@@ -69,8 +70,8 @@ def merge_into(repository, key, buf, metas, extra_objects=None, skip_orphans=Tru
     stamp = ""
     for m in metas:
         u = buffer.ObjectUnit(buf, m["uid"])
-        skip = {bytes.fromhex(h) for h in u.data.get("orphans", [])} if skip_orphans else set()
-        for id, loc in u.index.items():
+        skip = set() if keep_renamed_originals else {bytes.fromhex(h) for h in u.data.get("orphans", [])}
+        for id, loc in u.committed.items():
             if id not in repository and id not in skip:
                 repository.put(id, buffer.read_record(buf, *loc))
                 copied += loc[2]
@@ -94,12 +95,15 @@ def merge_into(repository, key, buf, metas, extra_objects=None, skip_orphans=Tru
 
 
 def mergeable(buf, client):
-    """Einheiten eines Clients zum Übertragen und leere Reste (nur mit gehaltener Client-Sperre aufrufen)."""
+    """Einheiten eines Clients zum Übertragen und leere Reste (nur mit gehaltener Client-Sperre aufrufen).
+
+    Weil der Aufrufer die Client-Sperre hält, läuft keine Sitzung dieses Clients:
+    auch eine noch „offene“ Einheit ist verwaist.
+    """
     out, dead = [], []
     for m in buf.units():
         if m.get("type") != "session" or m.get("client") != client:
             continue
-        # Der Aufrufer hält die Client-Sperre: keine Sitzung dieses Clients läuft, auch "open" ist verwaist.
         if m.get("commits", 0) > 0:
             out.append(m)
         else:

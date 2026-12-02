@@ -21,6 +21,7 @@ log = logging.getLogger("borg")
 
 
 def setup_logging():
+    """Log-Format der App: Zeitstempel und Meldung."""
     logging.basicConfig(
         level=logging.INFO,
         format="[%(asctime)s] %(message)s",
@@ -45,16 +46,15 @@ def run(cmd, timeout=None, env=None, input=None, check=False):
 
 
 def borg_env(passphrase=None):
-    env = {
+    """Umgebung für borg: Verzeichnisse auf der Platte, nie interaktiv nachfragen."""
+    return {
         "BORG_BASE_DIR": os.path.join(MOUNT_POINT, ".borg-home"),
         "BORG_CACHE_DIR": os.path.join(MOUNT_POINT, ".borg-cache"),
         "BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK": "yes",
         "BORG_RELOCATED_REPO_ACCESS_IS_OK": "yes",
         "BORG_PASSPHRASE": passphrase or "",
-        # Nie interaktiv nachfragen
         "BORG_DISPLAY_PASSPHRASE": "no",
     }
-    return env
 
 
 def borg(args, passphrase=None, timeout=None):
@@ -68,10 +68,12 @@ def borg_ro(args):
 
 
 def borg_ro_env():
+    """Umgebung für ``borg_ro``: borg-Umgebung plus Pfad zum Paket der App."""
     return {**os.environ, **borg_env(), "PYTHONPATH": APP_DIR}
 
 
 def read_json(path, default):
+    """JSON-Datei lesen; fehlt sie oder ist sie kaputt, ``default``."""
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
@@ -95,6 +97,7 @@ def write_json(path, data, mode=0o600):
 
 
 def now():
+    """Jetzt, mit lokaler Zeitzone."""
     return dt.datetime.now().astimezone()
 
 
@@ -116,8 +119,22 @@ def parse_time(s):
 
 
 def options():
+    """Optionen der App aus der Konfiguration in Home Assistant."""
     return read_json(OPTIONS_FILE, {})
 
 
 def is_mounted():
+    """Ist die Backup-Platte eingehängt?"""
     return os.path.ismount(MOUNT_POINT)
+
+
+def disk_usage(path=MOUNT_POINT):
+    """Größe, belegter und für die App freier Platz des Dateisystems in Bytes."""
+    st = os.statvfs(path)
+    total = st.f_blocks * st.f_frsize
+    return {"total": total, "used": total - st.f_bfree * st.f_frsize, "free": st.f_bavail * st.f_frsize}
+
+
+def free_bytes(path=MOUNT_POINT):
+    """Für die App freier Platz des Dateisystems in Bytes."""
+    return disk_usage(path)["free"]

@@ -47,7 +47,7 @@ class Mqtt:
     def stop(self):
         try:
             self.c.publish(AVAIL, "offline", retain=True).wait_for_publish(2)
-        except Exception:  # noqa: BLE001 - beim Beenden egal
+        except Exception:
             pass
         self.c.loop_stop()
         self.c.disconnect()
@@ -70,10 +70,9 @@ class Mqtt:
         util.log.info(f"MQTT-Befehl: {cmd}")
         try:
             self.on_command(cmd)
-        except Exception as e:  # noqa: BLE001 - Fehler nur melden
+        except Exception as e:
             util.log.warning(f"MQTT-Befehl {cmd} fehlgeschlagen: {e}")
 
-    # Discovery -----------------------------------------------------------
     def _dev_server(self):
         return {"identifiers": [BASE], "name": "Borg Server", "manufacturer": "ha-borg-server",
                 "model": "BorgBackup-Ziel", "sw_version": self.version}
@@ -177,7 +176,6 @@ class Mqtt:
             self.c.publish(f"{PREFIX}/{comp}/{uid}_{obj}/config", "", retain=True)
         self.c.publish(f"{BASE}/repo/{name}", "", retain=True)
 
-    # Zustände ------------------------------------------------------------
     def publish_state(self, server_state, repos):
         if not self.connected.is_set():
             return

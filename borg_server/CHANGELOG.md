@@ -1,5 +1,13 @@
 # Changelog
 
+## Unveröffentlicht
+
+- Code aufgeräumt, ohne geänderten Ablauf: sprechende Namen statt
+  Kommentaren, lange Funktionen zerlegt (Wächter, HA-Speicherort, Wartung,
+  Einstellungen, Namensschema), doppelte Logik zusammengeführt (Löschen in
+  Paketen, „schreibt ein Client direkt?“, freier Platz, flock-Warten,
+  Checkpoint-Erkennung). Docstrings nur noch an öffentlichen Funktionen.
+
 ## 0.5.7
 
 Platte umsteckbar, z. B. an einen Raspberry Pi (Details: `RELEASE_NOTES.md`).

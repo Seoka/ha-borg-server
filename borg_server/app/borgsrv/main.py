@@ -29,16 +29,20 @@ from . import (
 from .usage import usage
 
 VERSION = os.environ.get("APP_VERSION", "dev")
+KEEP_FINISHED_JOBS = 20
 STATUS_INTERVAL = int(os.environ.get("STATUS_INTERVAL", "600"))
 SMART_INTERVAL = int(os.environ.get("SMART_INTERVAL", "1800"))
 
 
 def borg_version():
+    """Ausgabe von ``borg --version``."""
     r = util.run(["borg", "--version"])
     return r.stdout.strip() or "borg nicht gefunden"
 
 
 class Job:
+    """Hintergrundarbeit, die die Oberfläche anzeigt (Wartung, Löschen, Umbenennen, Formatieren)."""
+
     def __init__(self, kind, label):
         self.id = uuid.uuid4().hex[:8]
         self.kind = kind
@@ -50,10 +54,13 @@ class Job:
         self.waiting = None
 
     def view(self):
+        """Job für die Oberfläche."""
         return {k: getattr(self, k) for k in ("id", "kind", "label", "state", "message", "started", "ended", "waiting")}
 
 
 class App:
+    """Die App: Platte, sshd, Repo, Jobs, Zeitplan, MQTT und Oberfläche."""
+
     def __init__(self):
         self.opts = util.options()
         self.disk_value = self.opts.get("disk") or ""
@@ -62,18 +69,18 @@ class App:
         self.sshd = sshd.Sshd()
         self.mqtt = None
         self.disk_error = None
-        self.disk_lock = threading.Lock()     # Einhängen/Formatieren
-        self.maint_lock = threading.Lock()    # Wartung
+        self.disk_lock = threading.Lock()
+        self.maint_lock = threading.Lock()
         self.repo_error = None
         self.jobs = {}
         self.stopping = threading.Event()
         self.wake = threading.Event()
         self.smart = {"state": "unbekannt"}
         self.ha_status = {}
-        self._local = threading.local()     # laufender Job je Thread (für „wartet auf Repo“)
+        self._job_of_thread = threading.local()
 
-    # Platte --------------------------------------------------------------
     def mount(self):
+        """Ausgewählte Platte einhängen; Fehler stehen danach in ``disk_error``."""
         if not self.disk_value:
             self.disk_error = "Keine Platte ausgewählt (App-Konfiguration)."
             util.log.warning(self.disk_error)
@@ -106,8 +113,7 @@ class App:
         if keep == "disk":
             identity.restore()
             util.log.info("Identität von der Platte übernommen (aus der Oberfläche).")
-            self.sshd.stop()            # neuer Host-Key: sshd neu starten
-            self.apply_clients()
+            self._restart_sshd_with_new_host_key()
             haagent.announce()
             self.restart_mqtt()
         elif keep == "data":
@@ -117,10 +123,16 @@ class App:
             raise ValueError("keep: disk oder data")
         self.refresh_status()
 
+    def _restart_sshd_with_new_host_key(self):
+        self.sshd.stop()
+        self.apply_clients()
+
     def template(self):
+        """Aktuelles Namensschema der Archive."""
         return self.store.settings()["archive_template"]
 
     def client_names(self):
+        """Alle Clientnamen samt Home Assistant."""
         return self.store.client_names()
 
     def prepare_repo(self):
@@ -137,7 +149,7 @@ class App:
                         util.log.warning(f"Repo: verwaiste Sperre eines abgebrochenen Laufs aufgehoben ({', '.join(holders)}).")
             transfer.configure(lambda: self.store.settings()["buffer_gib"], self.apply_clients)
             transfer.prepare()
-        except Exception as e:  # noqa: BLE001 - in der Oberfläche zeigen
+        except Exception as e:
             self.repo_error = str(e)
             util.log.warning(f"Repo: {e}")
 
@@ -165,6 +177,7 @@ class App:
         util.run(["pkill", "-KILL", "-x", "borg"])
 
     def format(self, unchecked, filesystem, label):
+        """Platte formatieren: sshd und borg stoppen, aushängen, formatieren, alles wieder hochfahren."""
         with self.disk_lock:
             util.log.info("Formatieren angefordert, stoppe sshd und hänge die Platte aus.")
             self.sshd.stop()
@@ -183,8 +196,8 @@ class App:
                 self.apply_clients()
             self.repos.refresh(force=True)
 
-    # Jobs ----------------------------------------------------------------
     def start_job(self, kind, label, fn):
+        """``fn`` im Hintergrund als Job laufen lassen; läuft schon einer dieser Art, diesen zurückgeben."""
         running = [j for j in self.jobs.values() if j.state == "läuft" and j.kind == kind]
         if running:
             return running[0]
@@ -192,11 +205,11 @@ class App:
         self.jobs[job.id] = job
 
         def runner():
-            self._local.job = job
+            self._job_of_thread.job = job
             try:
                 job.message = fn() or "fertig"
                 job.state = "ok"
-            except Exception as e:  # noqa: BLE001 - Fehler in die Oberfläche geben
+            except Exception as e:
                 job.state = "fehler"
                 job.message = str(e)
                 util.log.warning(f"{label}: {e}")
@@ -204,13 +217,16 @@ class App:
             self.publish()
 
         threading.Thread(target=runner, daemon=True, name=f"job-{kind}").start()
-        # Alte Jobs aufräumen
-        for jid in [j.id for j in self.jobs.values() if j.state != "läuft"][:-20]:
-            self.jobs.pop(jid, None)
+        self._forget_old_jobs()
         return job
 
+    def _forget_old_jobs(self):
+        finished = [j.id for j in self.jobs.values() if j.state != "läuft"]
+        for jid in finished[:-KEEP_FINISHED_JOBS]:
+            self.jobs.pop(jid, None)
+
     def _waiting(self, why):
-        job = getattr(self._local, "job", None)
+        job = getattr(self._job_of_thread, "job", None)
         if job is not None and job.waiting != why:
             job.waiting = why
             self.publish()
@@ -221,8 +237,7 @@ class App:
         schreibender Client fertig ist."""
         self._waiting("wartet auf Repo")
         with repo.write_lock:
-            while any(v.get("mode") == "direkt" and v.get("state") in ("verbunden", "sichert")
-                      for v in repo.sessions().values()):
+            while repo.direct_writer_active():
                 time.sleep(5)
             self._waiting(None)
             yield
@@ -230,74 +245,99 @@ class App:
     def maintenance(self, names=None, only_check=False, force_check=False):
         """prune je Client nach seinen Regeln, danach compact und (am Prüftag) check des Repos."""
         with self.maint_lock:
-            if not util.is_mounted() or not repo.exists():
-                raise RuntimeError("Platte oder Repo fehlt.")
+            self._require_repo()
             self._waiting("wartet auf Übertragung aus dem Puffer")
-            transfer.drain(self.publish, timeout=600)   # Gepuffertes zuerst ins Repo, damit prune alles sieht
+            transfer.drain(self.publish, timeout=600)
             settings = self.store.settings()
             clients = [c for c in self.store.clients() if names is None or c["name"] in names]
             results, problems, steps = [], [], []
             with self.repo_turn():
                 if not only_check:
-                    archives = repo.archives(force=True, template=settings["archive_template"],
-                                             clients=self.client_names())
-                    for c in clients:
-                        results.append(borgops.prune(c, archives))
-                    err = borgops.compact()
-                    if err == borgops.DEFERRED:
-                        steps.append("compact verschoben")
-                    elif err:
-                        problems.append(err)
-                    else:
-                        steps.append("compact")
-                today = util.now().strftime("%a").lower()[:3]
-                if only_check or force_check or settings["check"] in ("daily", today):
-                    err = borgops.check(settings["check_data"])
-                    if err:
-                        problems.append(err)
-                    else:
-                        steps.append("check")
+                    results = self._prune_clients(clients, settings)
+                    self._compact_into(steps, problems)
+                if only_check or force_check or self._is_check_day(settings):
+                    self._check_into(steps, problems, settings)
             repo.invalidate()
-            repo_result = {"state": "fehler" if problems else "ok", "message": "; ".join(problems),
-                           "steps": steps, "at": util.iso(util.now())}
-            data = borgops.save_maintenance(results, repo_result)
-            self.repos.refresh(force=True)
-            bad = [r["name"] for r in results if r["state"] == "fehler"] + (["Repo"] if problems else [])
-            util.log.info(f"Wartung beendet: {data['state']}")
-            return f"Fehler bei: {', '.join(bad)}" if bad else "ok"
+            return self._finish_maintenance(results, problems, steps)
+
+    @staticmethod
+    def _require_repo():
+        if not repo.available():
+            raise RuntimeError("Platte oder Repo fehlt.")
+
+    def _prune_clients(self, clients, settings):
+        archives = repo.archives(force=True, template=settings["archive_template"], clients=self.client_names())
+        return [borgops.prune(c, archives) for c in clients]
+
+    @staticmethod
+    def _compact_into(steps, problems):
+        error = borgops.compact()
+        if error == borgops.DEFERRED:
+            steps.append("compact verschoben")
+        elif error:
+            problems.append(error)
+        else:
+            steps.append("compact")
+
+    @staticmethod
+    def _is_check_day(settings):
+        today = util.now().strftime("%a").lower()[:3]
+        return settings["check"] in ("daily", today)
+
+    @staticmethod
+    def _check_into(steps, problems, settings):
+        error = borgops.check(settings["check_data"])
+        if error:
+            problems.append(error)
+        else:
+            steps.append("check")
+
+    def _finish_maintenance(self, results, problems, steps):
+        repo_result = {"state": "fehler" if problems else "ok", "message": "; ".join(problems),
+                       "steps": steps, "at": util.iso(util.now())}
+        data = borgops.save_maintenance(results, repo_result)
+        self.repos.refresh(force=True)
+        failed = [r["name"] for r in results if r["state"] == "fehler"] + (["Repo"] if problems else [])
+        util.log.info(f"Wartung beendet: {data['state']}")
+        return f"Fehler bei: {', '.join(failed)}" if failed else "ok"
 
     def resume_rename(self):
         """Archive, die nicht zum aktuellen Schema passen (Umbenennen abgebrochen), nach früheren Schemata umbenennen."""
-        if not util.is_mounted() or not repo.exists():
+        if not repo.available():
             return
-        cur = self.template()
+        current = self.template()
         try:
-            items = repo.archives(force=True, template=cur, clients=self.client_names())
+            items = repo.archives(force=True, template=current, clients=self.client_names())
         except repo.RepoError as e:
             util.log.warning(f"Schema prüfen: {e}")
             return
         stray = [a["name"] for a in items if not a.get("client")]
         if not stray:
             return
-        history = self.store.settings().get("template_history", [])
-        candidates = [t for t in dict.fromkeys(history + [naming.DEFAULT_TEMPLATE, naming.OLD_DEFAULT]) if t != cur]
-        todo = []
-        for t in candidates:
-            try:
-                if any(naming.owner(t, n, self.client_names()) for n in stray):
-                    todo.append(t)
-            except naming.TemplateError:
-                continue
-        if not todo:
+        templates = self._earlier_templates_matching(stray, current)
+        if not templates:
             util.log.warning(f"{len(stray)} Archiv(e) passen zu keinem bekannten Schema, Namen bleiben.")
             return
         util.log.info(f"{len(stray)} Archiv(e) haben noch ein früheres Schema; Umbenennen wird fortgesetzt.")
 
         def run():
-            return "; ".join(self.rename_archives(t) for t in todo)
+            return "; ".join(self.rename_archives(t) for t in templates)
         self.start_job("rename", "Archive umbenennen (fortgesetzt)", run)
 
+    def _earlier_templates_matching(self, names, current):
+        history = self.store.settings().get("template_history", [])
+        candidates = [t for t in dict.fromkeys(history + [naming.DEFAULT_TEMPLATE, naming.OLD_DEFAULT]) if t != current]
+        matching = []
+        for template in candidates:
+            try:
+                if any(naming.owner(template, n, self.client_names()) for n in names):
+                    matching.append(template)
+            except naming.TemplateError:
+                continue
+        return matching
+
     def rename_archives(self, old_template):
+        """Alle Archive vom alten aufs aktuelle Schema umbenennen (Puffer vorher leeren)."""
         self._waiting("wartet auf Übertragung aus dem Puffer")
         if not transfer.drain(self.publish):
             util.log.warning("Umbenennen: es sind noch Stände im Puffer (Sitzungen laufen); diese behalten ihren Namen.")
@@ -309,47 +349,44 @@ class App:
     def delete_archives(self, names, compact=False):
         """Gewählte Archive löschen (aus der Oberfläche), auf Wunsch gleich compact."""
         with self.maint_lock:
-            if not util.is_mounted() or not repo.exists():
-                raise RuntimeError("Platte oder Repo fehlt.")
+            self._require_repo()
             with self.repo_turn():
-                have = {a["name"] for a in repo.archives(force=True, template=self.template(),
-                                                         clients=self.client_names())}
-                gone = [n for n in names if n in have]
-                util.log.info(f"Löschen aus der Oberfläche: {len(gone)} Archiv(e)")
-                for i in range(0, len(gone), 50):
-                    r = repo.write(["delete", repo.REPO, *gone[i:i + 50]], timeout=6 * 3600)
-                    if r.returncode != 0:
-                        repo.invalidate()
-                        raise RuntimeError(f"Löschen: {repo.short_error(r)}")
-                msg = f"{len(gone)} gelöscht"
-                if compact and gone:
-                    err = borgops.compact()
-                    if err == borgops.DEFERRED:
-                        msg += ", Platz wird bei der nächsten Wartung freigegeben (gerade laufen Sicherungen)"
-                    elif err:
-                        msg += f"; {err}"
-                    else:
-                        msg += ", Platz freigegeben"
-                elif gone:
-                    msg += ", Platz wird bei der nächsten Wartung freigegeben"
+                existing = {a["name"] for a in repo.archives(force=True, template=self.template(),
+                                                             clients=self.client_names())}
+                deleted = [n for n in names if n in existing]
+                util.log.info(f"Löschen aus der Oberfläche: {len(deleted)} Archiv(e)")
+                failed = repo.delete_archives(deleted)
+                if failed:
+                    repo.invalidate()
+                    raise RuntimeError(f"Löschen: {repo.short_error(failed)}")
+                message = f"{len(deleted)} gelöscht" + self._space_after_delete(deleted, compact)
             repo.invalidate()
             self.refresh_status(force=True)
-            return msg
+            return message
+
+    @staticmethod
+    def _space_after_delete(deleted, compact):
+        if not deleted:
+            return ""
+        if not compact:
+            return ", Platz wird bei der nächsten Wartung freigegeben"
+        error = borgops.compact()
+        if error == borgops.DEFERRED:
+            return ", Platz wird bei der nächsten Wartung freigegeben (gerade laufen Sicherungen)"
+        if error:
+            return f"; {error}"
+        return ", Platz freigegeben"
 
     def on_command(self, cmd):
+        """Befehl aus MQTT (Buttons in Home Assistant): Wartung oder Prüfung starten."""
         if cmd == "maintenance":
             self.start_job("maintenance", "Wartung", lambda: self.maintenance())
         elif cmd == "check":
             self.start_job("maintenance", "Prüfung", lambda: self.maintenance(only_check=True))
 
-    # Status --------------------------------------------------------------
     def server_state(self):
-        usage = None
-        if util.is_mounted():
-            st = os.statvfs(util.MOUNT_POINT)
-            total = st.f_blocks * st.f_frsize
-            free = st.f_bavail * st.f_frsize
-            usage = {"total": total, "free": free, "used": total - st.f_bfree * st.f_frsize}
+        """Zustand des Servers (Platte, SMART, Wartung, Repo, Puffer, Belegung) für Oberfläche und MQTT."""
+        usage = util.disk_usage() if util.is_mounted() else None
         m = util.read_json(borgops.MAINT_FILE, {})
         sm = self.smart
         buf = self._buffer_state()
@@ -377,12 +414,14 @@ class App:
         }
 
     def usage_items(self):
+        """Archivliste für die Belegung; None, solange sie fehlerhaft ist."""
         return None if self.repos.error else list(self.repos.items)
 
     def usage_summary(self, full=False):
+        """Belegung; ohne ``full`` nur die Summen (ohne Gruppen und Werte je Archiv)."""
         try:
             snap = usage.snapshot(self.repos.items)
-        except Exception as e:  # noqa: BLE001 - nur Anzeige
+        except Exception as e:
             return {"error": str(e)}
         if not full:
             for k in ("groups", "per_archive", "archives"):
@@ -395,30 +434,31 @@ class App:
             if util.is_mounted() and transfer.get().ready():
                 st = transfer.status()
                 return {"size": st["size"], "used": st["used"], "wanted": st["wanted"], "limit": st["limit"]}
-        except Exception:  # noqa: BLE001 - nur Anzeige
+        except Exception:
             pass
         return None
 
     def publish(self):
+        """Zustand per MQTT an Home Assistant senden."""
         if self.mqtt:
             try:
                 self.mqtt.publish_state(self.server_state(), self.repos.status())
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 util.log.warning(f"MQTT: {e}")
 
     def refresh_status(self, force=False):
+        """Archivliste, Belegung und HA-Backups neu einlesen und veröffentlichen."""
         try:
             self.repos.refresh(force=force)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             util.log.warning(f"Status: {e}")
         usage.wake()
         try:
             self.ha_status = haagent.status()
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             util.log.warning(f"Status HA-Backups: {e}")
         self.publish()
 
-    # Zeitpläne -----------------------------------------------------------
     def _next_maintenance(self):
         hh, mm = (self.opts.get("maintenance_time") or "05:00").split(":")
         now = util.now()
@@ -426,45 +466,54 @@ class App:
         return t if t > now else t + dt.timedelta(days=1)
 
     def scheduler(self):
+        """Zeitplan-Schleife: SMART, Sitzungswechsel, Status und tägliche Wartung."""
         next_maint = self._next_maintenance()
         util.log.info(f"Nächste Wartung: {next_maint:%Y-%m-%d %H:%M}")
         next_status = next_smart = 0.0
-        active = {}
+        sessions = {}
         while not self.stopping.is_set():
             now = time.time()
             if now >= next_smart:
                 self.smart = smart.read(disks.resolve(self.disk_value))
                 next_smart = now + SMART_INTERVAL
-            # Laufende Backups sofort melden; endet eins, neu einlesen
-            cur = {k: v.get("state") for k, v in repo.sessions().items()} if util.is_mounted() else {}
-            if cur != active:
-                if set(active) - set(cur):
+            current = self._session_states()
+            if current != sessions:
+                if set(sessions) - set(current):
                     next_status = 0
-                    transfer.wake()     # Sitzung zu Ende: Puffer gleich übertragen
-                active = cur
+                    transfer.wake()
+                sessions = current
                 self.publish()
             if now >= next_status:
                 self.refresh_status()
                 next_status = now + STATUS_INTERVAL
             if util.now() >= next_maint:
-                self.start_job("maintenance", "Geplante Wartung", lambda: self.maintenance())
-                next_maint = self._next_maintenance()
-                util.log.info(f"Nächste Wartung: {next_maint:%Y-%m-%d %H:%M}")
+                next_maint = self._start_scheduled_maintenance()
             self.wake.wait(10)
             self.wake.clear()
 
-    # Start/Stopp ---------------------------------------------------------
+    @staticmethod
+    def _session_states():
+        return {k: v.get("state") for k, v in repo.sessions().items()} if util.is_mounted() else {}
+
+    def _start_scheduled_maintenance(self):
+        self.start_job("maintenance", "Geplante Wartung", lambda: self.maintenance())
+        next_maint = self._next_maintenance()
+        util.log.info(f"Nächste Wartung: {next_maint:%Y-%m-%d %H:%M}")
+        return next_maint
+
+    def _take_identity_from_disk_then_mirror_new_keys(self):
+        self.sync_identity()
+        sshd.ensure_host_keys()
+        haagent.token()
+        self.sync_identity()
+
     def run(self):
+        """App starten und bis zum Stoppsignal laufen lassen."""
         util.log.info(f"Borg Server {VERSION} startet ({borg_version()}).")
         os.makedirs(util.STATE_DIR, exist_ok=True)
         web.serve(self)
         self.mount()
-        # Erst einhängen, dann Identität abgleichen: an einem neuen Host kommen
-        # Host-Keys, Clients und Einstellungen von der Platte.
-        self.sync_identity()
-        sshd.ensure_host_keys()
-        haagent.token()
-        self.sync_identity()      # neu erzeugte Keys bzw. Token gleich auf die Platte
+        self._take_identity_from_disk_then_mirror_new_keys()
         util.log.info(f"Host-Key: {sshd.host_key_fingerprint()}")
 
         self.prepare_repo()
@@ -486,6 +535,7 @@ class App:
         self.shutdown()
 
     def ha_lan(self):
+        """Freigabe „HA im LAN“: (eingeschaltet, erlaubte Netze)."""
         s = self.store.settings()
         try:
             nets = store.lan_networks(s.get("ha_lan_from"))
@@ -508,14 +558,16 @@ class App:
             util.log.info("Kein MQTT-Broker verfügbar, Geräte in Home Assistant werden nicht angelegt.")
 
     def restart_mqtt(self):
+        """Verbindung zum Broker neu aufbauen (geänderte Einstellungen)."""
         if self.mqtt:
             try:
                 self.mqtt.stop()
-            except Exception as e:  # noqa: BLE001 - alter Broker ist egal
+            except Exception as e:
                 util.log.info(f"MQTT beenden: {e}")
         self.start_mqtt()
 
     def shutdown(self):
+        """sshd, borg, Belegung und MQTT beenden, Platte aushängen."""
         util.log.info("Stoppe ...")
         self.sshd.stop()
         self._stop_borg()
@@ -529,6 +581,7 @@ class App:
 
 
 def main():
+    """Einstieg: App starten, SIGTERM/SIGINT beenden sie."""
     util.setup_logging()
     app = App()
     signal.signal(signal.SIGTERM, lambda *a: app.stopping.set())
