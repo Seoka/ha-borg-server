@@ -1,5 +1,37 @@
 # Release Notes
 
+## 0.5.8 – Ein Client je Home Assistant
+
+### Neu
+
+- **Art des Clients wählbar.** Beim Anlegen wählt man „Borg über SSH“
+  (Rechner, Server, NAS) oder „Home Assistant“. Das Formular zeigt nur die
+  passenden Felder.
+- **Jedes Home Assistant ist ein eigener Client.** Ein weiteres HA bekommt
+  ein eigenes Token, das die App einmal anzeigt und nur als Hash speichert
+  („Neues Token“ ersetzt es), und optional erlaubte Adressen. Es sichert
+  unter seinem eigenen Namen, sieht und löscht in Home Assistant nur seine
+  eigenen Backups und hat eine eigene Überfällig-Grenze und ein eigenes
+  MQTT-Gerät. Bis 0.5.7 landeten alle HAs gemeinsam im Client
+  `homeassistant` und sahen gegenseitig ihre Backups.
+- **Aufbewahrung lesbar.** Die Client-Karte zeigt die Regeln, z. B.
+  „7 Tage, 52 Wochen, 4 Jahre“, statt nur „Eigene Regeln“.
+
+### Geändert
+
+- Der Client `homeassistant` (das HA, in dem die App läuft) steht jetzt in
+  der Client-Liste und bekommt ein MQTT-Gerät „Borg homeassistant“. Token,
+  Erkennung und Archive bleiben, wie sie sind. „Überfällig nach“ steht
+  anfangs auf 0 (aus). Er lässt sich nicht entfernen.
+- Die Übersichtskarte „Home Assistant“ erklärt nur noch den Speicherort; die
+  Zahlen stehen je HA-Client in dessen Karte.
+- Code und Tests aufgeräumt (sprechende Namen, kleinere Module), ohne
+  geänderten Ablauf.
+
+### Update von 0.5.7
+
+Nichts zu tun. Die App startet neu; die Daten bleiben, wie sie sind.
+
 ## 0.5.7 – Platte umsteckbar
 
 Die Backup-Platte lässt sich jetzt vom HA-Host abziehen und an einem anderen

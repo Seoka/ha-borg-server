@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.5.8
 
 - **Ein Client je Home Assistant**: Beim Anlegen eines Clients wählt man
   die Art, „Borg über SSH“ oder „Home Assistant“. Jedes weitere Home
@@ -17,7 +17,6 @@
   homeassistant“. Token, Erkennung und Archive bleiben unverändert;
   „Überfällig nach“ steht anfangs auf 0 (aus). Er lässt sich nicht
   entfernen.
-
 - Code aufgeräumt, ohne geänderten Ablauf: sprechende Namen statt
   Kommentaren, lange Funktionen zerlegt (Wächter, HA-Speicherort, Wartung,
   Einstellungen, Namensschema), doppelte Logik zusammengeführt (Löschen in
