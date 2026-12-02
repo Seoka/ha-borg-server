@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Gemeinsame Helfer für die Tests. Wird per "source" geladen.
 # Erwartet: $TAG, $srv (Containername des Servers), $work (Arbeitsordner).
 

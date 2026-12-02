@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Archivliste mit Größen, ohne Sperre und ohne Cache (als Benutzer borg aufrufen).
 
 Liest nur Manifest und Archiv-Metadaten der zuletzt committeten Fassung, darum

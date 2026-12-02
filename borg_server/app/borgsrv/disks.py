@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Platten: Übersicht (nur lesend) und Aufrufe von disk.sh für Einhängen/Formatieren.
 
 Die eigentlichen Lösch-/Formatier- und Einhänge-Schritte samt Schutzprüfungen

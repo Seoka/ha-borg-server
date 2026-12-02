@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """sshd für borg serve starten, beaufsichtigen und stoppen."""
 
 import os

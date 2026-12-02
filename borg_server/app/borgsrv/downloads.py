@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Archive aus der Oberfläche herunterladen: tar.gz (direkt), zip und 7z (optional mit Passwort),
 für HA-Archive auch als HA-Backup (.tar).
 

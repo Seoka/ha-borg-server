@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Home-Assistant-Geräte über MQTT-Discovery.
 
 Ein Gerät „Borg Server“ (Platte, SMART, Wartung, Buttons) und je Client ein

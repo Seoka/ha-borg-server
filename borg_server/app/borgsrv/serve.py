@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """``borg serve`` mit Wächter für das gemeinsame Repo.
 
 Läuft als erzwungenes SSH-Kommando je Client (siehe authorized_keys). Alle
