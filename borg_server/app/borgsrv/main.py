@@ -6,16 +6,17 @@ import os
 import signal
 import threading
 import time
-import uuid
 from contextlib import contextmanager
 
 from . import (
-    borgops,
+    archivestatus,
     disks,
     downloads,
     haagent,
     haapi,
     identity,
+    jobs,
+    maintenance,
     mqtt,
     naming,
     repo,
@@ -24,13 +25,12 @@ from . import (
     store,
     supervisor,
     transfer,
+    usage,
     util,
     web,
 )
-from .usage import usage
 
 VERSION = os.environ.get("APP_VERSION", "dev")
-KEEP_FINISHED_JOBS = 20
 STATUS_INTERVAL = int(os.environ.get("STATUS_INTERVAL", "600"))
 SMART_INTERVAL = int(os.environ.get("SMART_INTERVAL", "1800"))
 
@@ -41,24 +41,6 @@ def borg_version():
     return r.stdout.strip() or "borg nicht gefunden"
 
 
-class Job:
-    """Hintergrundarbeit, die die Oberfläche anzeigt (Wartung, Löschen, Umbenennen, Formatieren)."""
-
-    def __init__(self, kind, label):
-        self.id = uuid.uuid4().hex[:8]
-        self.kind = kind
-        self.label = label
-        self.state = "läuft"
-        self.message = ""
-        self.started = util.iso(util.now())
-        self.ended = None
-        self.waiting = None
-
-    def view(self):
-        """Job für die Oberfläche."""
-        return {k: getattr(self, k) for k in ("id", "kind", "label", "state", "message", "started", "ended", "waiting")}
-
-
 class App:
     """Die App: Platte, sshd, Repo, Jobs, Zeitplan, MQTT und Oberfläche."""
 
@@ -66,19 +48,18 @@ class App:
         self.opts = util.options()
         self.disk_value = self.opts.get("disk") or ""
         self.store = store.Store()
-        self.repos = borgops.Repos(self.store)
+        self.archive_status = archivestatus.ArchiveStatus(self.store)
         self.sshd = sshd.Sshd()
         self.mqtt = None
         self.disk_error = None
         self.disk_lock = threading.Lock()
         self.maint_lock = threading.Lock()
         self.repo_error = None
-        self.jobs = {}
+        self.jobs = jobs.Jobs(on_change=self.publish)
         self.stopping = threading.Event()
         self.wake = threading.Event()
         self.smart = {"state": "unbekannt"}
         self.ha_status = {}
-        self._job_of_thread = threading.local()
 
     def mount(self):
         """Ausgewählte Platte einhängen; Fehler stehen danach in ``disk_error``."""
@@ -184,70 +165,35 @@ class App:
             self.sshd.stop()
             store.write_authorized_keys([], False)
             self._stop_borg()
-            usage.close(pause=True)
+            usage.tracker.close(pause=True)
             if util.is_mounted():
                 disks.umount()
             try:
                 disks.format_disk(self.disk_value, unchecked, filesystem, label)
             finally:
-                usage.resume()
+                usage.tracker.resume()
                 self.mount()
                 self.sync_identity()
                 self.prepare_repo()
                 self.apply_clients()
-            self.repos.refresh(force=True)
-
-    def start_job(self, kind, label, fn):
-        """``fn`` im Hintergrund als Job laufen lassen; läuft schon einer dieser Art, diesen zurückgeben."""
-        running = [j for j in self.jobs.values() if j.state == "läuft" and j.kind == kind]
-        if running:
-            return running[0]
-        job = Job(kind, label)
-        self.jobs[job.id] = job
-
-        def runner():
-            self._job_of_thread.job = job
-            try:
-                job.message = fn() or "fertig"
-                job.state = "ok"
-            except Exception as e:
-                job.state = "fehler"
-                job.message = str(e)
-                util.log.warning(f"{label}: {e}")
-            job.ended = util.iso(util.now())
-            self.publish()
-
-        threading.Thread(target=runner, daemon=True, name=f"job-{kind}").start()
-        self._forget_old_jobs()
-        return job
-
-    def _forget_old_jobs(self):
-        finished = [j.id for j in self.jobs.values() if j.state != "läuft"]
-        for jid in finished[:-KEEP_FINISHED_JOBS]:
-            self.jobs.pop(jid, None)
-
-    def _waiting(self, why):
-        job = getattr(self._job_of_thread, "job", None)
-        if job is not None and job.waiting != why:
-            job.waiting = why
-            self.publish()
+            self.archive_status.refresh(force=True)
 
     @contextmanager
     def repo_turn(self):
         """Das Repo für die App: warten (sichtbar am Job), bis Übertragung, Wartung oder ein direkt
         schreibender Client fertig ist."""
-        self._waiting("wartet auf Repo")
+        self.jobs.report_waiting("wartet auf Repo")
         with repo.write_lock:
             while repo.direct_writer_active():
                 time.sleep(5)
-            self._waiting(None)
+            self.jobs.report_waiting(None)
             yield
 
     def maintenance(self, names=None, only_check=False, force_check=False):
         """prune je Client nach seinen Regeln, danach compact und (am Prüftag) check des Repos."""
         with self.maint_lock:
             self._require_repo()
-            self._waiting("wartet auf Übertragung aus dem Puffer")
+            self.jobs.report_waiting("wartet auf Übertragung aus dem Puffer")
             transfer.drain(self.publish, timeout=600)
             settings = self.store.settings()
             clients = [c for c in self.store.clients() if names is None or c["name"] in names]
@@ -268,12 +214,12 @@ class App:
 
     def _prune_clients(self, clients, settings):
         archives = repo.archives(force=True, template=settings["archive_template"], clients=self.client_names())
-        return [borgops.prune(c, archives) for c in clients]
+        return [maintenance.prune(c, archives) for c in clients]
 
     @staticmethod
     def _compact_into(steps, problems):
-        error = borgops.compact()
-        if error == borgops.DEFERRED:
+        error = maintenance.compact()
+        if error == maintenance.DEFERRED:
             steps.append("compact verschoben")
         elif error:
             problems.append(error)
@@ -287,7 +233,7 @@ class App:
 
     @staticmethod
     def _check_into(steps, problems, settings):
-        error = borgops.check(settings["check_data"])
+        error = maintenance.check(settings["check_data"])
         if error:
             problems.append(error)
         else:
@@ -296,8 +242,8 @@ class App:
     def _finish_maintenance(self, results, problems, steps):
         repo_result = {"state": "fehler" if problems else "ok", "message": "; ".join(problems),
                        "steps": steps, "at": util.iso(util.now())}
-        data = borgops.save_maintenance(results, repo_result)
-        self.repos.refresh(force=True)
+        data = maintenance.save_maintenance(results, repo_result)
+        self.archive_status.refresh(force=True)
         failed = [r["name"] for r in results if r["state"] == "fehler"] + (["Repo"] if problems else [])
         util.log.info(f"Wartung beendet: {data['state']}")
         return f"Fehler bei: {', '.join(failed)}" if failed else "ok"
@@ -323,7 +269,7 @@ class App:
 
         def run():
             return "; ".join(self.rename_archives(t) for t in templates)
-        self.start_job("rename", "Archive umbenennen (fortgesetzt)", run)
+        self.jobs.start("rename", "Archive umbenennen (fortgesetzt)", run)
 
     def _earlier_templates_matching(self, names, current):
         history = self.store.settings().get("template_history", [])
@@ -339,7 +285,7 @@ class App:
 
     def rename_archives(self, old_template):
         """Alle Archive vom alten aufs aktuelle Schema umbenennen (Puffer vorher leeren)."""
-        self._waiting("wartet auf Übertragung aus dem Puffer")
+        self.jobs.report_waiting("wartet auf Übertragung aus dem Puffer")
         if not transfer.drain(self.publish):
             util.log.warning("Umbenennen: es sind noch Stände im Puffer (Sitzungen laufen); diese behalten ihren Namen.")
         with self.repo_turn():
@@ -371,8 +317,8 @@ class App:
             return ""
         if not compact:
             return ", Platz wird bei der nächsten Wartung freigegeben"
-        error = borgops.compact()
-        if error == borgops.DEFERRED:
+        error = maintenance.compact()
+        if error == maintenance.DEFERRED:
             return ", Platz wird bei der nächsten Wartung freigegeben (gerade laufen Sicherungen)"
         if error:
             return f"; {error}"
@@ -381,22 +327,22 @@ class App:
     def on_command(self, cmd):
         """Befehl aus MQTT (Buttons in Home Assistant): Wartung oder Prüfung starten."""
         if cmd == "maintenance":
-            self.start_job("maintenance", "Wartung", lambda: self.maintenance())
+            self.jobs.start("maintenance", "Wartung", lambda: self.maintenance())
         elif cmd == "check":
-            self.start_job("maintenance", "Prüfung", lambda: self.maintenance(only_check=True))
+            self.jobs.start("maintenance", "Prüfung", lambda: self.maintenance(only_check=True))
 
     def server_state(self):
         """Zustand des Servers (Platte, SMART, Wartung, Repo, Puffer, Belegung) für Oberfläche und MQTT."""
-        usage = util.disk_usage() if util.is_mounted() else None
-        m = util.read_json(borgops.MAINT_FILE, {})
+        disk = util.disk_usage() if util.is_mounted() else None
+        m = util.read_json(maintenance.MAINT_FILE, {})
         sm = self.smart
         buf = self._buffer_state()
         return {
             "mounted": util.is_mounted(),
             "disk_error": self.disk_error,
-            "usage": usage,
-            "free_gib": round(usage["free"] / 2**30, 1) if usage else None,
-            "used_percent": round(100 * usage["used"] / usage["total"], 1) if usage and usage["total"] else None,
+            "usage": disk,
+            "free_gib": round(disk["free"] / 2**30, 1) if disk else None,
+            "used_percent": round(100 * disk["used"] / disk["total"], 1) if disk and disk["total"] else None,
             "smart": sm.get("state"),
             "smart_detail": sm,
             "temperature": sm.get("temperature"),
@@ -406,8 +352,8 @@ class App:
             "maintenance_repo": m.get("repo"),
             "sshd": self.sshd.running,
             "repo": repo.REPO if repo.exists() else None,
-            "repo_size": self.repos.size,
-            "repo_error": self.repo_error or self.repos.error,
+            "repo_size": self.archive_status.size,
+            "repo_error": self.repo_error or self.archive_status.error,
             "archive_template": self.template(),
             "buffer": buf,
             "buffer_used_gib": round(buf["used"] / 2**30, 2) if buf else None,
@@ -416,12 +362,12 @@ class App:
 
     def usage_items(self):
         """Archivliste für die Belegung; None, solange sie fehlerhaft ist."""
-        return None if self.repos.error else list(self.repos.items)
+        return None if self.archive_status.error else list(self.archive_status.items)
 
     def usage_summary(self, full=False):
         """Belegung; ohne ``full`` nur die Summen (ohne Gruppen und Werte je Archiv)."""
         try:
-            snap = usage.snapshot(self.repos.items)
+            snap = usage.tracker.snapshot(self.archive_status.items)
         except Exception as e:
             return {"error": str(e)}
         if not full:
@@ -443,17 +389,17 @@ class App:
         """Zustand per MQTT an Home Assistant senden."""
         if self.mqtt:
             try:
-                self.mqtt.publish_state(self.server_state(), self.repos.status())
+                self.mqtt.publish_state(self.server_state(), self.archive_status.status())
             except Exception as e:
                 util.log.warning(f"MQTT: {e}")
 
     def refresh_status(self, force=False):
         """Archivliste, Belegung und HA-Backups neu einlesen und veröffentlichen."""
         try:
-            self.repos.refresh(force=force)
+            self.archive_status.refresh(force=force)
         except Exception as e:
             util.log.warning(f"Status: {e}")
-        usage.wake()
+        usage.tracker.wake()
         try:
             self.ha_status = haagent.status()
         except Exception as e:
@@ -497,7 +443,7 @@ class App:
         return {k: v.get("state") for k, v in repo.sessions().items()} if util.is_mounted() else {}
 
     def _start_scheduled_maintenance(self):
-        self.start_job("maintenance", "Geplante Wartung", lambda: self.maintenance())
+        self.jobs.start("maintenance", "Geplante Wartung", lambda: self.maintenance())
         next_maint = self._next_maintenance()
         util.log.info(f"Nächste Wartung: {next_maint:%Y-%m-%d %H:%M}")
         return next_maint
@@ -529,7 +475,7 @@ class App:
 
         self.resume_rename()
         threading.Thread(target=self.scheduler, daemon=True, name="scheduler").start()
-        threading.Thread(target=usage.worker, args=(self.usage_items, self.publish, self.stopping), daemon=True,
+        threading.Thread(target=usage.tracker.worker, args=(self.usage_items, self.publish, self.stopping), daemon=True,
                          name="usage").start()
         threading.Thread(target=transfer.worker, args=(self.publish, self.stopping), daemon=True,
                          name="transfer").start()
@@ -573,7 +519,7 @@ class App:
         util.log.info("Stoppe ...")
         self.sshd.stop()
         self._stop_borg()
-        usage.close(pause=True)
+        usage.tracker.close(pause=True)
         if self.mqtt:
             self.mqtt.stop()
         try:

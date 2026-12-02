@@ -22,6 +22,10 @@
 - HA-Speicherort in drei Module geteilt: `hatar.py` (Format der HA-Backups:
   entpacken und zusammenbauen), `haapi.py` (HTTP-API, Token, Erkennung) und
   `haagent.py` (Warteschlange und Übernahme ins Repo).
+- `borgops.py` aufgeteilt in `archivestatus.py` (Archivliste und Zustand je
+  Client) und `maintenance.py` (prune, compact, check); Jobs der Oberfläche
+  in `jobs.py`; die API der Oberfläche (`web.py`) arbeitet mit einer
+  Routing-Tabelle statt einer langen if-Kette.
 
 ## 0.5.7
 

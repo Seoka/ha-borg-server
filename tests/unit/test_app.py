@@ -66,7 +66,7 @@ def api(a, method, path, body=None, header=True, raw=False):
 
 def wait_job(a, jid):
     for _ in range(600):
-        j = a.jobs[jid]
+        j = a.jobs.get(jid)
         if j.state != "läuft":
             return j
         time.sleep(0.1)
@@ -101,7 +101,7 @@ def test_ui_clients_settings_state(app, ssh_key):
     assert api(app, "POST", "/api/settings", {"buffer_gib": 3})[1]["buffer_gib"] == 3
     st, _, _ = api(app, "POST", "/api/settings", {"archive_template": "{clientname}_{now:YYYY-MM-DD-HH-mm-ss}"})
     assert st == 200
-    rename = next(j for j in app.jobs.values() if j.kind == "rename")
+    rename = next(j for j in app.jobs.all() if j.kind == "rename")
     assert wait_job(app, rename.id).state == "ok"
     assert api(app, "POST", "/api/run", {"action": "nix"})[0] == 400
     assert api(app, "POST", "/api/run", {"action": "check", "name": "fehlt"})[0] == 404
@@ -188,25 +188,25 @@ def test_maintenance_and_jobs(app, ssh_key, monkeypatch):
     j = wait_job(app, job["id"])
     assert j.state == "ok", j.message
     assert len(repo.archives(force=True)) == 1
-    m = util.read_json(main.borgops.MAINT_FILE, {})
+    m = util.read_json(main.maintenance.MAINT_FILE, {})
     assert m["repo"]["steps"] == ["compact", "check"] and m["repos"]["seoka"]["message"] == "1 gelöscht"
     st, job, _ = api(app, "POST", "/api/run", {"action": "check", "name": "seoka"})
     assert wait_job(app, job["id"]).state == "ok"
-    monkeypatch.setattr(main.borgops, "compact", lambda: main.borgops.DEFERRED)
-    monkeypatch.setattr(main.borgops, "check", lambda d: "check: kaputt")
+    monkeypatch.setattr(main.maintenance, "compact", lambda: main.maintenance.DEFERRED)
+    monkeypatch.setattr(main.maintenance, "check", lambda d: "check: kaputt")
     assert app.maintenance(force_check=True) == "Fehler bei: Repo"
-    monkeypatch.setattr(main.borgops, "compact", lambda: "compact: x")
+    monkeypatch.setattr(main.maintenance, "compact", lambda: "compact: x")
     app.maintenance()
     app.on_command("maintenance")
     app.on_command("check")
     app.on_command("unbekannt")
-    jobs = [j for j in app.jobs.values() if j.kind == "maintenance"]
+    jobs = [j for j in app.jobs.all() if j.kind == "maintenance"]
     for j in jobs:
         wait_job(app, j.id)
-    boom = app.start_job("x", "Absturz", lambda: 1 / 0)
+    boom = app.jobs.start("x", "Absturz", lambda: 1 / 0)
     assert wait_job(app, boom.id).state == "fehler"
     assert app.delete_archives(["fehlt"]) == "0 gelöscht"
-    monkeypatch.setattr(main.borgops, "compact", lambda: main.borgops.DEFERRED)
+    monkeypatch.setattr(main.maintenance, "compact", lambda: main.maintenance.DEFERRED)
     assert "nächsten Wartung" in app.delete_archives([repo.archives(force=True)[0]["name"]], compact=True)
     monkeypatch.setattr(util, "is_mounted", lambda: False)
     with pytest.raises(RuntimeError):
@@ -238,7 +238,7 @@ def test_resume_rename(app, ssh_key, monkeypatch):
     app.resume_rename()                                    # alles passt: nichts zu tun
     app.store.set_settings({"archive_template": "{clientname}_{now:YYYYMMDD}"})
     app.resume_rename()                                    # früheres Schema bekannt: Umbenennen läuft an
-    job = next(j for j in app.jobs.values() if j.kind == "rename")
+    job = next(j for j in app.jobs.all() if j.kind == "rename")
     assert wait_job(app, job.id).state == "ok"
     assert [a["name"] for a in repo.archives(force=True)] == ["seoka_20260101"]
     borg_create("voellig-fremd", src)
@@ -275,10 +275,10 @@ def test_status_publish_and_scheduler(app, monkeypatch):
     assert published and published[-1][0]["mounted"] is True
     app.mqtt = SimpleNamespace(publish_state=lambda s, r: 1 / 0)
     app.publish()                                       # Fehler nur geloggt
-    monkeypatch.setattr(app.repos, "refresh", lambda force=False: 1 / 0)
+    monkeypatch.setattr(app.archive_status, "refresh", lambda force=False: 1 / 0)
     monkeypatch.setattr(main.haagent, "status", lambda: 1 / 0)
     app.refresh_status()
-    monkeypatch.setattr(main.usage, "snapshot", lambda items: 1 / 0)
+    monkeypatch.setattr(main.usage.tracker, "snapshot", lambda items: 1 / 0)
     assert "error" in app.usage_summary()
     assert app.usage_items() == [] or app.usage_items() is None
     monkeypatch.setattr(main.transfer, "status", lambda: 1 / 0)
@@ -289,7 +289,7 @@ def test_status_publish_and_scheduler(app, monkeypatch):
     monkeypatch.setattr(main.smart, "read", lambda dev: {"state": "OK"})
     monkeypatch.setattr(app, "_next_maintenance", lambda: util.now())
     started = []
-    monkeypatch.setattr(app, "start_job", lambda kind, label, fn: started.append(kind))
+    monkeypatch.setattr(app.jobs, "start", lambda kind, label, fn: started.append(kind))
     monkeypatch.setattr(app, "refresh_status", lambda force=False: None)
     monkeypatch.setattr(app.wake, "wait", lambda t: app.stopping.set())
     app.scheduler()
