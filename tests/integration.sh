@@ -497,7 +497,7 @@ pass "Neustart: Clients und Zugang bleiben erhalten"
 hk_before="$(api GET state | jq -r .host_key)"
 docker exec "$srv" test -f /backup-disk/.borgsrv/identity/ssh/ssh_host_ed25519_key || fail "Host-Key nicht auf der Platte"
 [[ "$(docker exec "$srv" stat -c %a /backup-disk/.borgsrv/identity)" == "700" ]] || fail "Identität auf der Platte nicht 0700"
-docker exec "$srv" sh -c 'echo "[$(hostname)]:22 $(cut -d" " -f1,2 /data/ssh/ssh_host_ed25519_key.pub)"' >"$work/client/known_hosts"
+echo "borg-alt $(cut -d' ' -f1,2 "$work/data/ssh/ssh_host_ed25519_key.pub")" >"$work/client/known_hosts"
 docker rm -f "$srv" >/dev/null
 mv "$work/data" "$work/data-alt" && mkdir "$work/data"         # neue Installation, leeres /data
 start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5 "${BUF[@]}"
@@ -505,7 +505,7 @@ wait_log "Identität von der Platte übernommen" || fail "Identität nicht über
 wait_log "sshd läuft" || fail "sshd nach Umstecken"
 [[ "$(api GET state | jq -r .host_key)" == "$hk_before" ]] || fail "Host-Key nach Umstecken anders"
 [[ "$(api GET state | jq -r '.clients[].name')" == "seoka" ]] || fail "Clients nach Umstecken"
-docker exec -e BORG_RSH="ssh -i /keys/good -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/keys/known_hosts -o HostKeyAlias=[$srv]:22 -o LogLevel=ERROR" \
+docker exec -e BORG_RSH="ssh -i /keys/good -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/keys/known_hosts -o HostKeyAlias=borg-alt -o LogLevel=ERROR" \
     -e BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes -e BORG_BASE_DIR=/tmp/borg-good "$cli" borg list --short "$R" >/dev/null \
     || fail "Login mit altem known_hosts nach Umstecken"
 [[ "$(api GET settings | jq -r .archive_template)" == "$(jq -r .archive_template "$work/data-alt/settings.json")" ]] || fail "Einstellungen nach Umstecken"
