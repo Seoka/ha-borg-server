@@ -2,6 +2,10 @@
 
 ## Unveröffentlicht
 
+- Git-Flow fürs Repo: importierbare GitHub-Rulesets in `.github/rulesets/`
+  (erlaubte Branchnamen; main und develop nur per PR mit grüner CI) und die
+  Prüfung `.github/workflows/gitflow.yaml` (Quell-/Zielbranch, Abzweig von
+  develop, release/hotfix zurück nach develop). Dependabot zielt auf develop.
 - **Lizenz: GPL-3.0-or-later** (`LICENSE`), Lizenzkennung in jeder
   Quelldatei.
 - Hinweise zum Fremdcode in `THIRD_PARTY_NOTICES.md`; das Image enthält
