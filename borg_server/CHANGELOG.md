@@ -2,7 +2,7 @@
 
 ## Unveröffentlicht
 
-- README und Doku: Claude (Anthropic) als Entwickler genannt; PRs werden als Merge-Commit zusammengeführt, damit Claude in `git blame` sichtbar bleibt.
+- README und Doku: Claude (Anthropic) als Entwickler genannt; PRs werden als Merge-Commit zusammengeführt, damit Claude in `git blame` sichtbar bleibt; `.mailmap` zeigt ältere Claude-Commits als „Seoka (Claude)“.
 
 ## 0.5.7
 

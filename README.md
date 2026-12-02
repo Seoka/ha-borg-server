@@ -59,11 +59,13 @@ auf seinem Home Assistant getestet und gibt jede Änderung frei; er ist
 Rechteinhaber (siehe [Lizenz](#lizenz)).
 
 Das ist auch in `git blame` zu sehen: Commits aus Claude-Sitzungen tragen
-als Autor `Claude <noreply@anthropic.com>`. Damit das so bleibt, werden
-Pull Requests als Merge-Commit zusammengeführt, nicht per Squash oder
-Rebase; ein Squash schreibt alle Zeilen dem Account zu, der den PR
-zusammenführt (so geschehen bei PR #2, Lizenz). Die Historie wird dafür
-nicht nachträglich umgeschrieben.
+als Autor `Seoka (Claude) <noreply@anthropic.com>`. Ältere Commits liefen
+noch als `Claude`; die [`.mailmap`](.mailmap) zeigt sie in `git blame` und
+`git log` rückwirkend ebenfalls als „Seoka (Claude)“, ohne die Historie
+umzuschreiben. Damit die Zuordnung erhalten bleibt, werden Pull Requests
+als Merge-Commit zusammengeführt, nicht per Squash oder Rebase; ein Squash
+schreibt alle Zeilen dem Account zu, der den PR zusammenführt (so geschehen
+bei PR #2, Lizenz).
 
 ## Lizenz
 
