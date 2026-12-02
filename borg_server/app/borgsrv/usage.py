@@ -39,7 +39,7 @@ def scan(path, archive_hex, out):
     from borg.helpers.manifest import Manifest
     from borg.item import ArchiveItem
 
-    from .serve import ReadView
+    from .readview import ReadView
 
     with ReadView(path, create=False, lock=False) as r:
         r.load()

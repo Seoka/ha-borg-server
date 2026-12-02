@@ -32,29 +32,23 @@ import os
 import sys
 import time
 
-from borg.crypto.file_integrity import FileIntegrityError, IntegrityCheckedFile
 from borg.crypto.key import PlaintextKey
-from borg.hashindex import NSIndex
 from borg.helpers.errors import Error, IntegrityError
-from borg.helpers.manifest import Manifest
 from borg.helpers.process import SigHup, SigTerm, raising_signal_handler, signal_handler
 from borg.item import ArchiveItem, ManifestItem
 from borg.logger import setup_logging
 from borg.remote import RepositoryServer
 from borg.repository import Repository
 
-from . import buffer, merge, naming
+from . import buffer, manifest, merge, naming
+from .readview import ReadView
+from .sessionstatus import SessionStatus
 
 CONFIG = os.environ.get("BORGSRV_SERVE_CONFIG", "/etc/borgsrv/serve.json")
-MANIFEST_ID = Manifest.MANIFEST_ID
-ISO = merge.ISO
+MANIFEST_ID = manifest.MANIFEST_ID
 PLAINTEXT = PlaintextKey.TYPE
 
 log = logging.getLogger("borgsrv.serve")
-
-
-def _archive_entry(entry):
-    return {b"id": bytes.fromhex(entry["id"]), b"time": entry["time"].encode()}
 
 
 def _close_quietly(repository):
@@ -66,105 +60,6 @@ def _close_quietly(repository):
 
 class Denied(Error):
     """Borg Server: {}"""
-
-
-class _CommitInProgress(Exception):
-    pass
-
-
-def _s(v):
-    return v.decode() if isinstance(v, bytes) else v
-
-
-class ReadView(Repository):
-    """Repo ohne Sperre lesen: nie reparieren oder schreiben, bei laufendem Commit neu versuchen."""
-
-    def check_transaction(self):
-        """Statt den Index zu reparieren: neu versuchen, wenn gerade jemand committet."""
-        if self.io.get_segments_transaction_id() != self.get_index_transaction_id():
-            raise _CommitInProgress()
-
-    def open_index(self, transaction_id, auto_recover=True):
-        """Index nur lesen; ist er unvollständig oder beschädigt, neu versuchen statt neu aufzubauen."""
-        if transaction_id is None:
-            return NSIndex()
-        path = os.path.join(self.path, "index.%d" % transaction_id)
-        try:
-            integrity = self._read_integrity(transaction_id, b"index")
-            with IntegrityCheckedFile(path, write=False, integrity_data=integrity) as fd:
-                return NSIndex.read(fd)
-        except (ValueError, OSError, FileIntegrityError) as e:
-            raise _CommitInProgress() from e
-
-    def load(self):
-        """Index einmal laden (und dabei warten, falls gerade jemand committet)."""
-        for _ in range(600):
-            try:
-                self.index = self.open_index(self.get_transaction_id())
-                return
-            except _CommitInProgress:
-                self.index = None
-                time.sleep(1)
-        raise Denied("Repo-Index nicht lesbar (wird gerade geschrieben?).")
-
-    def put(self, *a, **kw):
-        """Gesperrt: die Lesesicht schreibt nie."""
-        raise AssertionError("Lesesicht ist schreibgeschützt.")
-
-    def delete(self, *a, **kw):
-        """Gesperrt: die Lesesicht schreibt nie."""
-        raise AssertionError("Lesesicht ist schreibgeschützt.")
-
-
-class SessionStatus:
-    """Zustand der Verbindung für die App: /run/borgsrv/sessions/<client>.<pid>.json."""
-
-    def __init__(self, directory, client):
-        self.path = os.path.join(directory, f"{client}.{os.getpid()}.json") if directory else None
-        self.data = {"client": client, "pid": os.getpid(), "state": "wartet", "reason": "client", "bytes": 0,
-                     "mode": None, "since": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
-        self.written = 0.0
-
-    def _write(self):
-        if not self.path:
-            return
-        self.data["updated"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-        try:
-            tmp = self.path + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(self.data, f)
-            os.replace(tmp, self.path)
-            self.written = time.monotonic()
-        except OSError:
-            self._continue_without_status_file()
-
-    def _continue_without_status_file(self):
-        self.path = None
-
-    def set(self, state, reason=None, **extra):
-        """Zustand setzen (mit Grund und weiteren Feldern) und sofort schreiben."""
-        self.data["state"] = state
-        self.data["reason"] = reason
-        self.data.update(extra)
-        self._write()
-
-    def add(self, n):
-        """Hochgeladene Bytes zählen; schreibt beim Wechsel auf „sichert“ und danach höchstens alle 10 s."""
-        self.data["bytes"] += n
-        if self.data["state"] != "sichert":
-            self.data["state"], self.data["reason"] = "sichert", None
-            self._write()
-        elif time.monotonic() - self.written > 10:
-            self._write()
-
-    def remove(self):
-        """Statusdatei löschen (Sitzungsende)."""
-        if self.path:
-            for p in (self.path, self.path + ".tmp"):
-                try:
-                    os.unlink(p)
-                except OSError:
-                    pass
 
 
 class _Locks:
@@ -354,15 +249,15 @@ class GuardedServer(RepositoryServer):
         self.earlier_units, self.own_unit = [], None
 
     def _write_uncommitted_manifest(self, real):
-        manifest = merge.read_manifest(real, self.key)
-        archives = dict(manifest.archives)
+        current = manifest.read(real, self.key)
+        archives = dict(current.archives)
         for name in set(self.new_archives_committed) - set(self.new_archives):
             archives.pop(name.encode(), None)
         for name, entry in self.new_archives.items():
-            archives[name.encode()] = _archive_entry(entry)
-        stamp = merge.later_stamp(manifest.timestamp, self.client_manifest_stamp)
-        item_keys = set(manifest.get("item_keys", ())) | self.item_keys
-        real.put(MANIFEST_ID, merge.pack_manifest(self.key, archives, stamp, manifest.config, item_keys))
+            archives[name.encode()] = manifest.archive_entry(entry)
+        stamp = manifest.later_stamp(current.timestamp, self.client_manifest_stamp)
+        item_keys = set(current.get("item_keys", ())) | self.item_keys
+        real.put(MANIFEST_ID, manifest.pack(self.key, archives, stamp, current.config, item_keys))
 
     def _switch_to_direct(self, real):
         old_view = self.read_view
@@ -374,16 +269,16 @@ class GuardedServer(RepositoryServer):
         _close_quietly(old_view)
 
     def _real_manifest(self):
-        return merge.read_manifest(self.repository, self.key)
+        return manifest.read(self.repository, self.key)
 
     def _repo_and_buffered_archives(self, real):
         archives = dict(real.archives)
         if self.mode == "puffer":
             for u in self.earlier_units:
                 for n, a in u.data.get("adds", {}).items():
-                    archives[n.encode()] = _archive_entry(a)
+                    archives[n.encode()] = manifest.archive_entry(a)
             for n, a in self.new_archives.items():
-                archives[n.encode()] = _archive_entry(a)
+                archives[n.encode()] = manifest.archive_entry(a)
         return archives
 
     def _own(self, name):
@@ -394,18 +289,18 @@ class GuardedServer(RepositoryServer):
         if id != MANIFEST_ID:
             return self._raw_get(id)
         real = self._real_manifest()
-        own = {k: v for k, v in self._repo_and_buffered_archives(real).items() if self._own(_s(k))}
-        self.archives_known_to_client = {_s(k): v[b"id"] for k, v in own.items()}
+        own = {k: v for k, v in self._repo_and_buffered_archives(real).items() if self._own(manifest.as_text(k))}
+        self.archives_known_to_client = {manifest.as_text(k): v[b"id"] for k, v in own.items()}
         keys = set(real.get("item_keys", ())) | self.item_keys
         stamp = max([real.timestamp, self.client_manifest_stamp] + [u.data.get("timestamp", "") for u in self.earlier_units])
-        return merge.pack_manifest(self.key, own, stamp, real.config, keys, deterministic=True)
+        return manifest.pack(self.key, own, stamp, real.config, keys, deterministic=True)
 
     def _put_manifest(self, cdata):
         if cdata[0] != PLAINTEXT:
             raise Denied("Nur unverschlüsselte Daten.")
         d, _ = self.key.unpack_and_verify_manifest(self.key.decrypt(None, cdata))
         client_manifest = ManifestItem(internal_dict=d)
-        wanted = {_s(k): v for k, v in client_manifest.archives.items()}
+        wanted = {manifest.as_text(k): v for k, v in client_manifest.archives.items()}
         known = self.archives_known_to_client
         removed = [n for n, i in known.items() if n not in wanted or wanted[n][b"id"] != i]
         added = {n: v for n, v in wanted.items() if known.get(n) != v[b"id"]}
@@ -417,12 +312,12 @@ class GuardedServer(RepositoryServer):
             self._drop_own_checkpoint(client_name, archives)
         for client_name, entry in added.items():
             self._add_new_archive(client_name, entry[b"id"], archives)
-        self.item_keys |= {_s(k) for k in client_manifest.get("item_keys", ())}
-        self.client_manifest_stamp = max(self.client_manifest_stamp, _s(client_manifest.timestamp))
+        self.item_keys |= {manifest.as_text(k) for k in client_manifest.get("item_keys", ())}
+        self.client_manifest_stamp = max(self.client_manifest_stamp, manifest.as_text(client_manifest.timestamp))
         if self.mode == "direkt":
-            stamp = merge.later_stamp(real.timestamp, client_manifest.timestamp)
+            stamp = manifest.later_stamp(real.timestamp, client_manifest.timestamp)
             keys = set(real.get("item_keys", ())) | self.item_keys
-            self.repository.put(MANIFEST_ID, merge.pack_manifest(self.key, dict(archives), stamp, real.config, keys))
+            self.repository.put(MANIFEST_ID, manifest.pack(self.key, dict(archives), stamp, real.config, keys))
         self.archives_known_to_client = {n: v[b"id"] for n, v in wanted.items()}
 
     def _drop_own_checkpoint(self, client_name, archives):
@@ -442,10 +337,10 @@ class GuardedServer(RepositoryServer):
         log.info("Client %s: Archiv %s -> %s", self.client, client_name, name)
 
     def _schema_name(self, client_name, item, archives):
-        start = dt.datetime.strptime(_s(item.time), ISO).replace(tzinfo=dt.timezone.utc)
-        end = dt.datetime.strptime(_s(item.get("time_end") or item.time), ISO).replace(tzinfo=dt.timezone.utc)
+        start = dt.datetime.strptime(manifest.as_text(item.time), manifest.ISO).replace(tzinfo=dt.timezone.utc)
+        end = dt.datetime.strptime(manifest.as_text(item.get("time_end") or item.time), manifest.ISO).replace(tzinfo=dt.timezone.utc)
         checkpoint = naming.CHECKPOINT_SUFFIX.search(client_name)
-        names = [_s(k) for k in archives]
+        names = [manifest.as_text(k) for k in archives]
         counter = naming.counter_for(self.template, self.client, names, self.clients)
         return naming.unique_name(self.template, self.client, start, set(names), end=end, counter=counter,
                                   suffix=checkpoint.group(0) if checkpoint else "")
@@ -455,8 +350,8 @@ class GuardedServer(RepositoryServer):
         meta, _, _ = self.key.unpack_and_verify_archive(plain)
         item = ArchiveItem(internal_dict=meta)
         name = self._schema_name(client_name, item, archives)
-        if _s(item.name) == name:
-            return name, client_id, _s(item.time)
+        if manifest.as_text(item.name) == name:
+            return name, client_id, manifest.as_text(item.time)
         item.name = name
         renamed_plain = self.key.pack_and_authenticate_metadata(item.as_dict(), context=b"archive")
         renamed_id = self.key.id_hash(renamed_plain)
@@ -464,7 +359,7 @@ class GuardedServer(RepositoryServer):
         self.written_ids.add(renamed_id)
         self.repo_id_for_client_id[client_id] = renamed_id
         self.renamed_originals_uncommitted.add(client_id)
-        return name, renamed_id, _s(item.time)
+        return name, renamed_id, manifest.as_text(item.time)
 
     def _end_session(self):
         if self.mode == "puffer" and self.own_unit is not None:

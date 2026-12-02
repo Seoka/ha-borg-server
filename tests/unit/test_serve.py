@@ -115,7 +115,7 @@ def test_two_clients_counter_template(borg_repo, monkeypatch):
 
 
 def test_merge_conflict(buffered):
-    from borgsrv import merge
+    from borgsrv import manifest
     b = buffer.Buffer.existing(repo.WORK)
     u = buffer.ObjectUnit(b, "seoka-1", client="seoka", create=True)
     u.commit(adds={"seoka-2026": {"id": "00" * 32, "time": "2026-01-01T00:00:00.000000"}})
@@ -131,8 +131,8 @@ def test_merge_conflict(buffered):
     r = util.run(["su-exec", "borg", "python3", "-m", "borgsrv.merge", "--client", "seoka", "--config",
                   repo.SERVE_CONFIG], env={**util.borg_env(), "PYTHONPATH": util.APP_DIR})
     assert r.returncode == 3 and "vergeben" in json.loads(r.stdout)["error"]
-    assert merge.later_stamp("2026-01-01T00:00:00.000000", "2999-01-01T00:00:00.000000") == "2999-01-01T00:00:00.000000"
-    assert merge.later_stamp("2999-01-01T00:00:00.000000") == "2999-01-01T00:00:00.000001"
+    assert manifest.later_stamp("2026-01-01T00:00:00.000000", "2999-01-01T00:00:00.000000") == "2999-01-01T00:00:00.000000"
+    assert manifest.later_stamp("2999-01-01T00:00:00.000000") == "2999-01-01T00:00:00.000001"
     transfer._last_error.clear()
     transfer.run_once(lambda: None)
     assert "vergeben" in transfer.status()["errors"]["seoka"] or transfer.status()["errors"]["seoka"]

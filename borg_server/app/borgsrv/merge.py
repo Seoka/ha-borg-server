@@ -7,52 +7,20 @@ selbst, wenn sein Puffer voll ist und er danach direkt ins Repo weiterschreibt.
 """
 
 import argparse
-import datetime as dt
-import hashlib
 import json
 import sys
 
 from borg.crypto.key import PlaintextKey
-from borg.helpers import StableDict, msgpack
-from borg.helpers.manifest import Manifest
-from borg.item import ManifestItem
 from borg.logger import setup_logging
 from borg.repository import Repository
 
-from . import buffer
+from . import buffer, manifest
 
-MANIFEST_ID = Manifest.MANIFEST_ID
-ISO = "%Y-%m-%dT%H:%M:%S.%f"
 LOCK_WAIT = 12 * 3600
 
 
 class MergeConflict(Exception):
-    pass
-
-
-def _s(v):
-    return v.decode() if isinstance(v, bytes) else v
-
-
-def read_manifest(repository, key):
-    data = key.decrypt(None, repository.get(MANIFEST_ID))
-    d, _ = key.unpack_and_verify_manifest(data)
-    return ManifestItem(internal_dict=d)
-
-
-def pack_manifest(key, archives, timestamp, config, item_keys, deterministic=False):
-    m = ManifestItem(version=1, archives=StableDict(archives), timestamp=timestamp, config=StableDict(config),
-                     item_keys=tuple(sorted({_s(k) for k in item_keys})))
-    d = m.as_dict()
-    salt = hashlib.sha512(msgpack.packb(d)).digest() if deterministic else None
-    return key.encrypt(key.pack_and_authenticate_metadata(d, salt=salt))
-
-
-def later_stamp(real_ts, wanted=None):
-    """Zeitstempel für ein neues Manifest: nie älter als das bisherige."""
-    nxt = (dt.datetime.strptime(real_ts, ISO) + dt.timedelta(microseconds=1)).strftime(ISO)
-    now = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None).strftime(ISO)
-    return max(nxt, now, wanted or "")
+    """Ein gepuffertes Archiv trägt einen Namen, den im Repo schon ein anderes Archiv hat."""
 
 
 def merge_into(repository, key, buf, metas, extra_objects=None, keep_renamed_originals=False):
@@ -62,7 +30,7 @@ def merge_into(repository, key, buf, metas, extra_objects=None, keep_renamed_ori
     Archive (``orphans``) braucht nur die laufende Sitzung; sie werden übersprungen,
     außer mit ``keep_renamed_originals`` (die Sitzung läuft noch und liest sie evtl.).
     """
-    real = read_manifest(repository, key)
+    real = manifest.read(repository, key)
     archives = dict(real.archives)
     keys = set(real.get("item_keys", ()))
     added = []
@@ -80,7 +48,7 @@ def merge_into(repository, key, buf, metas, extra_objects=None, keep_renamed_ori
             cur = archives.get(name.encode())
             if cur is not None and cur[b"id"] != aid:
                 raise MergeConflict(f"Archivname {name} ist im Repo schon vergeben.")
-            archives[name.encode()] = {b"id": aid, b"time": a["time"].encode()}
+            archives[name.encode()] = manifest.archive_entry(a)
             added.append(name)
         for name in u.data.get("removes", []):
             archives.pop(name.encode(), None)
@@ -90,7 +58,7 @@ def merge_into(repository, key, buf, metas, extra_objects=None, keep_renamed_ori
         if id not in repository:
             repository.put(id, data)
             copied += len(data)
-    repository.put(MANIFEST_ID, pack_manifest(key, archives, later_stamp(real.timestamp, stamp), real.config, keys))
+    repository.put(manifest.MANIFEST_ID, manifest.pack(key, archives, manifest.later_stamp(real.timestamp, stamp), real.config, keys))
     return added, copied
 
 

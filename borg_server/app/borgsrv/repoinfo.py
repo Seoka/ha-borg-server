@@ -14,11 +14,8 @@ from borg.helpers.manifest import Manifest
 from borg.item import ArchiveItem
 from borg.logger import setup_logging
 
-from .serve import ReadView
-
-
-def _s(v):
-    return v.decode() if isinstance(v, bytes) else v
+from .manifest import as_text
+from .readview import ReadView
 
 
 def _content_key(archive_item):
@@ -37,12 +34,12 @@ def archives(path):
                 meta, _, _ = key.unpack_and_verify_archive(key.decrypt(info.id, repo.get(info.id)))
                 a = ArchiveItem(internal_dict=meta)
                 e.update({
-                    "time_end": _s(a.get("time_end")),
+                    "time_end": as_text(a.get("time_end")),
                     "size": a.get("size"),
                     "csize": a.get("csize"),
                     "nfiles": a.get("nfiles"),
-                    "comment": _s(a.get("comment", "")),
-                    "hostname": _s(a.get("hostname", "")),
+                    "comment": as_text(a.get("comment", "")),
+                    "hostname": as_text(a.get("hostname", "")),
                     "content": _content_key(a),
                 })
             except Exception as ex:
