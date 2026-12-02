@@ -46,16 +46,36 @@ Repo per git lesen und schreiben, hat keinen API-Zugriff und kann keine
 Einstellungen ändern. Im develop-Ruleset ist er die einzige Ausnahme, in
 main gibt es keine.
 
-1. Schlüsselpaar erzeugen (lokal, ohne Passphrase):
-   `ssh-keygen -t ed25519 -N '' -C borg-server-sync -f sync_key`
-2. Settings → Deploy keys → **Add deploy key**: Titel `sync-develop`, Inhalt
-   von `sync_key.pub`, **Allow write access** anhaken.
-3. Settings → Secrets and variables → Actions → **New repository secret**:
-   Name `SYNC_DEPLOY_KEY`, Inhalt von `sync_key` (privater Schlüssel). Danach
-   beide Dateien lokal löschen.
-4. Settings → Rules → Rulesets → „Git-Flow: develop nur per PR“ →
+Das Schlüsselpaar `borg-server-sync-develop` ist schon erzeugt
+(Fingerabdruck `SHA256:BQEE4sLGbJfWtM0Fddv74sytaYy782/HMDCoaPSQkfc`). Der
+öffentliche Teil:
+
+```
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAOUioQHHJ+0FWiZCNotAhg1TijBzt393KtNKeFIU4H+ borg-server-sync-develop
+```
+
+1. Settings → Deploy keys → **Add deploy key**: Titel `sync-develop`, Inhalt
+   wie oben, **Allow write access** anhaken.
+2. Settings → Secrets and variables → Actions → **New repository secret**:
+   Name `SYNC_DEPLOY_KEY`, Inhalt der privaten Schlüsseldatei. Danach die
+   private Datei löschen; sie wird nirgends sonst gebraucht.
+3. Settings → Rules → Rulesets → „Git-Flow: develop nur per PR“ →
    Bypass list → **Add bypass** → **Deploy keys** (Modus „Always“). Beim
    Neu-Import von `03-develop.json` ist das schon eingetragen.
+
+Neuer Schlüssel (z. B. wenn er verloren ging):
+`ssh-keygen -t ed25519 -N '' -C borg-server-sync-develop -f sync_key`, dann
+Schritte 1 und 2 wiederholen und den alten Deploy-Key löschen.
+
+**Grenze:** Eine Ruleset-Ausnahme lässt sich nicht auf „nur main mergen“
+einschränken. Wer den privaten Schlüssel hat, könnte beliebige Commits nach
+develop pushen (nach main nicht). Deshalb liegt er nur im Actions-Secret,
+nur `sync-develop.yaml` benutzt ihn, und `develop-guard.yaml` prüft jeden
+Push auf develop: erlaubt sind nur Merge-Commits gemergter PRs und reine
+Merges von main (zweiter Elternteil steht in main, Inhalt genau gleich dem,
+was `git merge-tree` erzeugt). Alles andere, auch ein erzwungener Push,
+lässt den Lauf rot werden und legt ein Issue an. Dann den Deploy-Key
+entfernen und develop prüfen.
 
 Der Workflow greift erst, wenn `sync-develop.yaml` in main steht (GitHub
 startet `workflow_run` nur aus dem Standard-Branch), also ab dem nächsten
