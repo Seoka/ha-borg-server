@@ -14,7 +14,18 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import disks, downloads, haagent, naming, sshd, store, supervisor, transfer, util
+from . import (
+    disks,
+    downloads,
+    haagent,
+    identity,
+    naming,
+    sshd,
+    store,
+    supervisor,
+    transfer,
+    util,
+)
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
 WWW = os.environ.get("WWW_DIR", os.path.join(os.path.dirname(__file__), "..", "www"))
@@ -197,6 +208,7 @@ def route(app, method, path, body, query=None):
             "disk_value": app.disk_value,
             "maintenance_time": app.opts.get("maintenance_time") or "05:00",
             "ha_backups": {**(app.ha_status or {}), "receiving": haagent.receiving()},
+            "identity": identity.status(),
         }
 
     if parts == ["template-help"] and method == "GET":
@@ -242,7 +254,22 @@ def route(app, method, path, body, query=None):
         return v
 
     if parts == ["ha-agent"] and method == "GET":
-        return {"host": supervisor.self_info().get("hostname"), "port": haagent.PORT, "token": haagent.token()}
+        info = supervisor.self_info()
+        s = app.store.settings()
+        return {"host": info.get("hostname"), "port": haagent.PORT, "token": haagent.token(),
+                "lan": bool(s.get("ha_lan")), "lan_from": s.get("ha_lan_from") or "",
+                "lan_port": (info.get("network") or {}).get(f"{haagent.PORT}/tcp"),
+                "lan_hosts": supervisor.host_addresses()}
+
+    if parts == ["identity"] and method == "POST":
+        keep = body.get("keep")
+        if keep not in ("disk", "data"):
+            raise ApiError(400, "keep: disk oder data.")
+        try:
+            app.resolve_identity(keep)
+        except RuntimeError as e:
+            raise ApiError(409, str(e)) from e
+        return identity.status()
 
     if parts == ["refresh"] and method == "POST":
         app.refresh_status(force=True)
@@ -253,15 +280,18 @@ def route(app, method, path, body, query=None):
 
     if parts == ["settings"]:
         if method == "GET":
-            return {**app.store.settings(), "detected_hosts": supervisor.host_addresses()}
+            return {**store.public_settings(app.store.settings()), "detected_hosts": supervisor.host_addresses()}
         if method == "POST":
             old = app.template()
+            old_mqtt = store.mqtt_config(app.store.settings())
             s = app.store.set_settings(body)
             if s["archive_template"] != old:
                 app.apply_clients()
                 app.start_job("rename", "Archive umbenennen", lambda: app.rename_archives(old))
+            if store.mqtt_config(s) != old_mqtt:
+                app.restart_mqtt()
             transfer.wake()     # geänderte Puffergröße bald anwenden
-            return s
+            return store.public_settings(s)
 
     if parts and parts[0] == "clients":
         if len(parts) == 1 and method == "POST":

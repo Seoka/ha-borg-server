@@ -200,6 +200,29 @@ cat ~/.ssh/borg_ha.pub</pre>
         <small id="buffer-info"></small>
       </label>
 
+      <h2>Home Assistant auf einem anderen Host</h2>
+      <p class="muted">Läuft die App auf einem eigenen Gerät (z. B. Raspberry Pi), kann ein anderes Home Assistant hier seine Backups ablegen.
+        Dazu in der App-Konfiguration unter „Netzwerk“ einen Port für 8775 eintragen und dort die Integration „Borg Server“
+        von Hand mit Adresse, Port und Token einrichten (Übersicht → Home Assistant → Von Hand einrichten).
+        Die Verbindung ist HTTP ohne Verschlüsselung, geschützt nur durch das Token: nur im eigenen Netz oder über VPN nutzen.</p>
+      <div class="grid">
+        <label class="check"><input type="checkbox" name="ha_lan"><span>Backups aus dem LAN annehmen</span></label>
+        <label>Nur von (optional)
+          <input name="ha_lan_from" placeholder="z. B. 192.168.178.97 oder 192.168.178.0/24">
+        </label>
+      </div>
+
+      <h2>MQTT-Broker</h2>
+      <p class="muted">Leer lassen: der Broker des Home Assistant auf diesem Host. Mit eigenem Broker erscheinen die Sensoren
+        in dem Home Assistant, das diesen Broker nutzt (z. B. das Haupt-System, wenn die App auf einem Pi läuft).</p>
+      <div class="grid">
+        <label>Broker (Hostname oder IP)<input name="mqtt_host" placeholder="vom Supervisor"></label>
+        <label>Port<input name="mqtt_port" type="number" min="1" max="65535" step="1"></label>
+        <label>Benutzer<input name="mqtt_user" autocomplete="off"></label>
+        <label>Passwort<input name="mqtt_password" type="password" autocomplete="new-password"><small id="mqtt-pw-info"></small></label>
+        <label class="check"><input type="checkbox" name="mqtt_tls"><span>TLS</span></label>
+      </div>
+
       <h2>Prüfung des Repos</h2>
       <div class="grid">
         <label>Prüftag

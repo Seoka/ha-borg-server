@@ -2,6 +2,28 @@
 
 ## Unveröffentlicht
 
+Für 0.5.7 (Platte umsteckbar, z. B. an einen Raspberry Pi):
+
+- **Identität der App auf der Platte**: SSH-Host-Keys, Clients,
+  Einstellungen und das Token des HA-Speicherorts liegen zusätzlich unter
+  `/backup-disk/.borgsrv/identity` (nur root). Eine neue Installation
+  übernimmt sie beim Start; zurück am alten Host gewinnt der neuere Stand.
+  Wurden beide Seiten geändert, fragt die Übersicht, welche gilt.
+- Beim Start wird die Platte zuerst eingehängt, dann werden Host-Keys
+  geprüft (vorher entstanden an einem neuen Host immer neue Keys).
+- **HA-Speicherort im LAN**: Einstellung „Backups aus dem LAN annehmen“
+  (optional nur aus bestimmten Netzen) und Port 8775 in der
+  App-Konfiguration (Standard aus). So kann ein Home Assistant auf einem
+  anderen Host seine Backups hier ablegen.
+- **Eigener MQTT-Broker** einstellbar (Host, Port, Benutzer, Passwort, TLS),
+  damit die Sensoren im Haupt-Home-Assistant bleiben, wenn die App auf einem
+  anderen Gerät läuft. Das Passwort verlässt die App nicht.
+- Fehlt die gewählte Platte, sagt die Meldung, dass sie an einem neuen
+  Host in der App-Konfiguration gewählt werden muss.
+- CI baut das Image zusätzlich für arm64 (aarch64) und lässt dort die
+  Unit-Tests laufen.
+- Doku: Abschnitt „Umzug an einen anderen Host“.
+
 - Git-Flow fürs Repo: importierbare GitHub-Rulesets in `.github/rulesets/`
   (erlaubte Branchnamen; main und develop nur per PR mit grüner CI) und die
   Prüfung `.github/workflows/gitflow.yaml` (Quell-/Zielbranch, Abzweig von
