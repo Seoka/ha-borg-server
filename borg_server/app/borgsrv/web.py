@@ -11,6 +11,7 @@ import os
 import re
 import shutil
 import threading
+from collections import namedtuple
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -77,7 +78,7 @@ def setup_info(app, c):
 def archive_list(app):
     """Alle Archive, neueste zuerst, mit Client und (bei HA) dem Backup-Namen."""
     out = []
-    for a in reversed(app.repos.items):
+    for a in reversed(app.archive_status.items):
         e = {k: a.get(k) for k in ("name", "client", "time", "time_end", "size", "nfiles", "checkpoint", "hostname")}
         info = hatar.decode_comment(a.get("comment")) if a.get("client") == haagent.CLIENT else None
         if info:
@@ -192,152 +193,222 @@ class Handler(BaseHTTPRequestHandler):
         self._dispatch("DELETE")
 
 
+Request = namedtuple("Request", "body query params")
+
+
+def _state(app, request):
+    return {
+        "version": os.environ.get("APP_VERSION", "dev"),
+        "server": app.server_state(),
+        "repos": app.archive_status.status(),
+        "clients": [store.public_view(c) for c in app.store.clients()],
+        "jobs": [j.view() for j in sorted(app.jobs.all(), key=lambda j: j.started, reverse=True)][:10],
+        "host_key": sshd.host_key_fingerprint(),
+        "port": supervisor.ssh_port(),
+        "disk_value": app.disk_value,
+        "maintenance_time": app.opts.get("maintenance_time") or "05:00",
+        "ha_backups": {**(app.ha_status or {}), "receiving": haagent.receiving()},
+        "identity": identity.status(),
+    }
+
+
+def _template_help(app, request):
+    return naming.help_table()
+
+
+def _template_preview(app, request):
+    try:
+        return {"example": naming.preview(request.query.get("t", [""])[0]), "error": None}
+    except naming.TemplateError as e:
+        return {"example": None, "error": str(e)}
+
+
+def _archives(app, request):
+    app.archive_status.refresh()
+    return {"archives": archive_list(app), "clients": [c["name"] for c in app.store.clients()] + [haagent.CLIENT],
+            "space": app.usage_summary(full=True)}
+
+
+def _delete_archives(app, request):
+    names = request.body.get("names")
+    if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+        raise ApiError(400, "Keine Archive gewählt.")
+    existing = {a["name"] for a in app.archive_status.items}
+    unknown = [n for n in names if n not in existing]
+    if unknown:
+        raise ApiError(400, f"Nicht (mehr) im Repo: {', '.join(unknown[:5])}")
+    if app.jobs.is_running("delete"):
+        raise ApiError(409, "Es wird gerade schon gelöscht.")
+    compact = bool(request.body.get("compact"))
+    job = app.jobs.start("delete", f"{len(names)} Archiv(e) löschen", lambda: app.delete_archives(names, compact=compact))
+    return job.view()
+
+
+def _start_download(app, request):
+    body = request.body
+    try:
+        return downloads.start(str(body.get("archive") or ""), str(body.get("format") or ""),
+                               str(body.get("password") or ""), app.archive_status.items)
+    except downloads.DownloadError as e:
+        raise ApiError(400, str(e)) from e
+
+
+def _download_status(app, request):
+    view = downloads.view(request.params[0])
+    if not view:
+        raise ApiError(404, "Download nicht (mehr) vorhanden.")
+    return view
+
+
+def _ha_agent(app, request):
+    info = supervisor.self_info()
+    settings = app.store.settings()
+    return {"host": info.get("hostname"), "port": haapi.PORT, "token": haapi.token(),
+            "lan": bool(settings.get("ha_lan")), "lan_from": settings.get("ha_lan_from") or "",
+            "lan_port": (info.get("network") or {}).get(f"{haapi.PORT}/tcp"),
+            "lan_hosts": supervisor.host_addresses()}
+
+
+def _resolve_identity(app, request):
+    keep = request.body.get("keep")
+    if keep not in ("disk", "data"):
+        raise ApiError(400, "keep: disk oder data.")
+    try:
+        app.resolve_identity(keep)
+    except RuntimeError as e:
+        raise ApiError(409, str(e)) from e
+    return identity.status()
+
+
+def _refresh(app, request):
+    app.refresh_status(force=True)
+    return {"ok": True}
+
+
+def _disks(app, request):
+    return {"disks": disks.overview(app.disk_value), "selected": app.disk_value, "mounted": util.is_mounted()}
+
+
+def _settings(app, request):
+    return {**store.public_settings(app.store.settings()), "detected_hosts": supervisor.host_addresses()}
+
+
+def _save_settings(app, request):
+    old_template = app.template()
+    old_mqtt = store.mqtt_config(app.store.settings())
+    settings = app.store.set_settings(request.body)
+    if settings["archive_template"] != old_template:
+        app.apply_clients()
+        app.jobs.start("rename", "Archive umbenennen", lambda: app.rename_archives(old_template))
+    if store.mqtt_config(settings) != old_mqtt:
+        app.restart_mqtt()
+    transfer.wake()
+    return store.public_settings(settings)
+
+
+def _after_client_change(app):
+    app.apply_clients()
+    app.refresh_status()
+
+
+def _create_client(app, request):
+    client = app.store.upsert(request.body)
+    _after_client_change(app)
+    util.log.info(f"Client '{client['name']}' angelegt ({store.fingerprint(client['public_key'])}).")
+    return _client_view(app, client)
+
+
+def _existing_client(app, name):
+    client = app.store.get(name)
+    if not client:
+        raise ApiError(404, "Client nicht gefunden.")
+    return client
+
+
+def _get_client(app, request):
+    return _client_view(app, _existing_client(app, request.params[0]))
+
+
+def _update_client(app, request):
+    name = request.params[0]
+    _existing_client(app, name)
+    client = app.store.upsert({**request.body, "name": name}, original_name=name)
+    _after_client_change(app)
+    util.log.info(f"Client '{client['name']}' geändert.")
+    return _client_view(app, client)
+
+
+def _delete_client(app, request):
+    name = request.params[0]
+    _existing_client(app, name)
+    app.store.delete(name)
+    _after_client_change(app)
+    util.log.info(f"Zugang für Client '{name}' entfernt (seine Archive bleiben im Repo).")
+    return {"ok": True}
+
+
+def _run(app, request):
+    action = request.body.get("action")
+    names = [request.body["name"]] if request.body.get("name") else None
+    if names and not app.store.get(names[0]):
+        raise ApiError(404, "Client nicht gefunden.")
+    suffix = f" {names[0]}" if names else ""
+    if action == "maintenance":
+        job = app.jobs.start("maintenance", "Wartung" + suffix, lambda: app.maintenance(names))
+    elif action == "check":
+        job = app.jobs.start("maintenance", "Prüfung" + suffix, lambda: app.maintenance(names, only_check=True))
+    else:
+        raise ApiError(400, "Unbekannte Aktion.")
+    return job.view()
+
+
+def _start_format(app, request):
+    return _format(app, request.body)
+
+
+ANY = "*"
+ROUTES = (
+    ("GET", ("state",), _state),
+    ("GET", ("template-help",), _template_help),
+    ("GET", ("template-preview",), _template_preview),
+    ("GET", ("archives",), _archives),
+    ("POST", ("archives", "delete"), _delete_archives),
+    ("POST", ("downloads",), _start_download),
+    ("GET", ("downloads", ANY), _download_status),
+    ("GET", ("ha-agent",), _ha_agent),
+    ("POST", ("identity",), _resolve_identity),
+    ("POST", ("refresh",), _refresh),
+    ("GET", ("disks",), _disks),
+    ("GET", ("settings",), _settings),
+    ("POST", ("settings",), _save_settings),
+    ("POST", ("clients",), _create_client),
+    ("GET", ("clients", ANY), _get_client),
+    ("POST", ("clients", ANY), _update_client),
+    ("DELETE", ("clients", ANY), _delete_client),
+    ("POST", ("run",), _run),
+    ("POST", ("format",), _start_format),
+)
+
+
+def _match(pattern, parts):
+    if len(pattern) != len(parts):
+        return None
+    params = []
+    for expected, actual in zip(pattern, parts, strict=True):
+        if expected == ANY:
+            params.append(actual)
+        elif expected != actual:
+            return None
+    return params
+
+
 def route(app, method, path, body, query=None):
-    query = query or {}
+    """API-Aufruf ausführen (Pfad ohne ``/api``); liefert die Antwort als JSON-fähiges Objekt."""
     parts = [unquote(p) for p in path.strip("/").split("/") if p]
-
-    if parts == ["state"] and method == "GET":
-        clients = app.store.clients()
-        return {
-            "version": os.environ.get("APP_VERSION", "dev"),
-            "server": app.server_state(),
-            "repos": app.repos.status(),
-            "clients": [store.public_view(c) for c in clients],
-            "jobs": [j.view() for j in sorted(app.jobs.values(), key=lambda j: j.started, reverse=True)][:10],
-            "host_key": sshd.host_key_fingerprint(),
-            "port": supervisor.ssh_port(),
-            "disk_value": app.disk_value,
-            "maintenance_time": app.opts.get("maintenance_time") or "05:00",
-            "ha_backups": {**(app.ha_status or {}), "receiving": haagent.receiving()},
-            "identity": identity.status(),
-        }
-
-    if parts == ["template-help"] and method == "GET":
-        return naming.help_table()
-
-    if parts == ["template-preview"] and method == "GET":
-        try:
-            return {"example": naming.preview(query.get("t", [""])[0]), "error": None}
-        except naming.TemplateError as e:
-            return {"example": None, "error": str(e)}
-
-    if parts == ["archives"] and method == "GET":
-        app.repos.refresh()
-        return {"archives": archive_list(app), "clients": [c["name"] for c in app.store.clients()]
-                + [haagent.CLIENT], "space": app.usage_summary(full=True)}
-
-    if parts == ["archives", "delete"] and method == "POST":
-        names = body.get("names")
-        if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
-            raise ApiError(400, "Keine Archive gewählt.")
-        have = {a["name"] for a in app.repos.items}
-        unknown = [n for n in names if n not in have]
-        if unknown:
-            raise ApiError(400, f"Nicht (mehr) im Repo: {', '.join(unknown[:5])}")
-        if any(j.kind == "delete" and j.state == "läuft" for j in app.jobs.values()):
-            raise ApiError(409, "Es wird gerade schon gelöscht.")
-        n = len(names)
-        job = app.start_job("delete", f"{n} Archiv(e) löschen",
-                            lambda: app.delete_archives(names, compact=bool(body.get("compact"))))
-        return job.view()
-
-    if parts == ["downloads"] and method == "POST":
-        try:
-            return downloads.start(str(body.get("archive") or ""), str(body.get("format") or ""),
-                                   str(body.get("password") or ""), app.repos.items)
-        except downloads.DownloadError as e:
-            raise ApiError(400, str(e)) from e
-
-    if len(parts) == 2 and parts[0] == "downloads" and method == "GET":
-        v = downloads.view(parts[1])
-        if not v:
-            raise ApiError(404, "Download nicht (mehr) vorhanden.")
-        return v
-
-    if parts == ["ha-agent"] and method == "GET":
-        info = supervisor.self_info()
-        s = app.store.settings()
-        return {"host": info.get("hostname"), "port": haapi.PORT, "token": haapi.token(),
-                "lan": bool(s.get("ha_lan")), "lan_from": s.get("ha_lan_from") or "",
-                "lan_port": (info.get("network") or {}).get(f"{haapi.PORT}/tcp"),
-                "lan_hosts": supervisor.host_addresses()}
-
-    if parts == ["identity"] and method == "POST":
-        keep = body.get("keep")
-        if keep not in ("disk", "data"):
-            raise ApiError(400, "keep: disk oder data.")
-        try:
-            app.resolve_identity(keep)
-        except RuntimeError as e:
-            raise ApiError(409, str(e)) from e
-        return identity.status()
-
-    if parts == ["refresh"] and method == "POST":
-        app.refresh_status(force=True)
-        return {"ok": True}
-
-    if parts == ["disks"] and method == "GET":
-        return {"disks": disks.overview(app.disk_value), "selected": app.disk_value, "mounted": util.is_mounted()}
-
-    if parts == ["settings"]:
-        if method == "GET":
-            return {**store.public_settings(app.store.settings()), "detected_hosts": supervisor.host_addresses()}
-        if method == "POST":
-            old = app.template()
-            old_mqtt = store.mqtt_config(app.store.settings())
-            s = app.store.set_settings(body)
-            if s["archive_template"] != old:
-                app.apply_clients()
-                app.start_job("rename", "Archive umbenennen", lambda: app.rename_archives(old))
-            if store.mqtt_config(s) != old_mqtt:
-                app.restart_mqtt()
-            transfer.wake()
-            return store.public_settings(s)
-
-    if parts and parts[0] == "clients":
-        if len(parts) == 1 and method == "POST":
-            c = app.store.upsert(body)
-            app.apply_clients()
-            app.refresh_status()
-            util.log.info(f"Client '{c['name']}' angelegt ({store.fingerprint(c['public_key'])}).")
-            return _client_view(app, c)
-        if len(parts) == 2:
-            c = app.store.get(parts[1])
-            if not c:
-                raise ApiError(404, "Client nicht gefunden.")
-            if method == "GET":
-                return _client_view(app, c)
-            if method == "POST":
-                c = app.store.upsert({**body, "name": parts[1]}, original_name=parts[1])
-                app.apply_clients()
-                app.refresh_status()
-                util.log.info(f"Client '{c['name']}' geändert.")
-                return _client_view(app, c)
-            if method == "DELETE":
-                app.store.delete(parts[1])
-                app.apply_clients()
-                app.refresh_status()
-                util.log.info(f"Zugang für Client '{parts[1]}' entfernt (seine Archive bleiben im Repo).")
-                return {"ok": True}
-
-    if parts == ["run"] and method == "POST":
-        action = body.get("action")
-        names = [body["name"]] if body.get("name") else None
-        if names and not app.store.get(names[0]):
-            raise ApiError(404, "Client nicht gefunden.")
-        if action == "maintenance":
-            job = app.start_job("maintenance", "Wartung" + (f" {names[0]}" if names else ""),
-                                lambda: app.maintenance(names))
-        elif action == "check":
-            job = app.start_job("maintenance", "Prüfung" + (f" {names[0]}" if names else ""),
-                                lambda: app.maintenance(names, only_check=True))
-        else:
-            raise ApiError(400, "Unbekannte Aktion.")
-        return job.view()
-
-    if parts == ["format"] and method == "POST":
-        return _format(app, body)
-
+    for route_method, pattern, handler in ROUTES:
+        params = _match(pattern, parts) if route_method == method else None
+        if params is not None:
+            return handler(app, Request(body, query or {}, params))
     raise ApiError(404, "Unbekannter Aufruf.")
 
 
@@ -355,7 +426,7 @@ def _format(app, body):
     if not re.match(r"^[A-Za-z0-9_-]{1,12}$", label):
         raise ApiError(400, "Label: bis 12 Zeichen, a–z, 0–9, - und _.")
     unchecked = bool(body.get("unchecked"))
-    job = app.start_job("format", f"Formatieren {name} ({fs})", lambda: app.format(unchecked, fs, label) or "formatiert")
+    job = app.jobs.start("format", f"Formatieren {name} ({fs})", lambda: app.format(unchecked, fs, label) or "formatiert")
     return job.view()
 
 

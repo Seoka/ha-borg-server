@@ -394,7 +394,7 @@ class Usage:
         return sum(cs for m, cs in snap["groups"] if set(m) <= full)
 
 
-usage = Usage()
+tracker = Usage()
 
 
 if __name__ == "__main__":

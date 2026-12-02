@@ -31,7 +31,7 @@ RUN apk upgrade --no-cache \
     && sed -i -E 's/^borg:!*:/borg:*:/' /etc/shadow \
     && mkdir -p /etc/ssh/authorized_keys /etc/borgsrv /backup-disk \
     && rm -f /etc/ssh/ssh_host_* \
-    # serve.py, merge.py und usage.py nutzen borg-Interna: nur die geprüfte Reihe 1.4 zulassen
+    # serve.py, readview.py, manifest.py, merge.py und usage.py nutzen borg-Interna: nur die geprüfte Reihe 1.4 zulassen
     && python3 -c "import borg, sys; sys.exit(0 if borg.__version__.startswith('1.4.') else 'borg ' + borg.__version__ + ' ist nicht getestet')"
 
 COPY requirements.txt /tmp/requirements.txt
