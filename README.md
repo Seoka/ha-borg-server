@@ -52,7 +52,8 @@ Adressen stehen nur in der App-Konfiguration in Home Assistant.
 ## Lizenz
 
 Borg Server (App und Integration) steht unter der
-[GNU GPL, Version 3 oder später](LICENSE) (`GPL-3.0-or-later`). Fremdcode und
+[GNU GPL, Version 3 oder später](LICENSE) (`GPL-3.0-or-later`),
+Copyright (C) 2026 Martin Alexander Seuser. Fremdcode und
 seine Lizenzen: [THIRD_PARTY_NOTICES.md](borg_server/THIRD_PARTY_NOTICES.md).
 
 ### Fertige Images weitergeben

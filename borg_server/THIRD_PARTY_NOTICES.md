@@ -2,7 +2,7 @@
 
 Borg Server (App und Integration) steht unter der **GNU General Public
 License, Version 3 oder später** (`GPL-3.0-or-later`), siehe `LICENSE`.
-Copyright (C) 2026 Seoka (https://github.com/Seoka/ha-borg-server).
+Copyright (C) 2026 Martin Alexander Seuser (https://github.com/Seoka/ha-borg-server).
 
 Die App bringt fremde Software mit, die unter ihren eigenen Lizenzen steht.
 Diese Lizenzen gelten für die jeweilige Software unverändert weiter.
