@@ -21,9 +21,12 @@ def _s(v):
     return v.decode() if isinstance(v, bytes) else v
 
 
+def _content_key(archive_item):
+    return hashlib.sha256(b"".join(archive_item.get("items", []))).hexdigest()
+
+
 def archives(path):
-    # ReadView statt Repository(lock=False): borg würde sonst bei einem gerade laufenden Commit
-    # eines anderen den Index neu schreiben und dessen unfertige Segmente löschen.
+    """Alle Archive mit Metadaten aus dem zuletzt committeten Stand, gelesen über die ReadView."""
     with ReadView(path, create=False, lock=False) as repo:
         repo.load()
         manifest, key = Manifest.load(repo, (Manifest.Operation.READ,))
@@ -40,16 +43,16 @@ def archives(path):
                     "nfiles": a.get("nfiles"),
                     "comment": _s(a.get("comment", "")),
                     "hostname": _s(a.get("hostname", "")),
-                    # Inhalt (Liste der Metadaten-Chunks): bleibt beim Umbenennen gleich, die Archiv-ID nicht
-                    "content": hashlib.sha256(b"".join(a.get("items", []))).hexdigest(),
+                    "content": _content_key(a),
                 })
-            except Exception as ex:  # noqa: BLE001 - ein kaputtes Archiv nicht die Liste verderben lassen
+            except Exception as ex:
                 e["error"] = str(ex)
             out.append(e)
         return {"archives": out, "manifest_timestamp": manifest.timestamp}
 
 
 def main():
+    """Einstieg als borg: Archivliste als JSON auf stdout."""
     setup_logging(level="warning")
     json.dump(archives(sys.argv[1]), sys.stdout)
     return 0

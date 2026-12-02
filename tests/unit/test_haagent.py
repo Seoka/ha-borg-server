@@ -79,7 +79,7 @@ def members(blob):
 
 @pytest.fixture
 def agent(borg_repo, monkeypatch):
-    monkeypatch.setattr(transfer, "ENV_SIZE", 32 * MiB)
+    monkeypatch.setattr(transfer, "TEST_SIZE", 32 * MiB)
     monkeypatch.setattr(transfer, "EXTENT", 4 * MiB)
     transfer.prepare()
     changes = []
@@ -133,7 +133,7 @@ def test_full_cycle(agent):
     assert st == 200 and [b["backup_id"] for b in body["backups"]] == ["abc123"]
     st, got = call(port, "GET", "/api/ha/backups/abc123/download")      # noch im Puffer: unverändert
     assert st == 200 and got == blob
-    assert haagent._process({}) is True
+    assert haagent._process_queue({}) is True
     items = repo.archives(force=True, template=naming.DEFAULT_TEMPLATE, clients=["seoka"])
     (a,) = items
     assert a["client"] == "homeassistant" and a["name"].startswith("homeassistant-2026-11-30-03-00")
@@ -151,11 +151,11 @@ def test_full_cycle(agent):
     # erneut hochladen ersetzt die alte Fassung
     assert upload(port, "abc123", blob, chunked=True)[0] == 200
     assert haagent._deletions() == [a["name"]]
-    haagent._process({})
+    haagent._process_queue({})
     assert len(repo.archives(force=True)) == 1
     assert call(port, "DELETE", "/api/ha/backups/abc123") == (200, {"ok": True})
     assert call(port, "GET", "/api/ha/backups")[1] == {"backups": []}
-    haagent._process({})
+    haagent._process_queue({})
     assert repo.archives(force=True) == []
     assert changes
 
@@ -164,7 +164,7 @@ def test_encrypted_backup_is_kept_raw(agent):
     port, _ = agent
     blob, _ = make_ha_backup("enc1", encrypted=True)
     assert upload(port, "enc1", blob)[0] == 200
-    haagent._process({})
+    haagent._process_queue({})
     (a,) = repo.archives(force=True, template=naming.DEFAULT_TEMPLATE)
     kinds = {e["name"]: e.get("path") for e in haagent.decode_comment(a["comment"])["layout"]}
     assert kinds["homeassistant.tar.gz"] == "_raw/homeassistant.tar.gz"
@@ -234,12 +234,12 @@ def test_legacy_spool_and_failures(agent, monkeypatch):
         haagent._Source("fehlt")
     failed = {}
     monkeypatch.setattr(haagent, "_import", lambda bid: 1 / 0)
-    haagent._process(failed)
+    haagent._process_queue(failed)
     assert "old1" in failed
-    haagent._process(failed)               # noch gesperrt: nicht erneut
+    haagent._process_queue(failed)               # noch gesperrt: nicht erneut
     monkeypatch.undo()
     monkeypatch.setattr(util, "is_mounted", lambda: True)
-    haagent._process({})
+    haagent._process_queue({})
     assert not os.path.exists(haagent._spool("old1", "tar"))
     assert len(repo.archives(force=True)) == 1
     haagent.delete_backup("old1")
@@ -254,28 +254,28 @@ def test_import_failure_cleans_up(agent, monkeypatch):
     port, _ = agent
     upload(port, "bad1", b"kein tar" * 1000)
     failed = {}
-    haagent._process(failed)
+    haagent._process_queue(failed)
     assert "bad1" in failed and repo.archives(force=True) == []
     blob, _ = make_ha_backup("bad2")
     upload(port, "bad2", blob)
     monkeypatch.setattr(haagent, "flatten", lambda *a: 1 / 0)     # Abbruch mitten im Übernehmen
-    haagent._process(failed)
+    haagent._process_queue(failed)
     assert "bad2" in failed and repo.archives(force=True) == []
 
 
-def test_wait_for_clients(agent, monkeypatch):
+def test_wait_while_client_writes_directly(agent, monkeypatch):
     states = iter([True, True, False])
-    monkeypatch.setattr(haagent, "_clients_writing", lambda: next(states))
+    monkeypatch.setattr(haagent.repo, "direct_writer_active", lambda: next(states))
     monkeypatch.setattr(haagent.time, "sleep", lambda s: None)
     haagent._busy["importing"] = {"waiting": False}
-    haagent._wait_for_clients()
+    haagent._wait_while_client_writes_directly()
     assert haagent._busy["importing"]["waiting"] is False and haagent._busy["importing"]["since"]
     haagent._busy["importing"] = None
     util.write_json(os.path.join(repo.SESSIONS, "c.1.json"), {"client": "c", "pid": os.getpid(), "state": "sichert",
                                                               "mode": "direkt"})
     monkeypatch.undo()
     monkeypatch.setattr(util, "is_mounted", lambda: True)
-    assert haagent._clients_writing() is True
+    assert repo.direct_writer_active() is True
 
 
 def test_status_and_announce(agent, monkeypatch):

@@ -28,7 +28,7 @@ def test_ensure_and_resize(tmp_path, buf):
     assert buffer.Buffer.from_config({"buffer": {"work": str(tmp_path / "neu"), "size": 2 * MiB, "extent": MiB}}).size == 2 * MiB
     assert buf.config() == {"work": str(tmp_path), "size": 4 * MiB, "extent": MiB}
     buf.alloc("x")
-    with pytest.raises(buffer.BufferError_, match="nicht leer"):
+    with pytest.raises(buffer.BufferStorageError, match="nicht leer"):
         buffer.Buffer(str(tmp_path), size=2 * MiB, extent=MiB).ensure()
     buf.free("x")
     small = buffer.Buffer(str(tmp_path), size=2 * MiB, extent=MiB)
@@ -46,7 +46,7 @@ def test_alloc_free_usage(buf):
 
 
 def test_pread_short(buf):
-    with pytest.raises(buffer.BufferError_):
+    with pytest.raises(buffer.BufferStorageError):
         buf.pread(3, MiB - 10, 100 + 10 * MiB)
 
 
@@ -67,7 +67,7 @@ def test_object_unit_commit_rollback_reload(buf):
     u.delete(b"a" * 32)
     u.commit()
     again = buffer.ObjectUnit(buf, "c1-1")
-    assert set(again.index) == {b"b" * 32}
+    assert set(again.committed) == {b"b" * 32}
     assert again.data["orphans"] == ["01"] and again.data["item_keys"] == ["k"]
     assert again.meta["archives"] == ["c1-x"] and again.meta["commits"] == 2
     assert buffer.committed_units(buf, "c1")[0]["uid"] == "c1-1"
@@ -86,7 +86,7 @@ def test_object_unit_without_commit_is_dropped(buf):
 
 def test_object_unit_full_and_too_big(buf):
     u = buffer.ObjectUnit(buf, "u", client="c", create=True)
-    with pytest.raises(buffer.BufferError_, match="größer"):
+    with pytest.raises(buffer.BufferStorageError, match="größer"):
         u.put(b"x" * 32, b"0" * (2 * MiB))
     for i in range(4):
         u.put(bytes([i]) * 32, b"0" * (MiB - 64))
@@ -97,9 +97,9 @@ def test_object_unit_full_and_too_big(buf):
 def test_corrupt_record(buf):
     u = buffer.ObjectUnit(buf, "u", client="c", create=True)
     u.put(b"x" * 32, b"inhalt")
-    e, off, n = u.pending[b"x" * 32]
-    buf.pwrite(e, off + buffer.REC.size, b"X")
-    with pytest.raises(buffer.BufferError_, match="beschädigt"):
+    e, off, n = u.uncommitted[b"x" * 32]
+    buf.pwrite(e, off + buffer.RECORD_HEADER.size, b"X")
+    with pytest.raises(buffer.BufferStorageError, match="beschädigt"):
         u.get(b"x" * 32)
 
 

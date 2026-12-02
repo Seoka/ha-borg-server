@@ -36,7 +36,7 @@ def app(borg_repo, monkeypatch, tmp_path):
     monkeypatch.setattr(main.sshd, "ED25519", str(key_dir / "ed"))
     monkeypatch.setattr(main.sshd, "RSA", str(key_dir / "rsa"))
     main.sshd.ensure_host_keys()
-    monkeypatch.setattr(transfer, "ENV_SIZE", 32 * MiB)
+    monkeypatch.setattr(transfer, "TEST_SIZE", 32 * MiB)
     monkeypatch.setattr(transfer, "EXTENT", 4 * MiB)
     a = main.App()
     assert a.mount()
@@ -163,10 +163,10 @@ def test_archives_delete_download(app, ssh_key):
 
 def test_download_build_errors(app, monkeypatch):
     it = {"token": "t" * 24, "fmt": "7z", "filename": "x.7z", "state": "läuft"}
-    monkeypatch.setattr(downloads, "_free", lambda: 0)
+    monkeypatch.setattr(downloads.util, "free_bytes", lambda: 0)
     downloads._build(it, {"name": "x", "size": 10}, "")
     assert it["state"] == "fehler" and "Platz" in it["message"]
-    monkeypatch.setattr(downloads, "_free", lambda: 10**12)
+    monkeypatch.setattr(downloads.util, "free_bytes", lambda: 10**12)
     downloads._build(it, {"name": "gibtsnicht", "size": 10}, "pw")
     assert it["state"] == "fehler" and "Entpacken" in it["message"]
     with pytest.raises(downloads.DownloadError):
