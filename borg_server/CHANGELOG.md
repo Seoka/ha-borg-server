@@ -7,6 +7,12 @@
   Einstellungen, Namensschema), doppelte Logik zusammengeführt (Löschen in
   Paketen, „schreibt ein Client direkt?“, freier Platz, flock-Warten,
   Checkpoint-Erkennung). Docstrings nur noch an öffentlichen Funktionen.
+- **develop-Kanal**: Auf `develop` trägt die Version die Kennung `-develop`
+  (z. B. `0.5.8-develop`), die Oberfläche zeigt dann oben ein Banner
+  „DEVELOP“ mit der Version. Ein Release setzt die echte Nummer
+  (`tools/version.py set X.Y.Z`), der Rückweg main → develop setzt die
+  Kennung automatisch wieder. Test-Kanal in HA: Repository-URL
+  `https://github.com/Seoka/ha-borg-server#develop`.
 - README und Doku: Claude (Anthropic) als Entwickler genannt. Alle Commits
   laufen als „Seoka (Claude)“ (Historie umgeschrieben, Inhalte unverändert);
   PRs werden als Merge-Commit zusammengeführt, damit das in `git blame` bleibt.

@@ -33,7 +33,9 @@ jobs:
               case "$HEAD_REF" in
                 release/*|hotfix/*) ;;
                 *) echo "::error::Nach main nur aus release/* oder hotfix/* (nicht aus $HEAD_REF)."; exit 1 ;;
-              esac ;;
+              esac
+              # main ist der Stand auf dem Prod-HA: keine develop-Kennung in der Version
+              python3 tools/version.py check-release || { echo "::error::Release nach main mit develop-Version."; exit 1; } ;;
             develop)
               case "$HEAD_REF" in
                 feature/*|release/*|hotfix/*|claude/*|dependabot/*) ;;
