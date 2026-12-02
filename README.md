@@ -72,6 +72,22 @@ Home Assistant in Borg und stellt es daraus wieder her.
 In dieses Repo gehören keine Geheimnisse. Public-Keys, Passphrasen und
 Adressen stehen nur in der App-Konfiguration in Home Assistant.
 
+## Wer das gebaut hat
+
+Den Code dieses Repositorys (App, Integration, Tests, CI und Doku) hat
+**Claude** programmiert, die KI von **Anthropic** (zuletzt das Modell
+Claude Opus 5.5), in Sitzungen mit Claude Code. Martin Alexander Seuser hat
+die App in Auftrag gegeben, Anforderungen und Entscheidungen vorgegeben,
+auf seinem Home Assistant getestet und gibt jede Änderung frei; er ist
+Rechteinhaber (siehe [Lizenz](#lizenz)).
+
+Das ist auch in `git blame` zu sehen: Alle Commits tragen als Autor
+`Seoka (Claude) <noreply@anthropic.com>`. Am 02.12.2026 wurde dafür die
+ganze Historie umgeschrieben (nur Autorenangaben, Inhalte unverändert).
+Damit die Zuordnung erhalten bleibt, werden Pull Requests als Merge-Commit
+zusammengeführt, nicht per Squash oder Rebase; ein Squash schreibt alle
+Zeilen dem Account zu, der den PR zusammenführt.
+
 ## Lizenz
 
 Borg Server (App und Integration) steht unter der
