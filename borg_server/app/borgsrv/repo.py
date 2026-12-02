@@ -11,9 +11,10 @@ umgehen die Borg-Sperre und lesen den zuletzt committeten Stand; nur
 import glob
 import json
 import os
-import re
+import pwd
 import shutil
 import threading
+from contextlib import contextmanager
 
 from . import naming, util
 
@@ -22,7 +23,8 @@ WORK = os.path.join(util.MOUNT_POINT, ".borgsrv")
 SERVE_CONFIG = os.environ.get("BORGSRV_SERVE_CONFIG", "/etc/borgsrv/serve.json")
 SESSIONS = os.environ.get("BORGSRV_SESSIONS", "/run/borgsrv/sessions")
 LOCK_WAIT = "43200"
-CHECKPOINT = re.compile(naming.CHECKPOINT_RE + r"\Z")
+DELETE_BATCH = 50
+DIRECT_WRITING_STATES = ("verbunden", "sichert")
 
 write_lock = threading.Lock()
 
@@ -35,37 +37,33 @@ class _ReadGate:
         self.readers = 0
         self.compacting = False
 
+    @contextmanager
     def read(self):
-        gate = self
+        """Als Leser eintreten; wartet, solange compact läuft."""
+        with self.cond:
+            while self.compacting:
+                self.cond.wait()
+            self.readers += 1
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.readers -= 1
+                self.cond.notify_all()
 
-        class _Ctx:
-            def __enter__(self):
-                with gate.cond:
-                    while gate.compacting:
-                        gate.cond.wait()
-                    gate.readers += 1
-
-            def __exit__(self, *a):
-                with gate.cond:
-                    gate.readers -= 1
-                    gate.cond.notify_all()
-        return _Ctx()
-
+    @contextmanager
     def exclusive(self):
-        gate = self
-
-        class _Ctx:
-            def __enter__(self):
-                with gate.cond:
-                    while gate.compacting or gate.readers:
-                        gate.cond.wait()
-                    gate.compacting = True
-
-            def __exit__(self, *a):
-                with gate.cond:
-                    gate.compacting = False
-                    gate.cond.notify_all()
-        return _Ctx()
+        """Für compact eintreten; wartet, bis kein Leser mehr liest."""
+        with self.cond:
+            while self.compacting or self.readers:
+                self.cond.wait()
+            self.compacting = True
+        try:
+            yield
+        finally:
+            with self.cond:
+                self.compacting = False
+                self.cond.notify_all()
 
 
 gate = _ReadGate()
@@ -76,17 +74,23 @@ class RepoError(RuntimeError):
 
 
 def exists():
+    """Gibt es das gemeinsame Repo?"""
     return os.path.isfile(os.path.join(REPO, "config"))
 
 
-def borg_ids():
-    import pwd
+def available():
+    """Platte eingehängt und Repo vorhanden?"""
+    return util.is_mounted() and exists()
 
+
+def borg_ids():
+    """UID und GID des Benutzers borg."""
     p = pwd.getpwnam(util.BORG_USER)
     return p.pw_uid, p.pw_gid
 
 
 def workdir(*parts):
+    """Arbeitsordner der App auf der Platte (wird angelegt)."""
     path = os.path.join(WORK, *parts)
     os.makedirs(path, exist_ok=True)
     return path
@@ -107,9 +111,18 @@ def write(args, timeout=None):
     return util.borg([args[0], "--lock-wait", LOCK_WAIT, *args[1:]], timeout=timeout)
 
 
-# Serve-Konfiguration -----------------------------------------------------------
+def delete_archives(names):
+    """Archive in Paketen löschen (Aufrufer hält write_lock); liefert das erste fehlgeschlagene Ergebnis oder None."""
+    for i in range(0, len(names), DELETE_BATCH):
+        r = write(["delete", REPO, *names[i:i + DELETE_BATCH]], timeout=6 * 3600)
+        if r.returncode != 0:
+            return r
+    return None
+
+
 
 def write_serve_config(template, clients, buffer_cfg=None):
+    """Konfiguration für den Wächter (Repo, Schema, Clients, Puffer, Zeitzone) schreiben."""
     os.makedirs(os.path.dirname(SERVE_CONFIG), exist_ok=True)
     os.makedirs(SESSIONS, exist_ok=True)
     os.chown(SESSIONS, *borg_ids())
@@ -132,7 +145,6 @@ def _tz_name():
         return "UTC"
 
 
-# Anlegen und Übernahme -------------------------------------------------------
 
 def ensure(template, clients):
     """Gemeinsames Repo bereitstellen; alte Einzel-Repos (bis 0.4.6) übernehmen."""
@@ -221,9 +233,8 @@ def rename_all(template, old_template=None, clients=None, owner_of=None):
     return done
 
 
-# Laufende Verbindungen ------------------------------------------------------------
 
-_RANK = {"sichert": 3, "wartet": 2, "verbunden": 1}
+_STATE_PRIORITY = {"sichert": 3, "wartet": 2, "verbunden": 1}
 
 
 def sessions():
@@ -244,22 +255,23 @@ def sessions():
         except PermissionError:
             pass
         cur = out.get(d["client"])
-        if not cur or _RANK.get(d.get("state"), 0) > _RANK.get(cur.get("state"), 0):
+        if not cur or _STATE_PRIORITY.get(d.get("state"), 0) > _STATE_PRIORITY.get(cur.get("state"), 0):
             out[d["client"]] = {k: d.get(k) for k in ("state", "reason", "mode", "bytes", "since", "updated")}
     return out
 
 
-# Archivliste -------------------------------------------------------------------
+def direct_writer_active():
+    """Schreibt gerade ein Client direkt ins Repo (Puffer voll oder kein Puffer) und hält es damit?"""
+    return any(v.get("mode") == "direkt" and v.get("state") in DIRECT_WRITING_STATES for v in sessions().values())
+
+
 
 _cache = {}
 _cache_lock = threading.Lock()
 
 
 def stamp(path=REPO):
-    return _stamp(path)
-
-
-def _stamp(path):
+    """Kennzeichen des letzten Commits (jüngste Indexdatei) oder None."""
     idx = glob.glob(os.path.join(path, "index.*"))
     return max((os.path.getmtime(p), p) for p in idx) if idx else None
 
@@ -268,10 +280,10 @@ def archives(force=False, path=REPO, template=None, clients=None):
     """Alle Archive (ältestes zuerst) mit Client, Zeit, Größe; zwischengespeichert bis zum nächsten Commit."""
     if not os.path.isfile(os.path.join(path, "config")):
         return []
-    stamp = _stamp(path)
+    current = stamp(path)
     with _cache_lock:
         c = _cache.get(path)
-        if not force and c and c["stamp"] == stamp and c["template"] == template and c["clients"] == clients:
+        if not force and c and c["stamp"] == current and c["template"] == template and c["clients"] == clients:
             return c["items"]
     with gate.read():
         r = util.run(["su-exec", util.BORG_USER, "python3", "-m", "borgsrv.repoinfo", path],
@@ -281,18 +293,20 @@ def archives(force=False, path=REPO, template=None, clients=None):
     items = json.loads(r.stdout)["archives"]
     for a in items:
         a["client"] = naming.owner(template, a["name"], clients) if template else None
-        a["checkpoint"] = bool(CHECKPOINT.search(a["name"]))
+        a["checkpoint"] = naming.is_checkpoint(a["name"])
     with _cache_lock:
-        _cache[path] = {"stamp": stamp, "template": template, "clients": clients, "items": items}
+        _cache[path] = {"stamp": current, "template": template, "clients": clients, "items": items}
     return items
 
 
 def invalidate():
+    """Zwischengespeicherte Archivliste verwerfen."""
     with _cache_lock:
         _cache.clear()
 
 
 def total_size():
+    """Größe des Repo-Ordners in Bytes oder None."""
     r = util.run(["du", "-sb", REPO], timeout=900)
     try:
         return int(r.stdout.split()[0])

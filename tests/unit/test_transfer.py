@@ -9,18 +9,18 @@ MiB = 1024 * 1024
 
 def test_prepare_resize_and_limits(borg_repo, monkeypatch):
     monkeypatch.setattr(transfer, "EXTENT", 4 * MiB)
-    monkeypatch.setattr(transfer, "ENV_SIZE", 0)
+    monkeypatch.setattr(transfer, "TEST_SIZE", 0)
     transfer.configure(lambda: 1, lambda: resized.append(1))
     resized = []
     size, why = transfer.wanted()
     assert size == 2**30 or why                 # 1 GiB oder durch freien Platz begrenzt
-    monkeypatch.setattr(transfer, "ENV_SIZE", 16 * MiB)
+    monkeypatch.setattr(transfer, "TEST_SIZE", 16 * MiB)
     transfer.prepare()
     b = transfer.get()
     assert b.size == 16 * MiB and transfer.config()["size"] == 16 * MiB
     # neue Größe, Puffer nicht leer: erst später
     b.create_unit("u", {"type": "session", "client": "c", "commits": 1})
-    monkeypatch.setattr(transfer, "ENV_SIZE", 24 * MiB)
+    monkeypatch.setattr(transfer, "TEST_SIZE", 24 * MiB)
     transfer.prepare()
     transfer.maybe_resize()
     assert transfer.get().size == 16 * MiB
@@ -29,7 +29,7 @@ def test_prepare_resize_and_limits(borg_repo, monkeypatch):
     assert transfer.get().size == 24 * MiB and resized == [1]
     transfer.maybe_resize()                     # passt schon
     # zu wenig Platz
-    monkeypatch.setattr(transfer, "ENV_SIZE", 4 * MiB)
+    monkeypatch.setattr(transfer, "TEST_SIZE", 4 * MiB)
     transfer.prepare()
     monkeypatch.setattr(transfer.os, "statvfs", lambda p: (_ for _ in ()).throw(OSError()))
     assert transfer.wanted(0)[0] == 4 * MiB
@@ -37,7 +37,7 @@ def test_prepare_resize_and_limits(borg_repo, monkeypatch):
 
 def test_prepare_drops_incomplete_blobs_and_create_error(borg_repo, monkeypatch):
     monkeypatch.setattr(transfer, "EXTENT", 4 * MiB)
-    monkeypatch.setattr(transfer, "ENV_SIZE", 16 * MiB)
+    monkeypatch.setattr(transfer, "TEST_SIZE", 16 * MiB)
     transfer.prepare()
     b = transfer.get()
     buffer.BlobWriter(b, "ha-x", {"backup_id": "x"})
@@ -55,7 +55,7 @@ def test_status_without_buffer(mounted):
 
 def test_run_once_skips_busy_and_cleans_empty(borg_repo, monkeypatch):
     monkeypatch.setattr(transfer, "EXTENT", 4 * MiB)
-    monkeypatch.setattr(transfer, "ENV_SIZE", 16 * MiB)
+    monkeypatch.setattr(transfer, "TEST_SIZE", 16 * MiB)
     transfer.prepare()
     b = transfer.get()
     b.create_unit("leer", {"type": "session", "client": "a", "commits": 0})

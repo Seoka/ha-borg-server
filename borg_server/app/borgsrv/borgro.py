@@ -45,5 +45,5 @@ def main(args=None):
     return borg.archiver.main()
 
 
-if __name__ == "__main__":  # pragma: no cover - Einstieg als Modul
+if __name__ == "__main__":  # pragma: no cover
     sys.exit(main())

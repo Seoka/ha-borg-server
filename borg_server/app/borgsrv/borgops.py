@@ -7,7 +7,7 @@ import os
 import threading
 from collections import namedtuple
 
-from . import buffer, repo, store, transfer, util
+from . import buffer, naming, repo, store, transfer, util
 from .usage import usage
 
 MAINT_FILE = os.path.join(util.STATE_DIR, "maintenance.json")
@@ -45,55 +45,70 @@ class Repos:
             return self.status()
 
     def client_archives(self, name):
+        """Archive eines Clients aus der zuletzt gelesenen Liste."""
         return [a for a in self.items if a.get("client") == name]
 
     def status(self):
-        out = {}
-        maint = util.read_json(MAINT_FILE, {}).get("repos", {})
-        try:
-            space = usage.snapshot(self.items)["per_client"]
-        except Exception:  # noqa: BLE001 - Anzeige ohne Belegung
-            space = {}
+        """Zustand je Client für Oberfläche und MQTT: Archive, letztes Backup, Puffer, Sitzung, Belegung."""
+        maintenance = util.read_json(MAINT_FILE, {}).get("repos", {})
+        space = self._space_per_client()
         active = repo.sessions()
-        try:
-            buffered = transfer.status()
-        except Exception:  # noqa: BLE001 - Anzeige ohne Puffer
-            buffered = {"clients": {}, "transferring": None}
-        for c in self.store.clients():
-            name = c["name"]
-            own = self.client_archives(name)
-            done = [a for a in own if not a["checkpoint"]]
-            last = done[-1] if done else None
-            pend = buffered["clients"].get(name) or {}
-            pend_names = pend.get("archives") or {}
-            pend_done = sorted(((t or "", n) for n, t in pend_names.items() if not repo.CHECKPOINT.search(n)))
-            e = {
-                "state": "fehler" if self.error else ("ok" if done else "leer"),
-                "error": self.error,
-                "archives": len(done),
-                "checkpoints": len(own) - len(done),
-                "last_archive": last["name"] if last else None,
-                "last_backup": util.iso(util.parse_time(last["time"])) if last else None,
-                "size": last.get("size") if last else None,
-                "maintenance": maint.get(name),
-                "active": active.get(name),
-                "buffered": {"archives": len(pend_done), "checkpoints": len(pend_names) - len(pend_done),
-                             "bytes": pend.get("bytes", 0), "names": sorted(pend_names)} if pend else None,
-                "transferring": buffered.get("transferring") == name,
-                "space": space.get(name),
-            }
-            if pend_done:
-                t, n = pend_done[-1]
-                bt = util.parse_time(t + "+00:00") if t else None
-                if bt and (not last or bt > util.parse_time(last["time"])):
-                    e.update(last_backup=util.iso(bt), last_archive=n, last_buffered=True,
-                             state="ok" if not self.error else e["state"])
-            e["overdue"] = overdue(c, e)
-            out[name] = e
+        buffered = self._buffer_status()
+        out = {}
+        for client in self.store.clients():
+            name = client["name"]
+            entry = self._archive_status(name)
+            entry.update(maintenance=maintenance.get(name), active=active.get(name),
+                         transferring=buffered.get("transferring") == name, space=space.get(name))
+            self._apply_buffered(entry, buffered["clients"].get(name) or {})
+            entry["overdue"] = overdue(client, entry)
+            out[name] = entry
         return out
+
+    def _space_per_client(self):
+        try:
+            return usage.snapshot(self.items)["per_client"]
+        except Exception:
+            return {}
+
+    @staticmethod
+    def _buffer_status():
+        try:
+            return transfer.status()
+        except Exception:
+            return {"clients": {}, "transferring": None}
+
+    def _archive_status(self, name):
+        own = self.client_archives(name)
+        done = [a for a in own if not a["checkpoint"]]
+        last = done[-1] if done else None
+        return {
+            "state": "fehler" if self.error else ("ok" if done else "leer"),
+            "error": self.error,
+            "archives": len(done),
+            "checkpoints": len(own) - len(done),
+            "last_archive": last["name"] if last else None,
+            "last_backup": util.iso(util.parse_time(last["time"])) if last else None,
+            "size": last.get("size") if last else None,
+        }
+
+    def _apply_buffered(self, entry, pending):
+        names = pending.get("archives") or {}
+        finished = sorted((time or "", n) for n, time in names.items() if not naming.is_checkpoint(n))
+        entry["buffered"] = {"archives": len(finished), "checkpoints": len(names) - len(finished),
+                             "bytes": pending.get("bytes", 0), "names": sorted(names)} if pending else None
+        if not finished:
+            return
+        time, name = finished[-1]
+        buffered_at = util.parse_time(time + "+00:00") if time else None
+        last_in_repo = util.parse_time(entry["last_backup"]) if entry["last_backup"] else None
+        if buffered_at and (not last_in_repo or buffered_at > last_in_repo):
+            entry.update(last_backup=util.iso(buffered_at), last_archive=name, last_buffered=True,
+                         state="ok" if not self.error else entry["state"])
 
 
 def overdue(c, e):
+    """Ist das letzte Backup (oder, ohne Backup, das Anlegen) älter als die Grenze des Clients?"""
     hours = c.get("overdue_hours") or 0
     if not hours:
         return False
@@ -103,7 +118,6 @@ def overdue(c, e):
     return util.now() - util.parse_time(ref) > dt.timedelta(hours=hours)
 
 
-# Wartung -------------------------------------------------------------------
 
 def prune_selection(archives, rules, within):
     """Wie borg prune, aber auf eine vorgegebene Archivliste (nur die eines Clients).
@@ -116,7 +130,7 @@ def prune_selection(archives, rules, within):
     Info = namedtuple("Info", "name id ts")
     items = sorted((Info(a["name"], a["id"], util.parse_time(a["time"]).astimezone(dt.timezone.utc))
                     for a in archives), key=lambda x: x.ts, reverse=True)
-    checkpoints = [a for a in items if repo.CHECKPOINT.search(a.name)]
+    checkpoints = [a for a in items if naming.is_checkpoint(a.name)]
     keep_cp = checkpoints[:1] if items and checkpoints and items[0] is checkpoints[0] else []
     done = [a for a in items if a not in checkpoints]
     keep, because = [], {}
@@ -140,12 +154,11 @@ def prune(c, archives):
         return res
     gone = prune_selection([a for a in archives if a.get("client") == name], rules, within)
     util.log.info(f"[{name}] prune: {len(gone)} Archiv(e) löschen")
-    for i in range(0, len(gone), 50):
-        r = repo.write(["delete", repo.REPO, *gone[i:i + 50]], timeout=6 * 3600)
-        if r.returncode != 0:
-            res.update(state="fehler", message=f"prune: {repo.short_error(r)}")
-            util.log.warning(f"[{name}] {res['message']}")
-            return res
+    failed = repo.delete_archives(gone)
+    if failed:
+        res.update(state="fehler", message=f"prune: {repo.short_error(failed)}")
+        util.log.warning(f"[{name}] {res['message']}")
+        return res
     res["steps"].append("prune")
     res["message"] = f"{len(gone)} gelöscht"
     return res
@@ -169,6 +182,7 @@ def compact():
 
 
 def check(verify_data):
+    """borg check (nur Repo oder mit allen Daten); liefert eine Fehlermeldung oder None."""
     mode = "--verify-data" if verify_data else "--repository-only"
     util.log.info(f"check {mode}")
     r = repo.write(["check", mode, repo.REPO], timeout=48 * 3600)
@@ -176,6 +190,7 @@ def check(verify_data):
 
 
 def save_maintenance(results, repo_result):
+    """Ergebnis der Wartung je Client und fürs Repo speichern; liefert den gespeicherten Stand."""
     data = util.read_json(MAINT_FILE, {"repos": {}})
     data.setdefault("repos", {})
     for r in results:

@@ -38,12 +38,15 @@ FILES = (
 SECRET = ("ssh/ssh_host_ed25519_key", "ssh/ssh_host_rsa_key", "ha_agent_token", "settings.json")
 FRESH_MARKERS = ("clients.json", "settings.json")
 META = "meta.json"
+MISSING_FILE_MARK = b"-"
+PRESENT_FILE_MARK = b"+"
 
 _lock = threading.RLock()
 _state = {"conflict": None, "last": None}
 
 
 def disk_dir():
+    """Ordner der Identität auf der Platte."""
     return os.path.join(util.MOUNT_POINT, ".borgsrv", "identity")
 
 
@@ -51,7 +54,7 @@ def _state_file():
     return os.path.join(util.STATE_DIR, "identity.json")
 
 
-def _read(base, rel):
+def _read_bytes(base, rel):
     try:
         with open(os.path.join(base, rel), "rb") as f:
             return f.read()
@@ -59,35 +62,40 @@ def _read(base, rel):
         return None
 
 
-def _digest(base):
-    """Prüfsumme über alle Identitätsdateien (fehlende zählen mit)."""
-    h = hashlib.sha256()
+def _checksum(base):
+    checksum = hashlib.sha256()
     for rel in FILES:
-        data = _read(base, rel)
-        h.update(rel.encode() + b"\0")
-        h.update(b"-" if data is None else b"+" + hashlib.sha256(data).digest())
-    return h.hexdigest()
+        data = _read_bytes(base, rel)
+        checksum.update(rel.encode() + b"\0")
+        checksum.update(MISSING_FILE_MARK if data is None else PRESENT_FILE_MARK + hashlib.sha256(data).digest())
+    return checksum.hexdigest()
 
 
-def _summary(base):
-    """Kurzbeschreibung für die Oberfläche: Clients und Host-Key."""
+def _client_names(base):
     try:
-        clients = sorted(c.get("name", "?") for c in json.loads(_read(base, "clients.json") or b"[]"))
+        return sorted(c.get("name", "?") for c in json.loads(_read_bytes(base, "clients.json") or b"[]"))
     except ValueError:
-        clients = []
-    pub = (_read(base, "ssh/ssh_host_ed25519_key.pub") or b"").decode(errors="replace").split()
-    meta = {}
-    if base == disk_dir():
-        try:
-            meta = json.loads(_read(base, META) or b"{}")
-        except ValueError:
-            meta = {}
+        return []
+
+
+def _disk_meta(base):
+    if base != disk_dir():
+        return {}
+    try:
+        return json.loads(_read_bytes(base, META) or b"{}")
+    except ValueError:
+        return {}
+
+
+def _summary_for_ui(base):
+    clients = _client_names(base)
+    pub = (_read_bytes(base, "ssh/ssh_host_ed25519_key.pub") or b"").decode(errors="replace").split()
+    meta = _disk_meta(base)
     return {"clients": clients, "host_key": pub[1][-16:] if len(pub) > 1 else "",
             "saved_at": meta.get("saved_at"), "host": meta.get("host")}
 
 
-def _copy(src_base, dst_base):
-    """Alle Identitätsdateien atomar kopieren; im Ziel fehlende Quelle -> Datei entfernen."""
+def _copy_identity_files(src_base, dst_base):
     os.makedirs(os.path.join(dst_base, "ssh"), mode=0o700, exist_ok=True)
     os.chmod(dst_base, 0o700)
     for rel in FILES:
@@ -104,19 +112,20 @@ def _copy(src_base, dst_base):
         os.replace(tmp, dst)
 
 
-def _remember(digest):
-    util.write_json(_state_file(), {"synced": digest})
+def _remember_synced(checksum):
+    util.write_json(_state_file(), {"synced": checksum})
 
 
-def _synced():
+def _last_synced():
     return util.read_json(_state_file(), {}).get("synced")
 
 
 def has_disk_copy():
+    """Liegt auf der Platte schon eine Identität?"""
     return os.path.exists(os.path.join(disk_dir(), META))
 
 
-def _fresh():
+def _is_fresh_install():
     return not any(os.path.exists(os.path.join(util.DATA_DIR, f)) for f in FRESH_MARKERS)
 
 
@@ -128,13 +137,13 @@ def save(force=False):
         if _state["conflict"] and not force:
             return False
         d = disk_dir()
-        _copy(util.DATA_DIR, d)
+        _copy_identity_files(util.DATA_DIR, d)
         util.write_json(os.path.join(d, META), {
             "saved_at": util.iso(util.now()), "app_version": os.environ.get("APP_VERSION", "dev"),
             "host": os.environ.get("HOSTNAME", ""),
         })
         os.chmod(os.path.join(d, META), 0o600)
-        _remember(_digest(util.DATA_DIR))
+        _remember_synced(_checksum(util.DATA_DIR))
         _state["conflict"] = None
         return True
 
@@ -142,8 +151,8 @@ def save(force=False):
 def restore():
     """Identität von der Platte nach /data übernehmen."""
     with _lock:
-        _copy(disk_dir(), util.DATA_DIR)
-        _remember(_digest(util.DATA_DIR))
+        _copy_identity_files(disk_dir(), util.DATA_DIR)
+        _remember_synced(_checksum(util.DATA_DIR))
         _state["conflict"] = None
 
 
@@ -152,24 +161,7 @@ def sync():
     with _lock:
         if not util.is_mounted():
             return None
-        if not has_disk_copy():
-            save(force=True)
-            result = "saved"
-        else:
-            mine, disk, last = _digest(util.DATA_DIR), _digest(disk_dir()), _synced()
-            if mine == disk:
-                _remember(mine)
-                _state["conflict"] = None
-                result = "same"
-            elif _fresh() or mine == last:
-                restore()
-                result = "restored"
-            elif disk == last:
-                save(force=True)
-                result = "saved"
-            else:
-                _state["conflict"] = {"data": _summary(util.DATA_DIR), "disk": _summary(disk_dir())}
-                result = "conflict"
+        result = _reconcile()
         _state["last"] = result
         if result == "restored":
             util.log.info("Identität von der Platte übernommen (Host-Keys, Clients, Einstellungen, Token).")
@@ -179,7 +171,27 @@ def sync():
         return result
 
 
+def _reconcile():
+    if not has_disk_copy():
+        save(force=True)
+        return "saved"
+    mine, disk, last = _checksum(util.DATA_DIR), _checksum(disk_dir()), _last_synced()
+    if mine == disk:
+        _remember_synced(mine)
+        _state["conflict"] = None
+        return "same"
+    if _is_fresh_install() or mine == last:
+        restore()
+        return "restored"
+    if disk == last:
+        save(force=True)
+        return "saved"
+    _state["conflict"] = {"data": _summary_for_ui(util.DATA_DIR), "disk": _summary_for_ui(disk_dir())}
+    return "conflict"
+
+
 def status():
+    """Zustand für die Oberfläche: Kopie auf der Platte, offener Konflikt, letztes Ergebnis."""
     with _lock:
         return {"on_disk": util.is_mounted() and has_disk_copy(), "conflict": _state["conflict"],
                 "last": _state["last"]}
