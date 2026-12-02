@@ -13,6 +13,9 @@
   (`tools/version.py set X.Y.Z`), der Rückweg main → develop setzt die
   Kennung automatisch wieder. Test-Kanal in HA: Repository-URL
   `https://github.com/Seoka/ha-borg-server#develop`.
+- README und Doku: Claude (Anthropic) als Entwickler genannt. Alle Commits
+  laufen als „Seoka (Claude)“ (Historie umgeschrieben, Inhalte unverändert);
+  PRs werden als Merge-Commit zusammengeführt, damit das in `git blame` bleibt.
 
 ## 0.5.7
 

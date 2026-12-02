@@ -349,6 +349,12 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
   einen laufenden Commit, wartet es kurz und liest neu, statt am Repo etwas
   zu „reparieren“.
 
+## Wer das gebaut hat
+
+Programmiert hat die App **Claude**, die KI von **Anthropic** (zuletzt
+Claude Opus 5.5), im Auftrag von Martin Alexander Seuser, der sie getestet
+und jede Änderung freigegeben hat.
+
 ## Lizenz
 
 Borg Server steht unter der GNU GPL, Version 3 oder später, Copyright (C) 2026
