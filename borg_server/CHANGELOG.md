@@ -2,6 +2,22 @@
 
 ## Unveröffentlicht
 
+- **Ein Client je Home Assistant**: Beim Anlegen eines Clients wählt man
+  die Art, „Borg über SSH“ oder „Home Assistant“. Jedes weitere Home
+  Assistant bekommt ein eigenes Token (nur der Hash wird gespeichert, „Neues
+  Token“ ersetzt es) und optional erlaubte Adressen. Es sichert unter seinem
+  eigenen Namen, sieht und löscht nur seine eigenen Backups und hat eine
+  eigene Überfällig-Grenze und ein eigenes MQTT-Gerät. Bisher landeten alle
+  HAs gemeinsam im Client `homeassistant` und sahen gegenseitig ihre Backups.
+- Client-Karte: Die Aufbewahrung steht lesbar da, z. B. „7 Tage, 52 Wochen,
+  4 Jahre“ statt nur „Eigene Regeln“ (leere Regeln fehlen, Voreinstellungen
+  mit ihren Regeln, z. B. „Standard: 7 Tage, 4 Wochen, 12 Monate“).
+- Der Client `homeassistant` (das HA, in dem die App läuft) steht jetzt
+  ebenfalls in der Client-Liste und hat ein MQTT-Gerät „Borg
+  homeassistant“. Token, Erkennung und Archive bleiben unverändert;
+  „Überfällig nach“ steht anfangs auf 0 (aus). Er lässt sich nicht
+  entfernen.
+
 - Code aufgeräumt, ohne geänderten Ablauf: sprechende Namen statt
   Kommentaren, lange Funktionen zerlegt (Wächter, HA-Speicherort, Wartung,
   Einstellungen, Namensschema), doppelte Logik zusammengeführt (Löschen in

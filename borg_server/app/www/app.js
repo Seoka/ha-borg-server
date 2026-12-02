@@ -39,6 +39,7 @@ function when(iso) {
 const CHECK = { never: "nie", daily: "täglich", mon: "montags", tue: "dienstags", wed: "mittwochs", thu: "donnerstags", fri: "freitags", sat: "samstags", sun: "sonntags" };
 const RETENTION = { standard: "Standard", lang: "Lang", alle: "Alles behalten", custom: "Eigene Regeln" };
 
+function isHa(name) { return ((state.clients || []).find((c) => c.name === name) || {}).kind === "ha"; }
 function badge(text, cls) { return `<span class="badge ${cls || ""}">${esc(text)}</span>`; }
 
 async function copyText(text, btn) {
@@ -147,21 +148,12 @@ function renderHa() {
   const h = state.ha_backups || {};
   $("#ha-card").classList.toggle("hidden", !h.enabled);
   if (!h.enabled) return;
-  const rx = (h.receiving || [])[0];
-  const hsp = ((state.server.space || {}).per_client || {}).homeassistant;
-  const hst = rx ? badge("sichert", "run") : h.importing && !h.importing.waiting ? badge("überträgt", "run") : h.pending ? badge("gepuffert", "info") : h.error ? badge("Fehler", "bad") : h.backups ? badge("ok", "ok") : badge("noch kein Backup", "warn");
-  $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant</h2><span>${hst}</span></div>
-    <div class="kv">
-      <div><span>Letztes Backup</span><b title="${esc(when(h.last_backup))}">${ago(h.last_backup)}</b></div>
-      <div><span>Backups</span><b>${h.backups ?? 0}${h.pending ? ` (${h.pending} gepuffert)` : ""}</b></div>
-      <div><span>Belegt</span><b>${size(h.size)}</b></div>
-      <div><span>Exklusiv belegt</span><b>${hsp ? size(hsp.exclusive) + (hsp.missing ? " +" : "") : "–"}</b></div>
-      <div><span>Gemeinsam genutzt</span><b>${hsp ? size(hsp.shared) : "–"}</b></div>
-    </div>
-    ${rx ? `<small>Home Assistant lädt hoch seit ${when(rx.since)}: ${size(rx.bytes)}${rx.size ? " von " + size(rx.size) : ""}</small>` : ""}
+  const haClients = (state.clients || []).filter((c) => c.kind === "ha").length;
+  $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant als Speicherort</h2><span>${h.error ? badge("Fehler", "bad") : badge(haClients + (haClients === 1 ? " Instanz" : " Instanzen"), "info")}</span></div>
     ${h.error ? `<div class="error">${esc(h.error)}</div>` : ""}
-    <small>Speicherort „Borg Server“ in Einstellungen → System → Backups. Aufbewahrung regelt Home Assistant.
-    Dort die Verschlüsselung für diesen Speicherort ausschalten, sonst kann Borg nicht deduplizieren.</small>`;
+    <small>Jede Home-Assistant-Instanz ist ein eigener Client (siehe unten). Speicherort „Borg Server“ in Einstellungen → System → Backups.
+    Aufbewahrung regelt Home Assistant. Dort die Verschlüsselung für diesen Speicherort ausschalten, sonst kann Borg nicht deduplizieren.
+    Weitere Instanzen unter „Clients“ → „Client hinzufügen“ → Art „Home Assistant“.</small>`;
 }
 
 $("#ha-manual").addEventListener("toggle", async (ev) => {
@@ -193,32 +185,33 @@ function renderRepos() {
     const act = r.active || {};
     const buf = r.buffered;
     const waitText = { client: "wartet (Sitzung läuft)", puffer: "wartet (Puffer voll)", repo: "wartet auf Repo" };
+    const ha = c.kind === "ha";
     if (act.state === "sichert") st = badge("sichert", "run");
     else if (act.state === "wartet") st = badge(waitText[act.reason] || "wartet", "info");
     else if (act.state === "verbunden") st = badge("verbunden", "info");
     else if (r.transferring) st = badge("überträgt", "run");
     else if (buf) st = badge("gepuffert", "info");
-    else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : "wartet auf erstes Backup", "warn");
+    else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : ha ? "noch kein Backup" : "wartet auf erstes Backup", "warn");
     else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
     else if (r.overdue) st = badge("überfällig", "bad");
     else st = badge("ok", "ok");
     const err = r.error || (m.state === "fehler" ? m.message : "");
     return `<div class="card">
-      <div class="row"><h2>${esc(c.name)}</h2><span>${st}</span></div>
+      <div class="row"><h2>${esc(c.name)} ${ha ? badge("Home Assistant", "info") : ""}</h2><span>${st}</span></div>
       <div class="kv">
         <div><span>Letztes Backup</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
         <div><span>Archive</span><b>${r.archives ?? 0}${r.checkpoints ? ` + ${r.checkpoints} unvollst.` : ""}${buf && buf.archives ? ` + ${buf.archives} gepuffert` : ""}</b></div>
         <div><span>Größe letztes</span><b>${size(r.size)}</b></div>
         <div><span>Exklusiv belegt</span><b title="Gäbe Löschen aller Archive dieses Clients frei">${r.space ? size(r.space.exclusive) + (r.space.missing ? " +" : "") : "–"}</b></div>
         <div><span>Gemeinsam genutzt</span><b title="Auch von Archiven anderer Clients genutzt">${r.space ? size(r.space.shared) : "–"}</b></div>
-        <div><span>Aufräumen</span><b>${m.at ? esc(m.state) + ", " + when(m.at) : "noch nicht"}</b></div>
+        ${ha ? `<div><span>Aufbewahrung</span><b>regelt Home Assistant</b></div>` : `<div><span>Aufräumen</span><b>${m.at ? esc(m.state) + ", " + when(m.at) : "noch nicht"}</b></div>`}
       </div>
-      ${act.state === "sichert" ? `<small>Läuft seit ${when(act.since)}, ${size(act.bytes)} neu übertragen${act.mode === "puffer" ? " (in den Puffer)" : ""}</small>` : ""}
-      ${buf && !act.state ? `<small>${r.transferring ? "Wird ins Repo übertragen" : "Im Puffer, Übertragung ins Repo folgt"}: ${size(buf.bytes)}</small>` : ""}
+      ${act.state === "sichert" ? (ha ? `<small>Home Assistant lädt hoch seit ${when(act.since)}: ${size(act.bytes)}${act.size ? " von " + size(act.size) : ""}</small>` : `<small>Läuft seit ${when(act.since)}, ${size(act.bytes)} neu übertragen${act.mode === "puffer" ? " (in den Puffer)" : ""}</small>`) : ""}
+      ${buf && !act.state ? `<small>${r.transferring ? "Wird ins Repo übertragen" : "Im Puffer, Übertragung ins Repo folgt"}${ha ? "" : ": " + size(buf.bytes)}</small>` : ""}
       ${r.last_archive ? `<small>Letztes Archiv: <code>${esc(r.last_archive)}</code></small>` : ""}
       ${err ? `<div class="error">${esc(err)}</div>` : ""}
       <div class="actions">
-        <button class="small ghost" data-run="maintenance" data-name="${esc(c.name)}">Aufräumen</button>
+        ${ha ? "" : `<button class="small ghost" data-run="maintenance" data-name="${esc(c.name)}">Aufräumen</button>`}
         <button class="small ghost" data-backups="${esc(c.name)}">Backups</button>
       </div></div>`;
   }).join("");
@@ -247,23 +240,45 @@ $("#btn-refresh").addEventListener("click", async () => { await api("refresh", "
 let editing = null;
 
 function renderClients() {
-  $("#client-list").innerHTML = state.clients.map((c) => `
+  $("#client-list").innerHTML = state.clients.map((c) => {
+    const ha = c.kind === "ha";
+    return `
     <div class="card">
-      <div class="row"><h2>${esc(c.name)}</h2></div>
+      <div class="row"><h2>${esc(c.name)}</h2><span>${badge(ha ? "Home Assistant" : "Borg über SSH", "info")}</span></div>
       <div class="kv">
-        <div><span>Aufbewahrung</span><b>${esc(RETENTION[c.retention] || c.retention)}</b></div>
-        <div><span>Erlaubt von</span><b>${esc(c.allowed_from || "überall")}</b></div>
+        <div><span>Aufbewahrung</span><b>${esc(c.retention_text || RETENTION[c.retention] || c.retention)}</b></div>
+        <div><span>Erlaubt von</span><b>${esc(c.allowed_from || (ha ? "internes Netz und „HA im LAN“" : "überall"))}</b></div>
         <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
-        <div><span>Key</span><b><code>${esc(c.fingerprint)}</code></b></div>
+        ${ha ? `<div><span>Zugang</span><b>${c.local ? "Token über die Erkennung (dieses Home Assistant)" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>`
+             : `<div><span>Key</span><b><code>${esc(c.fingerprint)}</code></b></div>`}
       </div>
       <div class="actions">
         <button class="small" data-setup="${esc(c.name)}">Einrichtung</button>
+        ${ha && !c.local ? `<button class="small ghost" data-token="${esc(c.name)}">Neues Token</button>` : ""}
         <button class="small ghost" data-edit="${esc(c.name)}">Bearbeiten</button>
-        <button class="small ghost" data-del="${esc(c.name)}">Zugang entfernen</button>
-      </div></div>`).join("");
+        ${c.local ? "" : `<button class="small ghost" data-del="${esc(c.name)}">Zugang entfernen</button>`}
+      </div></div>`;
+  }).join("");
   document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openClientForm(b.dataset.edit)));
   document.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", () => showSetup(b.dataset.setup)));
   document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteClient(b.dataset.del)));
+  document.querySelectorAll("[data-token]").forEach((b) => b.addEventListener("click", () => newToken(b.dataset.token)));
+}
+
+async function newToken(name) {
+  if (!confirm(`Neues Token für „${name}“ erzeugen?\n\nDas bisherige Token gilt sofort nicht mehr. In diesem Home Assistant die Integration „Borg Server“ mit dem neuen Token neu einrichten.`)) return;
+  try {
+    const c = await api("clients/" + encodeURIComponent(name) + "/token", "POST", {});
+    showSetup(c.name, c.setup, "ha");
+  } catch (e) { alert(e.message); }
+}
+
+function updateKind() {
+  const ha = form.kind.value === "ha";
+  $("#ha-fields").classList.toggle("hidden", !ha);
+  $("#ssh-fields").classList.toggle("hidden", ha);
+  form.public_key.required = !ha;
+  form.allowed_from.placeholder = ha ? "z. B. 192.168.1.20" : "z. B. 10.8.0.2";
 }
 
 const form = $("#client-form");
@@ -276,10 +291,13 @@ function openClientForm(name) {
   $("#setup-card").classList.add("hidden");
   $("#client-form-title").textContent = editing ? `Client „${editing}“ bearbeiten` : "Client hinzufügen";
   F("name").disabled = !!editing;
+  form.kind.disabled = !!editing;
+  $("#kind-label").classList.toggle("hidden", !!editing);
   if (editing) {
     const c = state.clients.find((x) => x.name === editing);
     F("name").value = c.name;
-    form.public_key.value = c.public_key;
+    form.kind.value = c.kind || "ssh";
+    form.public_key.value = c.public_key || "";
     form.retention.value = c.retention;
     for (const k of ["hourly", "daily", "weekly", "monthly", "yearly"]) form["keep_" + k].value = (c.keep || {})[k] || "";
     form.keep_within.value = c.keep_within || "";
@@ -287,6 +305,7 @@ function openClientForm(name) {
     form.allowed_from.value = c.allowed_from || "";
   }
   updateRetention();
+  updateKind();
   $("#client-form-card").classList.remove("hidden");
   $("#btn-add-client").classList.add("hidden");
   $("#client-form-card").scrollIntoView({ behavior: "smooth" });
@@ -301,6 +320,7 @@ function updateRetention() {
   $("#custom-keep").classList.toggle("hidden", form.retention.value !== "custom");
 }
 form.retention.addEventListener("change", updateRetention);
+form.kind.addEventListener("change", updateKind);
 $("#btn-add-client").addEventListener("click", () => openClientForm());
 $("#btn-cancel-client").addEventListener("click", closeClientForm);
 
@@ -309,25 +329,33 @@ form.addEventListener("submit", async (ev) => {
   const f = form;
   const keep = {};
   for (const k of ["hourly", "daily", "weekly", "monthly", "yearly"]) if (f["keep_" + k].value) keep[k] = +f["keep_" + k].value;
-  const body = {
-    name: F("name").value.trim(), public_key: f.public_key.value.trim(),
+  const common = { name: F("name").value.trim(), kind: f.kind.value,
+    overdue_hours: +f.overdue_hours.value || 0, allowed_from: f.allowed_from.value.trim() };
+  const body = f.kind.value === "ha" ? common : {
+    ...common, public_key: f.public_key.value.trim(),
     retention: f.retention.value, keep, keep_within: f.keep_within.value.trim(),
-    overdue_hours: +f.overdue_hours.value || 0, allowed_from: f.allowed_from.value.trim(),
   };
   try {
     const c = editing ? await api("clients/" + encodeURIComponent(editing), "POST", body) : await api("clients", "POST", body);
     closeClientForm();
     await load();
-    showSetup(c.name, c.setup);
+    showSetup(c.name, c.setup, c.kind);
   } catch (e) {
     $("#client-form-error").textContent = e.message;
     $("#client-form-error").classList.remove("hidden");
   }
 });
 
-async function showSetup(name, setup) {
-  if (!setup) setup = (await api("clients/" + encodeURIComponent(name))).setup;
+async function showSetup(name, setup, kind) {
+  if (!setup) {
+    const c = await api("clients/" + encodeURIComponent(name));
+    setup = c.setup;
+    kind = c.kind;
+  }
   $("#setup-name").textContent = `„${name}“`;
+  $("#setup-hint-ssh").classList.toggle("hidden", kind === "ha");
+  $("#setup-hint-ha").classList.toggle("hidden", kind !== "ha");
+  $("#setup-token-note").classList.toggle("hidden", !setup.token);
   $("#setup-script").textContent = setup.script;
   $("#setup-card").classList.remove("hidden");
   $("#setup-card").scrollIntoView({ behavior: "smooth" });
@@ -426,7 +454,7 @@ $("#btn-bk-none").addEventListener("click", () => { bkSel.clear(); renderBackups
 $("#btn-bk-delete").addEventListener("click", async () => {
   const names = [...bkSel];
   const s = selectionSpace();
-  const ha = names.filter((n) => (bkData.archives.find((a) => a.name === n) || {}).client === "homeassistant").length;
+  const ha = names.filter((n) => isHa((bkData.archives.find((a) => a.name === n) || {}).client)).length;
   if (!confirm(`${names.length} Archiv(e) endgültig löschen?\n\nFrei würden ${size(s.freed)}${s.missing ? " (mindestens)" : ""}.` +
     (ha ? `\n${ha} davon sind Home-Assistant-Backups; sie verschwinden auch aus der Liste in Home Assistant.` : ""))) return;
   try {
@@ -442,7 +470,7 @@ let dlArchive = null;
 function openDownload(name) {
   dlArchive = bkData.archives.find((a) => a.name === name);
   $("#dl-name").textContent = name;
-  $("#dl-format").querySelector('[value="ha"]').disabled = dlArchive.client !== "homeassistant";
+  $("#dl-format").querySelector('[value="ha"]').disabled = !isHa(dlArchive.client);
   $("#dl-format").value = "tar.gz";
   $("#dl-password").value = "";
   $("#dl-status").textContent = "";

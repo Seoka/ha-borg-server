@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """HTTP-API des HA-Backup-Speicherorts (Port 8775) für die Integration ``custom_components/borg_server``.
 
-Erreichbar nur im internen Netz von Home Assistant (oder mit Freigabe „HA im LAN“)
-und mit dem Token, das die App per Supervisor-Erkennung übergibt.
+Erreichbar nur im internen Netz von Home Assistant (oder mit Freigabe „HA im LAN“).
+Das Token bestimmt den HA-Client: das Token der Supervisor-Erkennung gehört zu
+``homeassistant``, jeder weitere HA-Client hat ein eigenes Token.
 """
 
 import base64
@@ -24,11 +25,13 @@ CHUNK = 1024 * 1024
 MAX_META = 256 * 1024
 
 _lan = {"allowed": lambda: (False, [])}
+_clients = {"for_token": lambda token: None}
 
 
-def configure(lan_fn):
-    """Rückruf für die Freigabe „HA im LAN“: liefert (eingeschaltet, erlaubte Netze)."""
+def configure(lan_fn, client_for_token=None):
+    """Rückrufe: Freigabe „HA im LAN“ (eingeschaltet, erlaubte Netze) und HA-Client zu einem Token (oder None)."""
     _lan["allowed"] = lan_fn
+    _clients["for_token"] = client_for_token or (lambda token: None)
 
 
 def address_allowed(addr):
@@ -38,6 +41,11 @@ def address_allowed(addr):
         return True
     enabled, nets = _lan["allowed"]()
     return bool(enabled) and (not nets or any(ip in n for n in nets))
+
+
+def _in_networks(addr, allowed_from):
+    ip = ipaddress.ip_address(addr)
+    return any(ip in ipaddress.ip_network(n.strip(), strict=False) for n in allowed_from.split(",") if n.strip())
 
 
 def token():
@@ -84,14 +92,24 @@ class Handler(BaseHTTPRequestHandler):
 
     def _auth(self):
         if not util.TEST_MODE:
-            try:
-                if not address_allowed(self.client_address[0]):
-                    raise haagent.AgentError(403, "Nur im internen Netz von Home Assistant (oder mit Freigabe „HA im LAN“).")
-            except ValueError as e:
-                raise haagent.AgentError(403, "Unbekannte Adresse.") from e
+            self._check_address(address_allowed, "Nur im internen Netz von Home Assistant (oder mit Freigabe „HA im LAN“).")
         got = self.headers.get("Authorization", "")
-        if not hmac.compare_digest(got.encode(), f"Bearer {token()}".encode()):
+        if hmac.compare_digest(got.encode(), f"Bearer {token()}".encode()):
+            return haagent.CLIENT
+        client = _clients["for_token"](got.removeprefix("Bearer ")) if got.startswith("Bearer ") else None
+        if not client:
             raise haagent.AgentError(401, "Token fehlt oder ist falsch.")
+        if client.get("allowed_from") and not util.TEST_MODE:
+            self._check_address(lambda addr: _in_networks(addr, client["allowed_from"]),
+                                f"Client „{client['name']}“ ist nur von seinen erlaubten Adressen erreichbar.")
+        return client["name"]
+
+    def _check_address(self, allowed, message):
+        try:
+            if not allowed(self.client_address[0]):
+                raise haagent.AgentError(403, message)
+        except ValueError as e:
+            raise haagent.AgentError(403, "Unbekannte Adresse.") from e
 
     def _body_reader(self):
         """Liefert eine Funktion, die den Body in Stücken liest (Content-Length oder chunked)."""
@@ -149,11 +167,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, method):
         try:
-            self._auth()
+            client = self._auth()
             parts = [p for p in self.path.split("?")[0].strip("/").split("/") if p]
             if parts[:2] != ["api", "ha"]:
                 raise haagent.AgentError(404, "Unbekannt.")
-            return self._dispatch(method, parts[2:])
+            return self._dispatch(method, parts[2:], client)
         except haagent.AgentError as e:
             self.close_connection = method in ("PUT",)
             return self._json(e.status, {"error": str(e)})
@@ -162,31 +180,31 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self._json(500, {"error": str(e)})
 
-    def _dispatch(self, method, parts):
+    def _dispatch(self, method, parts, client):
         if method == "GET" and parts == ["info"]:
-            return self._info()
+            return self._info(client)
         if method == "GET" and parts == ["backups"]:
-            return self._json(200, {"backups": haagent.list_backups()})
+            return self._json(200, {"backups": haagent.list_backups(client)})
         if len(parts) == 2 and parts[0] == "backups":
-            return self._backup(method, haagent.check_id(parts[1]))
+            return self._backup(method, haagent.check_id(parts[1]), client)
         if len(parts) == 3 and parts[0] == "backups" and parts[2] == "download" and method == "GET":
-            return self._download(haagent.check_id(parts[1]))
+            return self._download(haagent.check_id(parts[1]), client)
         raise haagent.AgentError(404, "Unbekannt.")
 
-    def _info(self):
+    def _info(self, client):
         ok = repo.available()
-        return self._json(200, {"ok": ok, "version": os.environ.get("APP_VERSION", "dev"),
+        return self._json(200, {"ok": ok, "version": os.environ.get("APP_VERSION", "dev"), "client": client,
                                 "free": util.free_bytes() if ok else None})
 
-    def _backup(self, method, backup_id):
+    def _backup(self, method, backup_id, client):
         if method == "GET":
-            return self._json(200, haagent.get_backup(backup_id))
+            return self._json(200, haagent.get_backup(backup_id, client))
         if method == "DELETE":
-            haagent.delete_backup(backup_id)
+            haagent.delete_backup(backup_id, client)
             return self._json(200, {"ok": True})
         if method == "PUT":
             read, length = self._body_reader()
-            received = haagent.upload(backup_id, self._upload_metadata(backup_id), read, length)
+            received = haagent.upload(backup_id, self._upload_metadata(backup_id), read, length, client)
             return self._json(200, {"ok": True, "bytes": received})
         raise haagent.AgentError(404, "Unbekannt.")
 
@@ -202,13 +220,13 @@ class Handler(BaseHTTPRequestHandler):
             raise haagent.AgentError(400, "Backup-ID passt nicht zu den Metadaten.")
         return meta
 
-    def _download(self, backup_id):
-        haagent.get_backup(backup_id)
-        queued = haagent.open_queued(backup_id)
+    def _download(self, backup_id, client):
+        haagent.get_backup(backup_id, client)
+        queued = haagent.open_queued(backup_id, client)
         if queued:
             return self._send_stream(*queued)
-        dest = os.path.join(repo.workdir("tmp"), f"ha-{backup_id}-{secrets.token_hex(4)}.tar")
-        haagent.rebuild(backup_id, dest)
+        dest = os.path.join(repo.workdir("tmp"), f"ha-{client}-{backup_id}-{secrets.token_hex(4)}.tar")
+        haagent.rebuild(backup_id, dest, client)
         return self._send_file(dest, delete_after=True)
 
     def do_GET(self):

@@ -90,7 +90,7 @@ def test_ui_clients_settings_state(app, ssh_key):
     assert api(app, "POST", "/api/clients/seoka", {"overdue_hours": 3})[1]["overdue_hours"] == 3
     assert api(app, "GET", "/api/clients/fehlt")[0] == 404
     st, state, _ = api(app, "GET", "/api/state")
-    assert st == 200 and state["clients"][0]["name"] == "seoka" and state["server"]["mounted"] is True
+    assert st == 200 and [c["name"] for c in state["clients"]] == ["homeassistant", "seoka"] and state["server"]["mounted"] is True
     assert state["server"]["buffer"]["size"] == 32 * MiB and state["maintenance_time"] == "04:30"
     assert api(app, "GET", "/api/template-help")[1]["tokens"]
     assert api(app, "GET", "/api/template-preview?t=%7Bclientname%7D-%7Bnow%3AYYYY%7D")[1]["error"] is None
@@ -321,7 +321,7 @@ def test_run_and_shutdown(app, monkeypatch):
     monkeypatch.setattr(main.mqtt, "Mqtt", lambda *a: fake)
     monkeypatch.setattr(main.disks, "umount", lambda: (_ for _ in ()).throw(disks.DiskError("belegt")))
     app.run()
-    assert fake.repo_names == []
+    assert fake.repo_names == ["homeassistant"]
     assert main.borg_version().startswith("borg 1.4")
     assert main.App._borg_running() in (True, False)
 
@@ -416,3 +416,23 @@ def test_mqtt_own_broker(app, monkeypatch):
 def test_mount_hint_for_new_host(app, monkeypatch):
     monkeypatch.setattr(disks, "mount", lambda v: (_ for _ in ()).throw(disks.DiskError("Platte 'x' nicht gefunden. Angesteckt?")))
     assert app.mount() is False and "App-Konfiguration" in app.disk_error
+
+
+def test_ha_client_via_ui(app):
+    st, c, _ = api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha", "overdue_hours": 30})
+    assert st == 200 and c["kind"] == "ha" and c["setup"]["token"], "Token einmal direkt nach dem Anlegen"
+    assert c["setup"]["token"] in c["setup"]["script"] and "token_hash" not in c
+    assert app.store.ha_client_for_token(c["setup"]["token"])["name"] == "pi"
+    again = api(app, "GET", "/api/clients/pi")[1]
+    assert again["setup"]["token"] is None and c["setup"]["token"] not in again["setup"]["script"]
+    st, renewed, _ = api(app, "POST", "/api/clients/pi/token", {})
+    assert st == 200 and renewed["setup"]["token"] not in (None, c["setup"]["token"])
+    assert app.store.ha_client_for_token(c["setup"]["token"]) is None
+    assert api(app, "POST", "/api/clients/homeassistant/token", {})[0] == 400
+    assert "Erkennung" in api(app, "GET", "/api/clients/homeassistant")[1]["setup"]["script"]
+    assert api(app, "DELETE", "/api/clients/homeassistant")[0] == 400
+    state = api(app, "GET", "/api/state")[1]
+    assert {n: c["kind"] for n, c in ((c["name"], c) for c in state["clients"])} == {"homeassistant": "ha", "pi": "ha"}
+    assert state["repos"]["pi"]["ha"]["pending"] == 0 and state["repos"]["pi"]["overdue"] is False
+    assert "pi" in api(app, "GET", "/api/archives")[1]["clients"]
+    assert api(app, "DELETE", "/api/clients/pi")[0] == 200

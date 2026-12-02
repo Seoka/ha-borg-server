@@ -130,11 +130,13 @@ def test_removed_file_is_removed_on_copy(mounted):
 def test_store_changes_are_mirrored(mounted, ssh_key):
     st = store.Store()
     st.upsert({"name": "c1", "public_key": ssh_key})
-    assert util.read_json(os.path.join(identity.disk_dir(), "clients.json"), None)[0]["name"] == "c1"
+    assert [c["name"] for c in util.read_json(os.path.join(identity.disk_dir(), "clients.json"), None)] == [
+        "homeassistant", "c1"]
     st.set_settings({"buffer_gib": 9})
     assert util.read_json(os.path.join(identity.disk_dir(), "settings.json"), None)["buffer_gib"] == 9
     st.delete("c1")
-    assert util.read_json(os.path.join(identity.disk_dir(), "clients.json"), None) == []
+    assert [c["name"] for c in util.read_json(os.path.join(identity.disk_dir(), "clients.json"), None)] == [
+        "homeassistant"]
 
 
 def test_mirror_errors_are_only_logged(mounted, monkeypatch, caplog):

@@ -532,7 +532,7 @@ clients_survive_restart() {
     docker restart -t 20 "$srv" >/dev/null
     wait_web || fail "nach Neustart"
     sleep 3
-    [[ "$(api GET state | jq -r '.clients[].name')" == "seoka" ]] || fail "Clients nach Neustart"
+    [[ "$(api GET state | jq -r '[.clients[].name] | join(",")')" == "homeassistant,seoka" ]] || fail "Clients nach Neustart"
     bc good borg list --short "$R" >/dev/null || fail "Login nach Neustart"
     pass "Neustart: Clients und Zugang bleiben erhalten"
 }
@@ -549,7 +549,7 @@ identity_moves_with_disk_to_new_host() {
     wait_log "Identität von der Platte übernommen" || fail "Identität nicht übernommen"
     wait_log "sshd läuft" || fail "sshd nach Umstecken"
     [[ "$(api GET state | jq -r .host_key)" == "$hk_before" ]] || fail "Host-Key nach Umstecken anders"
-    [[ "$(api GET state | jq -r '.clients[].name')" == "seoka" ]] || fail "Clients nach Umstecken"
+    [[ "$(api GET state | jq -r '[.clients[].name] | join(",")')" == "homeassistant,seoka" ]] || fail "Clients nach Umstecken"
     docker exec -e BORG_RSH="ssh -i /keys/good -o StrictHostKeyChecking=yes -o UserKnownHostsFile=/keys/known_hosts -o HostKeyAlias=borg-alt -o LogLevel=ERROR" \
         -e BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes -e BORG_BASE_DIR=/tmp/borg-good "$cli" borg list --short "$R" >/dev/null \
         || fail "Login mit altem known_hosts nach Umstecken"
@@ -597,5 +597,30 @@ ha_location_from_lan() {
     pass "HA-Speicherort im LAN: nur mit Freigabe, Token und passender Adresse"
 }
 ha_location_from_lan
+
+second_home_assistant_is_its_own_client() {
+    docker rm -f "$srv" >/dev/null
+    local pi_tok="zweites-home-assistant-token-fuer-den-test" pi_hash info
+    pi_hash="$(printf '%s' "$pi_tok" | sha256sum | cut -d' ' -f1)"
+    jq '.ha_lan_from = ""' "$work/data/settings.json" >"$work/s.json" && mv "$work/s.json" "$work/data/settings.json"
+    jq --arg h "$pi_hash" '. + [{name:"pi", kind:"ha", retention:"alle", keep:{}, keep_within:"", overdue_hours:26,
+        allowed_from:"", token_hash:$h}]' "$work/data/clients.json" >"$work/c.json" && mv "$work/c.json" "$work/data/clients.json"
+    docker run -d --name "$srv" --network "$net" -v "$work/data:/data" "$TAG" >/dev/null
+    sleep 3
+    info="$(docker exec "$cli" curl -s -H "Authorization: Bearer $pi_tok" "http://$srv:8775/api/ha/info")"
+    [[ "$(jq -r .client <<<"$info")" == "pi" ]] || fail "zweites HA nicht als eigener Client erkannt: $info"
+    info="$(docker exec "$cli" curl -s -H "Authorization: Bearer $tok" "http://$srv:8775/api/ha/info")"
+    [[ "$(jq -r .client <<<"$info")" == "homeassistant" ]] || fail "eigenes HA nicht mehr homeassistant: $info"
+    grep -q "$pi_tok" "$work/data/clients.json" && fail "Token im Klartext gespeichert"
+    docker rm -f "$srv" >/dev/null
+    jq '(.[] | select(.name == "pi") | .allowed_from) = "10.255.255.0/24"' "$work/data/clients.json" >"$work/c.json" \
+        && mv "$work/c.json" "$work/data/clients.json"
+    docker run -d --name "$srv" --network "$net" -v "$work/data:/data" "$TAG" >/dev/null
+    sleep 3
+    out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $pi_tok" "http://$srv:8775/api/ha/info")"
+    [[ "$out" == "403" ]] || fail "erlaubte Adressen des HA-Clients greifen nicht ($out)"
+    pass "Weiteres Home Assistant: eigener Client mit eigenem Token und eigenen erlaubten Adressen"
+}
+second_home_assistant_is_its_own_client
 
 echo "Alle Tests bestanden."

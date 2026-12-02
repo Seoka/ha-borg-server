@@ -42,10 +42,34 @@ class ApiError(Exception):
         self.status = status
 
 
-def _client_view(app, c):
+def _client_view(app, c, token=None):
     v = store.public_view(c)
-    v["setup"] = setup_info(app, c)
+    v["setup"] = ha_setup_info(app, c, token) if store.is_ha(c) else setup_info(app, c)
     return v
+
+
+def ha_setup_info(app, c, token=None):
+    """Einrichtung eines HA-Clients: Adresse, Port und (nur direkt nach dem Erzeugen) das Token."""
+    info = supervisor.self_info()
+    settings = app.store.settings()
+    host = settings.get("client_host") or (supervisor.host_addresses() or ["<ha-adresse>"])[0]
+    lan_port = (info.get("network") or {}).get(f"{haapi.PORT}/tcp")
+    if c["name"] == store.LOCAL_HA:
+        lines = ["Das eigene Home Assistant richtet sich über die Erkennung selbst ein:",
+                 "Einstellungen → Geräte & Dienste → „Borg Server“ (entdeckt) → Hinzufügen."]
+        return {"script": "\n".join(lines), "token": None}
+    lines = ["Im anderen Home Assistant:",
+             "1. Ordner custom_components/borg_server aus dem Repo nach /config/custom_components kopieren, HA neu starten.",
+             "2. Einstellungen → Geräte & Dienste → Integration hinzufügen → „Borg Server“:",
+             f"   Host:  {host}",
+             f"   Port:  {lan_port or '<Port für 8775/tcp in der App-Konfiguration eintragen>'}",
+             f"   Token: {token or '<nur direkt nach dem Erzeugen sichtbar; sonst „Neues Token“>'}",
+             "3. Einstellungen → System → Backups: Speicherort „Borg Server“ wählen, Verschlüsselung dafür aus."]
+    if not settings.get("ha_lan"):
+        lines.append("Achtung: „Home Assistant auf einem anderen Host“ ist in den Einstellungen noch aus.")
+    if not lan_port:
+        lines.append("Achtung: In der App-Konfiguration (Netzwerk) ist für 8775/tcp noch kein Port eingetragen.")
+    return {"script": "\n".join(lines), "token": token}
 
 
 def setup_info(app, c):
@@ -80,7 +104,7 @@ def archive_list(app):
     out = []
     for a in reversed(app.archive_status.items):
         e = {k: a.get(k) for k in ("name", "client", "time", "time_end", "size", "nfiles", "checkpoint", "hostname")}
-        info = hatar.decode_comment(a.get("comment")) if a.get("client") == haagent.CLIENT else None
+        info = hatar.decode_comment(a.get("comment")) if haagent.is_ha_client(a.get("client")) else None
         if info:
             e["ha_name"] = info["meta"].get("name")
         out.append(e)
@@ -225,7 +249,7 @@ def _template_preview(app, request):
 
 def _archives(app, request):
     app.archive_status.refresh()
-    return {"archives": archive_list(app), "clients": [c["name"] for c in app.store.clients()] + [haagent.CLIENT],
+    return {"archives": archive_list(app), "clients": [c["name"] for c in app.store.clients()],
             "space": app.usage_summary(full=True)}
 
 
@@ -313,9 +337,23 @@ def _after_client_change(app):
 
 def _create_client(app, request):
     client = app.store.upsert(request.body)
+    token = None
+    if store.is_ha(client):
+        token = app.store.new_ha_token(client["name"])
+        client = app.store.get(client["name"])
+        util.log.info(f"Home-Assistant-Client '{client['name']}' angelegt.")
+    else:
+        util.log.info(f"Client '{client['name']}' angelegt ({store.fingerprint(client['public_key'])}).")
     _after_client_change(app)
-    util.log.info(f"Client '{client['name']}' angelegt ({store.fingerprint(client['public_key'])}).")
-    return _client_view(app, client)
+    return _client_view(app, client, token)
+
+
+def _new_client_token(app, request):
+    name = request.params[0]
+    _existing_client(app, name)
+    token = app.store.new_ha_token(name)
+    util.log.info(f"Neues Token für Home-Assistant-Client '{name}' erzeugt (das alte gilt nicht mehr).")
+    return _client_view(app, app.store.get(name), token)
 
 
 def _existing_client(app, name):
@@ -385,6 +423,7 @@ ROUTES = (
     ("GET", ("clients", ANY), _get_client),
     ("POST", ("clients", ANY), _update_client),
     ("DELETE", ("clients", ANY), _delete_client),
+    ("POST", ("clients", ANY, "token"), _new_client_token),
     ("POST", ("run",), _run),
     ("POST", ("format",), _start_format),
 )

@@ -48,7 +48,7 @@ class App:
         self.opts = util.options()
         self.disk_value = self.opts.get("disk") or ""
         self.store = store.Store()
-        self.archive_status = archivestatus.ArchiveStatus(self.store)
+        self.archive_status = archivestatus.ArchiveStatus(self.store, self._ha_status_per_client)
         self.sshd = sshd.Sshd()
         self.mqtt = None
         self.disk_error = None
@@ -60,6 +60,9 @@ class App:
         self.wake = threading.Event()
         self.smart = {"state": "unbekannt"}
         self.ha_status = {}
+
+    def _ha_status_per_client(self):
+        return {**(self.ha_status or {}), "receiving": haagent.receiving()}
 
     def mount(self):
         """Ausgewählte Platte einhängen; Fehler stehen danach in ``disk_error``."""
@@ -465,8 +468,8 @@ class App:
 
         self.prepare_repo()
         self.apply_clients()
-        haagent.configure(self.template, self.refresh_status, self.client_names)
-        haapi.configure(self.ha_lan)
+        haagent.configure(self.template, self.refresh_status, self.client_names, self.store.ha_client_names)
+        haapi.configure(self.ha_lan, self.store.ha_client_for_token)
         haapi.serve()
         haapi.announce()
         downloads.cleanup()

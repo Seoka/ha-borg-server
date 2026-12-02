@@ -69,7 +69,7 @@ def test_crud(st, ssh_key):
     assert v["fingerprint"].startswith("SHA256:")
     assert v["keep_effective"] == store.PRESETS["standard"]
     st.delete("seoka")
-    assert st.clients() == []
+    assert [c["name"] for c in st.clients()] == ["homeassistant"], "der eigene HA-Client bleibt immer"
     with pytest.raises(store.ValidationError):
         st.delete("seoka")
 
@@ -78,7 +78,7 @@ def test_old_records_are_cleaned_on_read(st, ssh_key):
     from borgsrv import util
     util.write_json(store.CLIENTS_FILE, [{"name": "a", "public_key": ssh_key, "retention": "client",
                                           "passphrase": "alt"}])
-    assert st.clients() == [{"name": "a", "public_key": ssh_key, "retention": "alle"}]
+    assert st.clients()[1:] == [{"name": "a", "public_key": ssh_key, "retention": "alle"}]
 
 
 def test_settings(st):
@@ -129,3 +129,61 @@ def test_authorized_keys(st, ssh_key):
     assert oct(os.stat(store.AUTH_FILE).st_mode & 0o777) == "0o644"
     store.write_authorized_keys([c], mounted=False)
     assert open(store.AUTH_FILE).read() == ""
+
+
+def test_ha_clients(st, ssh_key):
+    from borgsrv import util
+    local = st.clients()[0]
+    assert local["name"] == "homeassistant" and store.is_ha(local) and local["overdue_hours"] == 0
+    assert st.ha_client_names() == ["homeassistant"] and st.ssh_clients() == []
+    with pytest.raises(store.ValidationError, match="schon"):
+        st.upsert({"name": "homeassistant", "kind": "ha"})
+    with pytest.raises(store.ValidationError, match="Art"):
+        st.upsert({"name": "x", "kind": "ftp"})
+    with pytest.raises(store.ValidationError, match="Adressen"):
+        st.upsert({"name": "pi", "kind": "ha", "allowed_from": "*.lan"})
+
+    pi = st.upsert({"name": "pi", "kind": "ha", "public_key": "egal", "retention": "standard", "token_hash": "x",
+                    "allowed_from": "192.168.1.0/24"})
+    assert pi["kind"] == "ha" and pi["retention"] == "alle" and "public_key" not in pi and "token_hash" not in pi
+    assert store.keep_rules(pi) == {}
+    token = st.new_ha_token("pi")
+    assert st.ha_client_for_token(token)["name"] == "pi"
+    assert st.ha_client_for_token("falsch") is None and st.ha_client_for_token("") is None
+    assert token not in open(store.CLIENTS_FILE).read(), "nur der Hash wird gespeichert"
+    renewed = st.new_ha_token("pi")
+    assert st.ha_client_for_token(token) is None and st.ha_client_for_token(renewed)["name"] == "pi"
+    assert st.upsert({"overdue_hours": 30}, original_name="pi")["token_hash"] == store.hash_token(renewed)
+
+    with pytest.raises(store.ValidationError, match="Erkennung"):
+        st.new_ha_token("homeassistant")
+    st.upsert({"name": "seoka", "public_key": ssh_key})
+    with pytest.raises(store.ValidationError, match="kein Home-Assistant"):
+        st.new_ha_token("seoka")
+    assert st.upsert({"overdue_hours": 48}, original_name="homeassistant")["overdue_hours"] == 48
+    assert [c["name"] for c in util.read_json(store.CLIENTS_FILE, [])] == ["homeassistant", "pi", "seoka"]
+    with pytest.raises(store.ValidationError, match="immer"):
+        st.delete("homeassistant")
+
+    view = store.public_view(st.get("pi"))
+    assert view["kind"] == "ha" and view["has_token"] and not view["local"] and "token_hash" not in view
+    assert store.public_view(st.get("homeassistant"))["local"] is True
+    assert store.public_view(st.get("seoka"))["kind"] == "ssh"
+    store.write_authorized_keys(st.clients(), True)
+    keys = open(store.AUTH_FILE).read()
+    assert "--client seoka" in keys and "pi" not in keys and "homeassistant" not in keys
+
+
+def test_retention_text():
+    custom = {"retention": "custom", "keep": {"daily": 7, "weekly": 52, "yearly": 4}}
+    assert store.retention_text(custom) == "7 Tage, 52 Wochen, 4 Jahre"
+    assert store.retention_text({"retention": "custom", "keep": {"hourly": 1, "monthly": 1}, "keep_within": "48H"}) == \
+        "alles der letzten 48 Stunden, 1 Stunde, 1 Monat"
+    assert store.retention_text({"retention": "custom", "keep": {}, "keep_within": "1y"}) == "alles der letzten 1 Jahr"
+    assert store.retention_text({"retention": "standard"}) == "Standard: 7 Tage, 4 Wochen, 12 Monate"
+    assert store.retention_text({"retention": "alle"}) == "Alles behalten"
+    assert store.retention_text({"retention": "alle", "keep_within": "3m"}) == "alles der letzten 3 Monate", "prune löscht dann Älteres"
+    assert store.retention_text({"retention": "custom", "keep": {}}) == "Eigene Regeln"
+    assert store.retention_text({"kind": "ha"}) == "regelt Home Assistant"
+    assert store.public_view({**custom, "name": "x", "public_key": "ssh-ed25519 AAAA"})["retention_text"] == \
+        "7 Tage, 52 Wochen, 4 Jahre"
