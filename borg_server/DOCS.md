@@ -148,8 +148,15 @@ Einrichtungsblock, und das neue Gerät kommt mit `borg list` und
 alten und neuen Fingerabdruck. Den Schlüssel im Formular „Bearbeiten“ zu
 ändern, wirkt genauso.
 
+**Backup-Schlüssel** (Home-Assistant-Clients): Mit dem Verschlüsselungsschlüssel
+dieses Home Assistant darf dort die Verschlüsselung für Borg Server an
+bleiben; die App entschlüsselt zum Deduplizieren und verschlüsselt beim
+Wiederherstellen wieder (siehe „Verschlüsselt übertragen“). Die Karte zeigt
+nur, ob und seit wann ein Schlüssel hinterlegt ist, nie den Schlüssel selbst.
+
 **Zugang entfernen** sperrt den Client aus. Seine Backups bleiben im Repo
-(und werden nicht mehr aufgeräumt).
+(und werden nicht mehr aufgeräumt), bei Home Assistant auch seine
+Backup-Schlüssel, damit die Backups wiederherstellbar bleiben.
 
 ### Platte
 
@@ -243,7 +250,12 @@ Home Assistant die Integration **Borg Server** aus diesem Repository:
    Geräte & Dienste → „Entdeckt: Borg Server“ → Hinzufügen. Zugangsdaten
    muss man nicht eintippen.
 3. Einstellungen → System → Backups → Backup-Einstellungen: Speicherort
-   **Borg Server** anhaken und für ihn die **Verschlüsselung ausschalten**.
+   **Borg Server** anhaken.
+4. Verschlüsselung (empfohlen): für **Borg Server** an lassen und in der App
+   unter Clients → `homeassistant` → **Backup-Schlüssel hinterlegen** den
+   Verschlüsselungsschlüssel dieses Home Assistant eintragen (siehe
+   „Verschlüsselt übertragen“). Ohne Schlüssel die Verschlüsselung für Borg
+   Server ausschalten, sonst kann Borg nicht deduplizieren.
 
 So läuft ein Backup:
 
@@ -256,8 +268,41 @@ So läuft ein Backup:
   kostet bei jedem weiteren Backup kaum Platz.
 - Zum Herunterladen oder Wiederherstellen baut die App das Backup wieder
   zusammen (gleiche Einträge, gleiche Dateien, innere Archive neu gepackt).
-- Verschlüsselte HA-Backups lassen sich nicht entpacken; sie werden
-  unverändert gespeichert und kaum dedupliziert.
+- Verschlüsselte HA-Backups entschlüsselt die App mit dem hinterlegten
+  Schlüssel (siehe unten). Ohne passenden Schlüssel werden sie unverändert
+  gespeichert und kaum dedupliziert; die Client-Karte zählt solche Backups.
+
+### Verschlüsselt übertragen
+
+Home Assistant kann Backups für jeden Speicherort verschlüsseln (SecureTar,
+mit dem Verschlüsselungsschlüssel aus dem Notfall-Kit). Für Borg Server lohnt
+sich das: Die Verbindung zur App ist HTTP ohne TLS, mit Verschlüsselung geht
+der Inhalt der Backups trotzdem nur verschlüsselt durchs Netz.
+
+- **Schlüssel hinterlegen**: Clients → Karte des Home Assistant →
+  **Backup-Schlüssel hinterlegen**. Den Schlüssel findet man in Home
+  Assistant unter Einstellungen → System → Backups → Backup-Einstellungen →
+  Verschlüsselungsschlüssel (auch im Notfall-Kit).
+- **Beim Übernehmen** ins Repo entschlüsselt die App die inneren Archive mit
+  diesem Schlüssel und speichert sie entpackt, Borg dedupliziert wie bei
+  unverschlüsselten Backups. Im Repo liegen die Daten danach so lesbar wie
+  alle anderen (das Repo ist unverschlüsselt, siehe „Grenzen“).
+- **Beim Herunterladen und Wiederherstellen** verschlüsselt die App das
+  Backup wieder mit demselben Schlüssel und derselben SecureTar-Version.
+  Home Assistant bekommt also ein gültiges verschlüsseltes Backup und fragt
+  beim Wiederherstellen wie gewohnt nach dem Schlüssel.
+- **Schlüssel gewechselt**: Den neuen einfach hinterlegen. Der alte bleibt
+  gespeichert, damit ältere Backups weiter zurückgebaut werden können (die
+  Karte zeigt „dazu N ältere“). „Backup-Schlüssel entfernen“ löscht alle
+  Schlüssel des Clients; verschlüsselt angekommene Backups lassen sich dann
+  erst wieder herunterladen, wenn der passende Schlüssel erneut hinterlegt
+  ist.
+- **Kein oder falscher Schlüssel**: Das Backup wird trotzdem angenommen,
+  aber unverändert gespeichert (keine Deduplizierung). Das Log nennt es, und
+  die Client-Karte zählt solche Backups.
+
+Die Schlüssel stehen nur in `/data/ha_backup_keys.json` (Rechte 0600) und mit
+der Identität auf der Platte, nie im Log, in der Oberfläche oder in der API.
 
 Wie viele Backups bleiben, regelt Home Assistant. Löscht HA ein Backup,
 entfernt die App das Archiv; den Platz gibt die nächste Wartung frei.
@@ -281,10 +326,12 @@ eigene Überfällig-Grenze und ein eigenes MQTT-Gerät „Borg &lt;name&gt;“.
 3. Im anderen Home Assistant die Integration **Borg Server** installieren
    (HACS wie oben) und von Hand mit Host, Port und Token einrichten.
 4. Dort unter Einstellungen → System → Backups den Speicherort **Borg
-   Server** wählen und die Verschlüsselung dafür ausschalten.
+   Server** wählen. Verschlüsselung an lassen und den Schlüssel dieses Home
+   Assistant in der App an seiner Client-Karte hinterlegen (siehe
+   „Verschlüsselt übertragen“); jedes HA hat seinen eigenen Schlüssel.
 
-Der Zugang läuft über HTTP ohne Verschlüsselung: nur im eigenen Netz oder
-über VPN. Bis 0.5.7 landeten alle Home Assistants gemeinsam im Client
+Der Zugang läuft über HTTP ohne TLS (Backup-Inhalte nur verschlüsselt, wenn
+die Verschlüsselung an ist): nur im eigenen Netz oder über VPN. Bis 0.5.7 landeten alle Home Assistants gemeinsam im Client
 `homeassistant`; diese Backups bleiben dort.
 
 ## Puffer
@@ -384,7 +431,8 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
   im Puffer; im Repo wird es dedupliziert.
 - Gepufferte Archive lassen sich erst nach der Übertragung herunterladen.
 - Wer Zugriff auf die Platte selbst hat, kann alles lesen (unverschlüsselt),
-  auch den privaten SSH-Host-Key und das Token unter `.borgsrv/identity`.
+  auch den privaten SSH-Host-Key, das Token und die HA-Backup-Schlüssel unter
+  `.borgsrv/identity`.
 - Der Wächter arbeitet mit Borg 1.4 und unverschlüsselten Repos. Die App ist
   auf diese Reihe festgelegt: Liefert Alpine eine andere Borg-Fassung, baut
   das Image nicht, statt mit einem unpassenden Wächter zu starten. Welche

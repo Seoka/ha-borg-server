@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Identität der App auf der Platte spiegeln, damit die Platte selbsttragend ist.
 
-Zur Identität gehören die SSH-Host-Keys, die Clients, die Einstellungen und das
-Token des HA-Speicherorts. Sie liegen in /data und zusätzlich auf der Platte unter
-``.borgsrv/identity``. Steckt die Platte an einem anderen Host (neue Installation
-der App), übernimmt die App beim Start alles von der Platte: die Clients behalten
-Host-Key, Zugang und Einstellungen, nur die Adresse ändert sich.
+Zur Identität gehören die SSH-Host-Keys, die Clients, die Einstellungen, das
+Token des HA-Speicherorts und die HA-Backup-Schlüssel. Sie liegen in /data und
+zusätzlich auf der Platte unter ``.borgsrv/identity``. Steckt die Platte an einem
+anderen Host (neue Installation der App), übernimmt die App beim Start alles von
+der Platte: die Clients behalten Host-Key, Zugang und Einstellungen, nur die
+Adresse ändert sich.
 
 Abgleich beim Einhängen (``sync``) über Prüfsummen. In /data steht, welcher Stand
 zuletzt auf der Platte lag (``state/identity.json``):
@@ -34,8 +35,10 @@ FILES = (
     "clients.json",
     "settings.json",
     "ha_agent_token",
+    "ha_backup_keys.json",
 )
-SECRET = ("ssh/ssh_host_ed25519_key", "ssh/ssh_host_rsa_key", "ha_agent_token", "settings.json")
+SECRET = ("ssh/ssh_host_ed25519_key", "ssh/ssh_host_rsa_key", "ha_agent_token", "settings.json",
+          "ha_backup_keys.json")
 FRESH_MARKERS = ("clients.json", "settings.json")
 META = "meta.json"
 MISSING_FILE_MARK = b"-"

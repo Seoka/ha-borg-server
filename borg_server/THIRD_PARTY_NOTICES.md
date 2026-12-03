@@ -13,6 +13,8 @@ Diese Lizenzen gelten für die jeweilige Software unverändert weiter.
 | --- | --- | --- | --- |
 | BorgBackup 1.4 | `borg serve`, Wartung; der Wächter (`serve.py`, `readview.py`, `manifest.py`, `merge.py`, `repoinfo.py`, `usage.py`, `borgro.py`) nutzt borg-Module direkt | BSD-3-Clause | https://github.com/borgbackup/borg |
 | Eclipse Paho MQTT Python Client 2.2 | MQTT-Geräte in Home Assistant | EPL-2.0 oder EDL-1.0 (BSD-3-Clause); die App nutzt es unter EDL-1.0 | https://github.com/eclipse-paho/paho.mqtt.python |
+| securetar 2026.10 | verschlüsselte HA-Backups (SecureTar v2/v3) entschlüsseln und wieder verschlüsseln | Apache-2.0 | https://github.com/pvizeli/securetar |
+| cryptography, PyNaCl (libsodium) | Verschlüsselung für securetar (Alpine-Pakete) | Apache-2.0 oder BSD-3-Clause; PyNaCl Apache-2.0, libsodium ISC | https://github.com/pyca/cryptography, https://github.com/pyca/pynacl |
 | Python 3.14 | Laufzeit | PSF-2.0 | https://www.python.org |
 | msgpack (über borg) | Datenformat von borg | Apache-2.0 | https://github.com/msgpack/msgpack-python |
 | OpenSSH | SSH-Zugang der Clients | SSH-OpenSSH (BSD-artig) | https://www.openssh.com |

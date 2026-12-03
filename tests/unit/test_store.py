@@ -190,7 +190,7 @@ def test_ha_clients(st, ssh_key):
     assert store.public_view(st.get("seoka"))["kind"] == "ssh"
     store.write_authorized_keys(st.clients(), True)
     keys = open(store.AUTH_FILE).read()
-    assert "--client seoka" in keys and "pi" not in keys and "homeassistant" not in keys
+    assert "--client seoka" in keys and "--client pi" not in keys and "--client homeassistant" not in keys
 
 
 def test_retention_text():

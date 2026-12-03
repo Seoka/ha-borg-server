@@ -2,6 +2,17 @@
 
 ## Unveröffentlicht
 
+- **HA-Backups verschlüsselt übertragen**: In Home Assistant darf die
+  Verschlüsselung für den Speicherort „Borg Server“ jetzt an bleiben. An der
+  Client-Karte jedes Home Assistant lässt sich dessen Backup-Schlüssel
+  hinterlegen; die App entschlüsselt die Backups damit beim Übernehmen ins
+  Repo (Borg dedupliziert wie bisher) und verschlüsselt sie beim
+  Herunterladen und Wiederherstellen wieder (SecureTar v2 und v3, gleiche
+  Version wie angeliefert). Ein neuer Schlüssel ersetzt den alten nicht,
+  ältere Backups bleiben wiederherstellbar. Ohne passenden Schlüssel wird das
+  Backup unverändert gespeichert und auf der Karte gezählt. Neu im Image:
+  securetar (Apache-2.0) mit cryptography und PyNaCl.
+
 - **Schlüssel ersetzen**: Neuer Knopf an jedem SSH-Client. Für ein neues
   Gerät (z. B. Handy-Wechsel) den neuen Public-Key einfügen; Name, Archive
   und Einstellungen bleiben, der alte Schlüssel gilt nicht mehr, und das
