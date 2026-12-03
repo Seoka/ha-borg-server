@@ -210,16 +210,37 @@ für 8775 eintragen (Standard: aus). Der Zugang bleibt durch das Token
 geschützt, läuft aber über HTTP ohne Verschlüsselung: nur im eigenen Netz
 oder über VPN.
 
-**MQTT-Broker**: leer = der Broker des Home Assistant auf diesem Host (vom
-Supervisor). Mit eigenem Broker (Host, Port, Benutzer, Passwort, TLS)
-erscheinen die Sensoren in dem Home Assistant, das diesen Broker nutzt. Die
+**MQTT-Broker**: eine Liste von Brokern, jeder einzeln an- und
+abschaltbar. „Home Assistant (dieser Host)“ ist der Broker des Home
+Assistant, in dem die App läuft (vom Supervisor, z. B. Mosquitto); er steht
+immer in der Liste. Mit „+ Broker“ kommen weitere dazu (Name, Adresse, Port,
+Benutzer, Passwort, TLS, bis zu 10). Je Broker wählt man, welche Daten
+dorthin gehen:
+
+| Daten | Entitäten |
+| --- | --- |
+| Platte & Speicher | freier Platz, Belegung, Puffer belegt, Platte eingehängt, Plattenproblem |
+| SMART & Temperatur | SMART, Plattentemperatur |
+| Wartung | letzte Wartung, Buttons „Wartung starten“ und „Prüfung starten“ |
+| Clients | je Client ein Gerät „Borg &lt;client&gt;“; alle Clients (auch künftige) oder nur gewählte |
+
+Abgewählte Daten, abgeschaltete und entfernte Broker räumt die App beim
+Speichern auf dem jeweiligen Broker weg, die Entitäten verschwinden dann aus
+dem Home Assistant dort. Neben jedem Broker steht, ob er verbunden ist. Die
 Geräte und Entitäten behalten ihre IDs, ein Umzug der App ändert in Home
-Assistant also nichts. Das Passwort wird nicht wieder angezeigt; leer lassen
+Assistant also nichts. Passwörter werden nicht wieder angezeigt; leer lassen
 heißt unverändert.
+
+Bis 0.5.8 gab es genau einen Broker. Beim Update wird er übernommen: War ein
+eigener Broker eingetragen, steht er mit allen Daten in der Liste und der
+Broker des Home Assistant ist aus (wie bisher); sonst ist der Broker des
+Home Assistant mit allen Daten an.
 
 ## Home Assistant
 
-Mit einem MQTT-Broker (z. B. Mosquitto) legt die App per Discovery Geräte an:
+Mit einem oder mehreren MQTT-Brokern (z. B. Mosquitto) legt die App per
+Discovery Geräte an (je Broker nur die gewählten Daten, siehe
+Einstellungen):
 
 - **Borg Server**: freier Platz, Belegung, **Puffer belegt**, Platte eingehängt, SMART,
   Plattentemperatur, Plattenproblem, letzte Wartung, Buttons „Wartung
@@ -357,7 +378,7 @@ root lesbar). Die App gleicht sie bei jedem Start und jeder Änderung ab.
    Host ist dann `homeassistant`. Die bisherigen Backups des alten HA
    bleiben unter `homeassistant` und sind dort weiter wiederherstellbar
    (Backups → als HA-Backup herunterladen). Für die Sensoren im bisherigen
-   Home Assistant dessen MQTT-Broker unter Einstellungen eintragen.
+   Home Assistant dessen MQTT-Broker unter Einstellungen hinzufügen.
 
 Zurück an den alten Host geht genauso: Seine App erkennt, dass sich die
 Identität auf der Platte inzwischen geändert hat, und übernimmt sie. Wurden

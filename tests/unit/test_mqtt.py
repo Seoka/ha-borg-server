@@ -44,15 +44,15 @@ class FakeClient:
 @pytest.fixture
 def m(monkeypatch):
     fake = FakeClient()
-    monkeypatch.setattr(mqtt, "_client", lambda: fake)
+    monkeypatch.setattr(mqtt, "_client", lambda client_id="borg_server": fake)
     cmds = []
     return mqtt.Mqtt({"host": "mq", "port": "1884", "username": "u", "password": "p", "ssl": True},
                      cmds.append, "0.5.6"), fake, cmds
 
 
 def test_real_client_uses_api_v2():
-    c = mqtt._client()
-    assert c._callback_api_version == paho.CallbackAPIVersion.VERSION2
+    c = mqtt._client("borg_server-x")
+    assert c._callback_api_version == paho.CallbackAPIVersion.VERSION2 and c._client_id == b"borg_server-x"
 
 
 def test_lifecycle(m):
@@ -107,3 +107,81 @@ def test_stop_tolerates_errors(m):
         raise OSError("weg")
     fake.publish = boom
     q.stop()
+
+
+def _connected(monkeypatch, selection, repo_names=("a", "b")):
+    fake = FakeClient()
+    monkeypatch.setattr(mqtt, "_client", lambda client_id="borg_server": fake)
+    q = mqtt.Mqtt({"host": "mq"}, lambda c: None, "1", selection, label="Haupt-HA")
+    q.repo_names = list(repo_names)
+    q._on_connect(fake, None, {}, paho.ReasonCode(paho.PacketTypes.CONNACK, "Success"))
+    return q, fake
+
+
+def _announced(fake, component, uid):
+    return bool(fake.published.get(f"homeassistant/{component}/{uid}/config"))
+
+
+def test_only_selected_groups_are_announced_and_others_removed(monkeypatch):
+    q, fake = _connected(monkeypatch, {"data": ["smart", "clients"], "clients": ["a"]})
+    assert _announced(fake, "sensor", "borg_server_smart") and _announced(fake, "sensor", "borg_server_disk_temperature")
+    for component, uid in (("sensor", "borg_server_free_space"), ("sensor", "borg_server_last_maintenance"),
+                           ("button", "borg_server_maintenance"), ("sensor", "borg_b_archives")):
+        assert fake.published[f"homeassistant/{component}/{uid}/config"] == "", uid
+    assert _announced(fake, "sensor", "borg_a_archives")
+    assert ("sub", "borg_server/cmd/#") not in fake.calls, "ohne Wartung keine Befehle"
+    q.publish_state({"free_gib": 5, "smart": "OK", "temperature": 30, "last_maintenance": "t"},
+                    {"a": {"archives": 2}, "b": {"archives": 3}})
+    assert json.loads(fake.published["borg_server/state"]) == {"smart": "OK", "temperature": 30}
+    assert json.loads(fake.published["borg_server/repo/a"])["archives"] == 2
+    assert fake.published["borg_server/repo/b"] == "", "nicht gewählter Client bekommt keine Daten"
+
+
+def test_clients_only_without_server_device(monkeypatch):
+    q, fake = _connected(monkeypatch, {"data": ["clients"], "clients": None})
+    cfg = json.loads(fake.published["homeassistant/sensor/borg_a_archives/config"])
+    assert "via_device" not in cfg["device"], "Server-Gerät gibt es auf diesem Broker nicht"
+    assert fake.published["borg_server/state"] == ""
+    q.publish_state({"free_gib": 5}, {"a": {}, "b": {}})
+    assert fake.published["borg_server/state"] == "" and fake.published["borg_server/repo/b"]
+
+
+def test_nothing_selected(monkeypatch):
+    q, fake = _connected(monkeypatch, {"data": [], "clients": None})
+    assert not any(v for k, v in fake.published.items() if k.endswith("/config"))
+    assert q.selected_repos(["a"]) == []
+
+
+def test_server_fields():
+    state = {"free_gib": 1, "mounted": True, "smart": "OK", "smart_detail": {}, "temperature": 30,
+             "last_maintenance": "t", "maintenance_state": "ok", "maintenance_repo": "r"}
+    assert mqtt.server_fields(state, ["disk", "smart", "maintenance", "clients"]) == state
+    assert mqtt.server_fields(state, ["disk"]) == {"free_gib": 1, "mounted": True}
+    assert mqtt.server_fields(state, ["maintenance"]) == {"last_maintenance": "t", "maintenance_state": "ok",
+                                                          "maintenance_repo": "r"}
+
+
+def test_retire_removes_everything(monkeypatch):
+    q, fake = _connected(monkeypatch, {"data": ["disk", "smart", "maintenance", "clients"], "clients": None})
+    assert _announced(fake, "button", "borg_server_check")
+    q.retire()
+    assert not any(v for k, v in fake.published.items() if k.endswith("/config"))
+    assert fake.published["borg_server/state"] == "" and fake.published[mqtt.AVAIL] == "offline"
+
+
+def test_retire_when_not_connected_or_failing(monkeypatch, m):
+    q, fake, _ = m
+    q.retire()
+    assert ("disconnect",) in fake.calls
+    q.connected.set()
+    q._clear_server_groups = lambda groups: 1 / 0
+    q.retire()
+
+
+def test_hub_isolates_broken_broker(monkeypatch):
+    hub = mqtt.Hub(lambda c: None, "1")
+    good = SimpleNamespace(label="gut", published=[], publish_state=lambda s, r: good.published.append(s))
+    bad = SimpleNamespace(label="kaputt", publish_state=lambda s, r: 1 / 0)
+    hub.links = {"a": bad, "b": good}
+    hub.publish_state({"x": 1}, {})
+    assert good.published == [{"x": 1}]

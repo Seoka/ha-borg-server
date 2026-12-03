@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import threading
 
-from . import identity, naming, util
+from . import identity, mqttbrokers, naming, util
 
 CLIENTS_FILE = os.path.join(util.DATA_DIR, "clients.json")
 SETTINGS_FILE = os.path.join(util.DATA_DIR, "settings.json")
@@ -78,11 +78,6 @@ DEFAULT_SETTINGS = {
     "buffer_gib": 20,
     "ha_lan": False,
     "ha_lan_from": "",
-    "mqtt_host": "",
-    "mqtt_port": 1883,
-    "mqtt_user": "",
-    "mqtt_password": "",
-    "mqtt_tls": False,
 }
 BUFFER_GIB_MAX = 2000
 
@@ -307,18 +302,8 @@ def lan_networks(text):
 
 
 def public_settings(s):
-    """Einstellungen für die Oberfläche: das MQTT-Passwort verlässt die App nicht."""
-    v = {k: val for k, val in s.items() if k != "mqtt_password"}
-    v["mqtt_password_set"] = bool(s.get("mqtt_password"))
-    return v
-
-
-def mqtt_config(s):
-    """Eigener Broker aus den Einstellungen oder None (dann der vom Supervisor)."""
-    if not s.get("mqtt_host"):
-        return None
-    return {"host": s["mqtt_host"], "port": int(s.get("mqtt_port") or 1883), "username": s.get("mqtt_user") or "",
-            "password": s.get("mqtt_password") or "", "ssl": bool(s.get("mqtt_tls"))}
+    """Einstellungen für die Oberfläche: MQTT-Passwörter verlassen die App nicht."""
+    return {**s, "mqtt_brokers": mqttbrokers.public_view(s["mqtt_brokers"])}
 
 
 def _validated_host(value, message):
@@ -372,27 +357,13 @@ def _apply_ha_lan(settings, data):
     settings["ha_lan_from"] = allowed
 
 
-def _validated_mqtt_port(data, settings):
+def _apply_mqtt_brokers(settings, data):
+    if "mqtt_brokers" not in data:
+        return
     try:
-        port = int(data.get("mqtt_port", settings["mqtt_port"]) or 1883)
-    except (TypeError, ValueError) as e:
-        raise ValidationError("MQTT-Port: Zahl.") from e
-    if not 1 <= port <= 65535:
-        raise ValidationError("MQTT-Port: 1 bis 65535.")
-    return port
-
-
-def _apply_mqtt(settings, data):
-    host = _validated_host(data.get("mqtt_host", settings["mqtt_host"]), "MQTT-Broker: Hostname oder IP ohne Port.")
-    settings["mqtt_host"] = host
-    settings["mqtt_port"] = _validated_mqtt_port(data, settings)
-    settings["mqtt_user"] = str(data.get("mqtt_user", settings["mqtt_user"]) or "").strip()
-    new_password = data.get("mqtt_password")
-    if new_password:
-        settings["mqtt_password"] = str(new_password)
-    if not settings["mqtt_user"] or not host:
-        settings["mqtt_password"] = ""
-    settings["mqtt_tls"] = bool(data.get("mqtt_tls", settings["mqtt_tls"]))
+        settings["mqtt_brokers"] = mqttbrokers.validate(data["mqtt_brokers"], settings["mqtt_brokers"])
+    except mqttbrokers.BrokerError as e:
+        raise ValidationError(str(e)) from e
 
 
 class Store:
@@ -519,7 +490,7 @@ class Store:
         s.update(util.read_json(SETTINGS_FILE, {}))
         if s.get("archive_template") == naming.OLD_DEFAULT:
             s["archive_template"] = naming.DEFAULT_TEMPLATE
-        return s
+        return mqttbrokers.migrate(s)
 
     def set_settings(self, data):
         """Geänderte Einstellungen prüfen und speichern; fehlende Felder bleiben, wie sie sind."""
@@ -531,7 +502,7 @@ class Store:
             _apply_check(s, data)
             _apply_buffer_size(s, data)
             _apply_ha_lan(s, data)
-            _apply_mqtt(s, data)
+            _apply_mqtt_brokers(s, data)
             util.write_json(SETTINGS_FILE, s)
             mirror()
             return s

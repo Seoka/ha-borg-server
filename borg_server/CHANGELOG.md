@@ -2,6 +2,13 @@
 
 ## Unveröffentlicht
 
+- **Mehrere MQTT-Broker mit Datenauswahl**: In den Einstellungen stehen
+  beliebig viele Broker (bis zu 10 eigene plus den des Home Assistant), jeder
+  einzeln an- und abschaltbar und mit Verbindungsanzeige. Je Broker wählt
+  man die Daten: Platte & Speicher, SMART & Temperatur, Wartung (mit den
+  Buttons) und Clients (alle oder nur gewählte). Abgewähltes und entfernte
+  Broker werden dort wieder aufgeräumt. Die bisherige Einstellung wird beim
+  Update ohne Zutun übernommen.
 - **Schlüssel ersetzen**: Neuer Knopf an jedem SSH-Client. Für ein neues
   Gerät (z. B. Handy-Wechsel) den neuen Public-Key einfügen; Name, Archive
   und Einstellungen bleiben, der alte Schlüssel gilt nicht mehr, und das
