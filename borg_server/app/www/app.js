@@ -628,7 +628,7 @@ async function loadSettings() {
   sform.client_host.value = s.client_host || "";
   sform.archive_template.value = s.archive_template || "";
   sform.check.value = s.check || "sun";
-  sform.check_data.checked = !!s.check_data;
+  sform.check_data.value = s.check_data ? "1" : "";
   sform.buffer_gib.value = s.buffer_gib || 20;
   sform.ha_lan.checked = !!s.ha_lan;
   sform.ha_lan_from.value = s.ha_lan_from || "";
@@ -663,7 +663,7 @@ sform.addEventListener("submit", async (ev) => {
         !confirm("Neues Namensschema: Alle vorhandenen Archive werden umbenannt. Weiter?")) return;
     await api("settings", "POST", {
       client_host: sform.client_host.value.trim(), archive_template: tpl,
-      check: sform.check.value, check_data: sform.check_data.checked, buffer_gib: Number(sform.buffer_gib.value),
+      check: sform.check.value, check_data: sform.check_data.value === "1", buffer_gib: Number(sform.buffer_gib.value),
       ha_lan: sform.ha_lan.checked, ha_lan_from: sform.ha_lan_from.value.trim(),
       mqtt_host: sform.mqtt_host.value.trim(), mqtt_port: Number(sform.mqtt_port.value) || 1883,
       mqtt_user: sform.mqtt_user.value.trim(), mqtt_password: sform.mqtt_password.value, mqtt_tls: sform.mqtt_tls.checked,

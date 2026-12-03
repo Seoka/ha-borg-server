@@ -264,7 +264,8 @@ cat ~/.ssh/borg_ha.pub</pre>
       </div>
 
       <h2>Prüfung des Repos</h2>
-      <label class="narrow">Wann
+      <div class="grid">
+      <label>Wann
         <select name="check">
           <option value="sun">Sonntags</option><option value="mon">Montags</option>
           <option value="tue">Dienstags</option><option value="wed">Mittwochs</option>
@@ -273,7 +274,13 @@ cat ~/.ssh/borg_ha.pub</pre>
           <option value="never">Nie</option>
         </select>
       </label>
-      <label class="check"><input type="checkbox" name="check_data"><span>Vollständig prüfen</span></label>
+      <label>Umfang
+        <select name="check_data">
+          <option value="">Normal (schnell)</option>
+          <option value="1">Vollständig (liest alle Daten)</option>
+        </select>
+      </label>
+      </div>
       <details class="info"><summary>Normal oder vollständig?</summary>
         <p>Normal prüft die Struktur von Repo und Archiven, das geht schnell. Vollständig liest zusätzlich alle Daten
           und dauert bei großen Platten Stunden. Die Prüfung läuft am gewählten Tag nach der Wartung.</p></details>

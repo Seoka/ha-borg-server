@@ -15,7 +15,9 @@
   Infoboxen unter dem jeweiligen Feld. Der Block „Home Assistant auf einem
   anderen Host“ heißt jetzt „Andere Home Assistants“, mit einem klaren
   Haken und einer Schritt-für-Schritt-Anleitung in der Infobox. „Prüfung
-  des Repos“ steht untereinander statt schief nebeneinander.
+  des Repos“ hat zwei gleich große Auswahlfelder, „Wann“ und „Umfang“
+  (Normal oder Vollständig). Felder in einer Zeile stehen bündig, auch
+  wenn eine Beschriftung umbricht.
 
 - **Schlüssel ersetzen**: Neuer Knopf an jedem SSH-Client. Für ein neues
   Gerät (z. B. Handy-Wechsel) den neuen Public-Key einfügen; Name, Archive

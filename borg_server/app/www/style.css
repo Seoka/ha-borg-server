@@ -40,14 +40,16 @@ input, select, textarea { display: block; width: 100%; margin-top: 4px; padding:
 textarea { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
 label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; }
 label.check input { width: auto; margin-top: 3px; flex: none; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; align-items: end; }
+.grid > label.check { min-height: 40px; align-items: center; }
+.grid > label.check input { margin-top: 0; }
+small:empty { display: none; }
 details { margin: 10px 0; } summary { cursor: pointer; font-weight: 600; color: var(--accent); }
 details.info { margin: 4px 0 12px; font-size: 13.5px; color: var(--muted); }
 details.info summary { font-size: 13px; }
 details.info[open] { border-left: 3px solid var(--accent); padding-left: 10px; }
 details.info p, details.info ol, details.info ul { margin: 6px 0; }
 details.info ol, details.info ul { padding-left: 18px; }
-label.narrow { max-width: 260px; }
 pre.snippet { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px;
   overflow-x: auto; font-size: 12.5px; white-space: pre; margin: 6px 0; }
 pre.snippet.small { font-size: 12px; font-weight: 400; }
