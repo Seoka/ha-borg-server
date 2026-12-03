@@ -2,7 +2,7 @@
 import os
 
 import pytest
-from borgsrv import naming, store
+from borgsrv import mqttbrokers, naming, store, util
 
 
 @pytest.fixture
@@ -94,7 +94,6 @@ def test_replace_key(st, ssh_key, other_ssh_key):
 
 
 def test_old_records_are_cleaned_on_read(st, ssh_key):
-    from borgsrv import util
     util.write_json(store.CLIENTS_FILE, [{"name": "a", "public_key": ssh_key, "retention": "client",
                                           "passphrase": "alt"}])
     assert st.clients()[1:] == [{"name": "a", "public_key": ssh_key, "retention": "alle"}]
@@ -114,30 +113,93 @@ def test_settings(st):
                      ({"buffer_gib": 0}, "1 bis")):
         with pytest.raises(store.ValidationError, match=msg):
             st.set_settings(bad)
-    from borgsrv import util
     util.write_json(store.SETTINGS_FILE, {"archive_template": naming.OLD_DEFAULT})
     assert st.settings()["archive_template"] == naming.DEFAULT_TEMPLATE
 
 
 def test_network_settings(st):
-    s = st.set_settings({"ha_lan": 1, "ha_lan_from": "192.168.178.97, 10.0.0.0/8", "mqtt_host": "mq.lan",
-                         "mqtt_port": "1884", "mqtt_user": "u", "mqtt_password": "p", "mqtt_tls": 1})
+    s = st.set_settings({"ha_lan": 1, "ha_lan_from": "192.168.178.97, 10.0.0.0/8"})
     assert s["ha_lan"] is True and s["ha_lan_from"] == "192.168.178.97,10.0.0.0/8"
     assert [str(n) for n in store.lan_networks(s["ha_lan_from"])] == ["192.168.178.97/32", "10.0.0.0/8"]
-    assert store.mqtt_config(s) == {"host": "mq.lan", "port": 1884, "username": "u", "password": "p", "ssl": True}
-    s = st.set_settings({"mqtt_password": ""})
-    assert s["mqtt_password"] == "p", "leeres Passwort lässt das alte stehen"
-    v = store.public_settings(s)
-    assert "mqtt_password" not in v and v["mqtt_password_set"] is True
-    s = st.set_settings({"mqtt_user": ""})
-    assert s["mqtt_password"] == "", "ohne Benutzer kein Passwort"
-    assert store.public_settings(s)["mqtt_password_set"] is False
-    s = st.set_settings({"mqtt_host": ""})
-    assert store.mqtt_config(s) is None
-    for bad, msg in (({"ha_lan_from": "192.168.1.300"}, "LAN"), ({"mqtt_host": "a b"}, "Broker"),
-                     ({"mqtt_port": "x"}, "Zahl"), ({"mqtt_port": 70000}, "65535")):
-        with pytest.raises(store.ValidationError, match=msg):
-            st.set_settings(bad)
+    with pytest.raises(store.ValidationError, match="LAN"):
+        st.set_settings({"ha_lan_from": "192.168.1.300"})
+
+
+def test_mqtt_brokers_default_is_supervisor_with_everything(st):
+    brokers = st.settings()["mqtt_brokers"]
+    assert brokers == [mqttbrokers.supervisor_broker()]
+    assert brokers[0]["data"] == ["disk", "smart", "maintenance", "clients"] and brokers[0]["clients"] is None
+
+
+def test_mqtt_migration_of_own_broker_from_0_5_8(st):
+    util.write_json(store.SETTINGS_FILE, {"mqtt_host": "mq.lan", "mqtt_port": 8883, "mqtt_user": "u",
+                                          "mqtt_password": "p", "mqtt_tls": True, "buffer_gib": 7})
+    s = st.settings()
+    assert not any(k.startswith("mqtt_") and k != "mqtt_brokers" for k in s)
+    sup, own = s["mqtt_brokers"]
+    assert sup["id"] == "homeassistant" and sup["enabled"] is False
+    assert own == {"id": "broker1", "source": "own", "name": "mq.lan", "enabled": True, "host": "mq.lan",
+                   "port": 8883, "user": "u", "password": "p", "tls": True,
+                   "data": ["disk", "smart", "maintenance", "clients"], "clients": None}
+    assert st.settings() == s, "Migration ist bis zum Speichern stabil"
+    saved = st.set_settings({"buffer_gib": 8})
+    assert "mqtt_host" not in util.read_json(store.SETTINGS_FILE, {}) and saved["mqtt_brokers"] == s["mqtt_brokers"]
+
+
+def test_mqtt_migration_without_own_broker_keeps_supervisor(st):
+    util.write_json(store.SETTINGS_FILE, {"mqtt_host": "", "mqtt_port": 1883, "mqtt_user": "", "mqtt_password": ""})
+    assert st.settings()["mqtt_brokers"] == [mqttbrokers.supervisor_broker()]
+
+
+def test_mqtt_supervisor_broker_cannot_be_removed(st):
+    util.write_json(store.SETTINGS_FILE, {"mqtt_brokers": [{**mqttbrokers.supervisor_broker(), "id": "x"}]})
+    assert st.settings()["mqtt_brokers"][0]["id"] == "homeassistant"
+    s = st.set_settings({"mqtt_brokers": []})
+    assert [b["id"] for b in s["mqtt_brokers"]] == ["homeassistant"]
+
+
+def test_mqtt_several_brokers_with_selection(st):
+    s = st.set_settings({"mqtt_brokers": [
+        {"id": "homeassistant", "enabled": False, "data": ["clients"], "clients": ["seoka", "seoka", "dev"]},
+        {"name": "Haupt-HA", "host": "mq.lan", "port": "1884", "user": "u", "password": "p", "tls": 1,
+         "data": ["smart", "disk"]},
+        {"host": "10.0.0.2", "data": []},
+    ]})
+    sup, main_ha, other = s["mqtt_brokers"]
+    assert sup["enabled"] is False and sup["data"] == ["clients"] and sup["clients"] == ["dev", "seoka"]
+    assert sup["name"] == "Home Assistant (dieser Host)"
+    assert main_ha["data"] == ["disk", "smart"] and main_ha["port"] == 1884 and main_ha["tls"] is True
+    assert main_ha["password"] == "p" and main_ha["clients"] is None and main_ha["enabled"] is True
+    assert other["name"] == "10.0.0.2" and other["data"] == [] and other["id"] != main_ha["id"]
+    view = store.public_settings(s)["mqtt_brokers"]
+    assert all("password" not in b for b in view) and view[1]["password_set"] is True
+    assert view[2]["password_set"] is False
+    s = st.set_settings({"mqtt_brokers": [{**view[1], "password": ""}, {**view[2], "user": "x", "password": ""}]})
+    assert s["mqtt_brokers"][1]["password"] == "p", "leeres Passwort lässt das alte stehen"
+    assert s["mqtt_brokers"][2]["password"] == "" and s["mqtt_brokers"][2]["user"] == "x"
+    s = st.set_settings({"mqtt_brokers": [{**view[1], "user": ""}]})
+    assert s["mqtt_brokers"][1]["password"] == "", "ohne Benutzer kein Passwort"
+    assert st.set_settings({"buffer_gib": 3})["mqtt_brokers"] == s["mqtt_brokers"], "ohne Liste bleibt alles"
+
+
+@pytest.mark.parametrize("brokers, msg", [
+    ("x", "Liste"),
+    (["x"], "ungültig"),
+    ([{"host": ""}], "Adresse"),
+    ([{"host": "a b"}], "Hostname"),
+    ([{"host": "mq", "port": "x"}], "Zahl"),
+    ([{"host": "mq", "port": 70000}], "65535"),
+    ([{"host": "mq", "name": "n" * 41}], "40"),
+    ([{"host": "mq", "data": ["alles"]}], "Datengruppe"),
+    ([{"host": "mq", "data": "disk"}], "Datengruppe"),
+    ([{"host": "mq", "clients": "seoka"}], "Liste von Namen"),
+    ([{"host": "mq", "clients": ["Gross"]}], "Liste von Namen"),
+    ([{"host": "MQ"}, {"host": "mq", "port": 1883}], "doppelt"),
+    ([{"host": f"mq{i}"} for i in range(11)], "höchstens"),
+])
+def test_mqtt_broker_validation(st, brokers, msg):
+    with pytest.raises(store.ValidationError, match=msg):
+        st.set_settings({"mqtt_brokers": brokers})
 
 
 def test_authorized_keys(st, ssh_key):
@@ -151,7 +213,6 @@ def test_authorized_keys(st, ssh_key):
 
 
 def test_ha_clients(st, ssh_key):
-    from borgsrv import util
     local = st.clients()[0]
     assert local["name"] == "homeassistant" and store.is_ha(local) and local["overdue_hours"] == 0
     assert st.ha_client_names() == ["homeassistant"] and st.ssh_clients() == []

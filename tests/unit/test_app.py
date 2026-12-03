@@ -14,7 +14,18 @@ from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
-from borgsrv import disks, downloads, haagent, main, repo, store, transfer, util, web
+from borgsrv import (
+    disks,
+    downloads,
+    haagent,
+    main,
+    mqttbrokers,
+    repo,
+    store,
+    transfer,
+    util,
+    web,
+)
 from conftest import borg_create, make_source
 
 MiB = 1024 * 1024
@@ -278,10 +289,12 @@ def test_format_and_mount_errors(app, monkeypatch):
 
 def test_status_publish_and_scheduler(app, monkeypatch):
     published = []
-    app.mqtt = SimpleNamespace(publish_state=lambda s, r: published.append((s, r)))
+    app.mqtt = SimpleNamespace(links={"x": 1}, publish_state=lambda s, r: published.append((s, r)))
     app.refresh_status(force=True)
     assert published and published[-1][0]["mounted"] is True
-    app.mqtt = SimpleNamespace(publish_state=lambda s, r: 1 / 0)
+    app.mqtt = SimpleNamespace(links={"x": 1}, publish_state=lambda s, r: 1 / 0)
+    app.publish()
+    app.mqtt = SimpleNamespace(links={}, publish_state=lambda s, r: 1 / 0)
     app.publish()
     monkeypatch.setattr(app.archive_status, "refresh", lambda force=False: 1 / 0)
     monkeypatch.setattr(main.haagent, "status", lambda: 1 / 0)
@@ -317,12 +330,12 @@ def test_run_and_shutdown(app, monkeypatch):
     app.stopping.set()
     app.run()
     assert not app.sshd.running
-    fake = SimpleNamespace(start=lambda: None, stop=lambda: None, repo_names=None)
+    fake = SimpleNamespace(start=lambda: None, stop=lambda: None, repo_names=None, label="mq")
     monkeypatch.setattr(main.supervisor, "mqtt", lambda: {"host": "mq"})
-    monkeypatch.setattr(main.mqtt, "Mqtt", lambda *a: fake)
+    monkeypatch.setattr(main.mqtt, "Mqtt", lambda *a, **kw: fake)
     monkeypatch.setattr(main.disks, "umount", lambda: (_ for _ in ()).throw(disks.DiskError("belegt")))
     app.run()
-    assert fake.repo_names == ["homeassistant"]
+    assert fake.repo_names == ["homeassistant"] and not app.mqtt.links
     assert main.borg_version().startswith("borg 1.4")
     assert main.App._borg_running() in (True, False)
 
@@ -356,7 +369,7 @@ def test_identity_and_network_settings(app, monkeypatch, ssh_key):
     assert api(app, "GET", "/api/state")[1]["identity"]["on_disk"] is True
     assert api(app, "POST", "/api/identity", {"keep": "x"})[0] == 400
     restarted = []
-    monkeypatch.setattr(app, "restart_mqtt", lambda: restarted.append(1))
+    monkeypatch.setattr(app, "apply_mqtt", lambda: restarted.append(1))
     monkeypatch.setattr(main.haapi, "announce", lambda: None)
     assert api(app, "POST", "/api/identity", {"keep": "disk"})[0] == 200 and restarted
     assert api(app, "POST", "/api/identity", {"keep": "data"})[0] == 200
@@ -369,14 +382,18 @@ def test_identity_and_network_settings(app, monkeypatch, ssh_key):
 
 def _check_ha_lan_and_own_mqtt_broker(app, monkeypatch):
     restarted = []
-    monkeypatch.setattr(app, "restart_mqtt", lambda: restarted.append(1))
+    monkeypatch.setattr(app, "apply_mqtt", lambda: restarted.append(1))
+    own = {"host": "192.168.178.97", "user": "borg", "password": "geheim"}
     st, s, _ = api(app, "POST", "/api/settings", {"ha_lan": True, "ha_lan_from": "192.168.178.0/24",
-                                                  "mqtt_host": "192.168.178.97", "mqtt_user": "borg",
-                                                  "mqtt_password": "geheim"})
-    assert st == 200 and s["ha_lan"] is True and "mqtt_password" not in s and s["mqtt_password_set"] is True
+                                                  "mqtt_brokers": [own]})
+    assert st == 200 and s["ha_lan"] is True and "geheim" not in json.dumps(s)
+    assert s["mqtt_brokers"][1]["password_set"] is True
     assert restarted == [1]
     assert api(app, "POST", "/api/settings", {"buffer_gib": 4})[0] == 200 and restarted == [1]
-    assert "mqtt_password" not in api(app, "GET", "/api/settings")[1]
+    shown = api(app, "GET", "/api/settings")[1]
+    assert "geheim" not in json.dumps(shown) and shown["mqtt_connected"] == {}
+    assert shown["client_names"] == ["homeassistant"] and "clients" in shown["mqtt_data_groups"]
+    assert api(app, "POST", "/api/settings", {"mqtt_brokers": [{"host": "a b"}]})[0] == 400
     enabled, nets = app.ha_lan()
     assert enabled and str(nets[0]) == "192.168.178.0/24"
     monkeypatch.setattr(web.supervisor, "self_info", lambda: {"hostname": "abc-borg", "network": {"8775/tcp": 8775}})
@@ -387,31 +404,51 @@ def _check_ha_lan_and_own_mqtt_broker(app, monkeypatch):
     assert app.ha_lan() == (False, [])
 
 
-def test_mqtt_own_broker(app, monkeypatch):
-    made = []
+def test_mqtt_brokers_follow_settings(app, monkeypatch):
+    made, stopped, retired = [], [], []
 
     class Fake:
-        def __init__(self, cfg, cb, version):
-            made.append(cfg)
+        def __init__(self, cfg, cb, version, selection, client_id, label):
+            made.append((cfg, selection, client_id))
+            self.label = label
             self.repo_names = None
+            self.connected = threading.Event()
 
         def start(self):
             pass
 
         def stop(self):
+            stopped.append(self.label)
+            raise OSError("weg")
+
+        def retire(self):
+            retired.append(self.label)
             raise OSError("weg")
 
     monkeypatch.setattr(main.mqtt, "Mqtt", Fake)
     monkeypatch.setattr(main.supervisor, "mqtt", lambda: {"host": "core-mosquitto"})
-    app.start_mqtt()
-    assert made[-1]["host"] == "core-mosquitto"
-    app.store.set_settings({"mqtt_host": "mq.lan", "mqtt_port": 8883, "mqtt_tls": True})
-    app.restart_mqtt()
-    assert made[-1] == {"host": "mq.lan", "port": 8883, "username": "", "password": "", "ssl": True}
-    app.store.set_settings({"mqtt_host": ""})
+    app.apply_mqtt()
+    assert made[-1][0]["host"] == "core-mosquitto" and made[-1][2] == "borg_server-homeassistant"
+    assert made[-1][1] == {"data": ["disk", "smart", "maintenance", "clients"], "clients": None}
+    sup = mqttbrokers.supervisor_broker()
+    own = {"name": "Haupt-HA", "host": "mq.lan", "port": 8883, "tls": True, "data": ["clients"], "clients": ["a"]}
+    app.store.set_settings({"mqtt_brokers": [sup, own]})
+    app.apply_mqtt()
+    assert len(made) == 2, "unveränderter Supervisor-Broker bleibt verbunden"
+    assert made[-1][0] == {"host": "mq.lan", "port": 8883, "username": "", "password": "", "ssl": True}
+    assert made[-1][1] == {"data": ["clients"], "clients": ["a"]}
+    assert set(app.mqtt.status()) == {"homeassistant", made[-1][2].split("-", 1)[1]}
+    own_id = made[-1][2].split("-", 1)[1]
+    app.store.set_settings({"mqtt_brokers": [sup, {**own, "id": own_id, "data": ["disk"]}]})
+    app.apply_mqtt()
+    assert stopped == ["Haupt-HA"] and made[-1][1]["data"] == ["disk"]
+    app.store.set_settings({"mqtt_brokers": [{**sup, "enabled": False}]})
     monkeypatch.setattr(main.supervisor, "mqtt", lambda: None)
-    app.restart_mqtt()
-    assert app.mqtt is None
+    app.apply_mqtt()
+    assert sorted(retired) == ["Haupt-HA", "Home Assistant (dieser Host)"] and app.mqtt.links == {}
+    app.store.set_settings({"mqtt_brokers": [sup]})
+    app.apply_mqtt()
+    assert app.mqtt.links == {}, "ohne Mosquitto kein Supervisor-Broker"
 
 
 def test_mount_hint_for_new_host(app, monkeypatch):

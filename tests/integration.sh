@@ -333,6 +333,26 @@ mqtt_status() {
 }
 mqtt_status
 
+mqtt_data_selection() {
+    sub() { docker exec "$cli" mosquitto_sub -h "$mq" -t "$1" -v -W "${2:-3}" 2>/dev/null || true; }
+    api POST settings '{"mqtt_brokers":[{"id":"homeassistant","enabled":true,"data":["clients"],"clients":["seoka"]}]}' >/dev/null
+    for _ in $(seq 1 20); do [[ "$(api GET settings | jq -r .mqtt_connected.homeassistant)" == "true" ]] && break; sleep 1; done
+    sleep 2
+    cfg="$(sub 'homeassistant/#')"
+    [[ "$cfg" == *"homeassistant/sensor/borg_seoka_last_backup/config "* ]] || fail "gewählter Client fehlt"
+    for t in button/borg_server_maintenance sensor/borg_server_free_space sensor/borg_other_archives; do
+        [[ "$cfg" != *"homeassistant/$t/config "* ]] || fail "abgewählt, aber noch angemeldet: $t"
+    done
+    [[ -z "$(sub borg_server/state 2)" ]] || fail "Server-Zustand trotz Abwahl"
+    [[ "$(sub borg_server/repo/seoka | tail -1 | cut -d' ' -f2- | jq -r .archives)" == "3" ]] \
+        || fail "Zustand des gewählten Clients fehlt"
+    api POST settings '{"mqtt_brokers":[{"id":"homeassistant","enabled":true,"data":["disk","smart","maintenance","clients"],"clients":null}]}' >/dev/null
+    for _ in $(seq 1 20); do [[ "$(sub 'homeassistant/button/borg_server_maintenance/config' 2)" == *"{"* ]] && break; sleep 1; done
+    [[ "$(sub 'homeassistant/sensor/borg_other_archives/config' 2)" == *"{"* ]] || fail "alle Daten wieder angemeldet"
+    pass "MQTT: je Broker nur die gewählten Daten, Abgewähltes wird entfernt"
+}
+mqtt_data_selection
+
 ha_backup_location() {
     tok="$(api GET ha-agent | jq -r .token)"
     [[ ${#tok} -ge 32 ]] || fail "kein Token für den HA-Speicherort"

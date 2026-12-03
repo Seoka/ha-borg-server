@@ -23,6 +23,7 @@ from . import (
     hakeys,
     hatar,
     identity,
+    mqttbrokers,
     naming,
     sshd,
     store,
@@ -323,18 +324,20 @@ def _disks(app, request):
 
 
 def _settings(app, request):
-    return {**store.public_settings(app.store.settings()), "detected_hosts": supervisor.host_addresses()}
+    return {**store.public_settings(app.store.settings()), "detected_hosts": supervisor.host_addresses(),
+            "mqtt_connected": app.mqtt.status(), "mqtt_data_groups": mqttbrokers.DATA_GROUPS,
+            "client_names": [c["name"] for c in app.store.clients()]}
 
 
 def _save_settings(app, request):
     old_template = app.template()
-    old_mqtt = store.mqtt_config(app.store.settings())
+    old_brokers = app.store.settings()["mqtt_brokers"]
     settings = app.store.set_settings(request.body)
     if settings["archive_template"] != old_template:
         app.apply_clients()
         app.jobs.start("rename", "Archive umbenennen", lambda: app.rename_archives(old_template))
-    if store.mqtt_config(settings) != old_mqtt:
-        app.restart_mqtt()
+    if settings["mqtt_brokers"] != old_brokers:
+        app.apply_mqtt()
     transfer.wake()
     return store.public_settings(settings)
 
