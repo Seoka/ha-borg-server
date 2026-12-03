@@ -2,6 +2,30 @@
 
 ## Unveröffentlicht
 
+- **Übersicht ohne Einrichtungshilfe**: Die Karte „Home Assistant als
+  Speicherort“ mit „Von Hand einrichten“ (Host, Port und Token des eigenen
+  Home Assistant im Klartext) ist weg. Das eigene Home Assistant richtet
+  sich über die Erkennung ein; sein Client `homeassistant` hat deshalb auch
+  keinen Knopf „Einrichtung“ mehr. Ein Fehler beim Lesen der HA-Backups
+  erscheint in der Karte des jeweiligen HA-Clients.
+- **Verbindung im „Bearbeiten“ eines HA-Clients**: Adresse, Port und Token
+  stehen jetzt dort. Beim eigenen Home Assistant (Notlösung, falls die
+  Erkennung versagt) erscheint das Token erst nach „Anzeigen“ oder geht mit
+  „Kopieren“ direkt in die Zwischenablage; dazu ein Knopf, der die
+  Integration „Borg Server“ in diesem Home Assistant öffnet. Bei weiteren
+  Home Assistants: Links zur Integration in HACS und zum Hinzufügen der
+  Integration (my.home-assistant.io), „Neues Token“ und ein Hinweis, wenn
+  Freigabe oder Port fehlen.
+- **Client hinzufügen** zeigt die Anbindungsmöglichkeiten nebeneinander,
+  „Borg über SSH“ und „Home Assistant“, jeweils mit kurzer Erklärung und
+  eigenem Knopf „Hinzufügen“, der das Formular mit dieser Art öffnet.
+- **Einstellungen aufgeräumt**: weniger Text, Erklärungen in eingeklappten
+  Infoboxen unter dem jeweiligen Feld. Der Block „Home Assistant auf einem
+  anderen Host“ heißt jetzt „Andere Home Assistants“, mit einem klaren
+  Haken und einer Schritt-für-Schritt-Anleitung in der Infobox. „Prüfung
+  des Repos“ hat zwei gleich große Auswahlfelder, „Wann“ und „Umfang“
+  (Normal oder Vollständig). Felder in einer Zeile stehen bündig, auch
+  wenn eine Beschriftung umbricht.
 - **HA-Backups verschlüsselt übertragen**: In Home Assistant darf die
   Verschlüsselung für den Speicherort „Borg Server“ jetzt an bleiben. An der
   Client-Karte jedes Home Assistant lässt sich dessen Backup-Schlüssel

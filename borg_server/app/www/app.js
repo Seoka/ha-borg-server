@@ -80,7 +80,7 @@ function renderDevelop() {
 async function load() {
   try {
     state = await api("state");
-    renderDevelop(); renderBanner(); renderServer(); renderHa(); renderRepos(); renderJobs(); renderClients();
+    renderDevelop(); renderBanner(); renderServer(); renderRepos(); renderJobs(); renderClients();
   } catch (e) {
     $("#banner").textContent = "Keine Verbindung zur App: " + e.message;
     $("#banner").classList.remove("hidden");
@@ -144,33 +144,6 @@ function renderServer() {
     ${s.maintenance_repo && s.maintenance_repo.state === "fehler" ? `<div class="error">Wartung: ${esc(s.maintenance_repo.message)}</div>` : ""}`;
 }
 
-function renderHa() {
-  const h = state.ha_backups || {};
-  $("#ha-card").classList.toggle("hidden", !h.enabled);
-  if (!h.enabled) return;
-  const haClients = (state.clients || []).filter((c) => c.kind === "ha").length;
-  $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant als Speicherort</h2><span>${h.error ? badge("Fehler", "bad") : badge(haClients + (haClients === 1 ? " Instanz" : " Instanzen"), "info")}</span></div>
-    ${h.error ? `<div class="error">${esc(h.error)}</div>` : ""}
-    <small>Jede Home-Assistant-Instanz ist ein eigener Client (siehe unten). Speicherort „Borg Server“ in Einstellungen → System → Backups.
-    Aufbewahrung regelt Home Assistant. Dort die Verschlüsselung für diesen Speicherort ausschalten, sonst kann Borg nicht deduplizieren.
-    Weitere Instanzen unter „Clients“ → „Client hinzufügen“ → Art „Home Assistant“.</small>`;
-}
-
-$("#ha-manual").addEventListener("toggle", async (ev) => {
-  if (!ev.target.open) return;
-  try {
-    const a = await api("ha-agent");
-    const lan = a.lan && a.lan_port
-      ? `<div><span>Aus dem LAN</span><b><code>${esc((a.lan_hosts || [])[0] || "<adresse>")}</code> Port <code>${esc(a.lan_port)}</code></b></div>`
-      : `<div><span>Aus dem LAN</span><b>${a.lan ? "freigegeben, aber kein Port für 8775 in der App-Konfiguration" : "aus (Einstellungen)"}</b></div>`;
-    $("#ha-manual-kv").innerHTML = `<div><span>Host</span><b><code>${esc(a.host || "?")}</code></b></div>
-      <div><span>Port</span><b><code>${esc(a.port)}</code></b></div>
-      <div><span>Token</span><b><code>${esc(a.token)}</code></b></div>${lan}`;
-  } catch (e) {
-    $("#ha-manual-kv").textContent = e.message;
-  }
-});
-
 function renderRepos() {
   const list = $("#repo-list");
   if (!state.clients.length) {
@@ -195,7 +168,8 @@ function renderRepos() {
     else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
     else if (r.overdue) st = badge("überfällig", "bad");
     else st = badge("ok", "ok");
-    const err = r.error || (m.state === "fehler" ? m.message : "");
+    const haError = ha ? (state.ha_backups || {}).error : "";
+    const err = r.error || (m.state === "fehler" ? m.message : "") || haError;
     return `<div class="card">
       <div class="row"><h2>${esc(c.name)} ${ha ? badge("Home Assistant", "info") : ""}</h2><span>${st}</span></div>
       <div class="kv">
@@ -247,7 +221,7 @@ function renderClients() {
       <div class="row"><h2>${esc(c.name)}</h2><span>${badge(ha ? "Home Assistant" : "Borg über SSH", "info")}</span></div>
       <div class="kv">
         <div><span>Aufbewahrung</span><b>${esc(c.retention_text || RETENTION[c.retention] || c.retention)}</b></div>
-        <div><span>Erlaubt von</span><b>${esc(c.allowed_from || (ha ? "internes Netz und „HA im LAN“" : "überall"))}</b></div>
+        <div><span>Erlaubt von</span><b>${esc(c.allowed_from || (ha ? "internes Netz und andere Home Assistants" : "überall"))}</b></div>
         <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
         ${ha ? `<div><span>Zugang</span><b>${c.local ? "Token über die Erkennung (dieses Home Assistant)" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
              <div><span>Backup-Schlüssel</span><b>${backupKeyText(c.backup_key)}</b></div>`
@@ -255,7 +229,7 @@ function renderClients() {
       </div>
       ${ha ? storedEncryptedWarning(c.name) : ""}
       <div class="actions">
-        <button class="small" data-setup="${esc(c.name)}">Einrichtung</button>
+        ${c.local ? "" : `<button class="small" data-setup="${esc(c.name)}">Einrichtung</button>`}
         ${ha && !c.local ? `<button class="small ghost" data-token="${esc(c.name)}">Neues Token</button>` : ""}
         ${ha ? "" : `<button class="small ghost" data-key="${esc(c.name)}">Schlüssel ersetzen</button>`}
         ${ha ? `<button class="small ghost" data-backup-key="${esc(c.name)}">${c.backup_key && c.backup_key.set ? "Backup-Schlüssel ändern" : "Backup-Schlüssel hinterlegen"}</button>` : ""}
@@ -319,9 +293,47 @@ async function newToken(name) {
   } catch (e) { alert(e.message); }
 }
 
+const HACS_LINK = "https://my.home-assistant.io/redirect/hacs_repository/?owner=Seoka&repository=ha-borg-server&category=integration";
+const ADD_INTEGRATION_LINK = "https://my.home-assistant.io/redirect/config_flow_start/?domain=borg_server";
+const LOCAL_INTEGRATION_LINK = "/config/integrations/integration/borg_server";
+
+async function renderHaConnection(client) {
+  const box = $("#ha-connection");
+  box.classList.toggle("hidden", !client || client.kind !== "ha");
+  if (box.classList.contains("hidden")) return;
+  let agent;
+  try { agent = await api("ha-agent"); } catch (e) { $("#ha-conn-hint").textContent = e.message; return; }
+  if (client.local) showLocalConnection(agent);
+  else showRemoteConnection(client, agent);
+}
+
+function showLocalConnection(agent) {
+  $("#ha-conn-host").textContent = agent.host || "?";
+  $("#ha-conn-port").textContent = agent.port;
+  $("#ha-conn-token").innerHTML = `<button type="button" class="small ghost" id="ha-conn-show">Anzeigen</button>
+    <button type="button" class="small ghost" id="ha-conn-copy">Kopieren</button>`;
+  $("#ha-conn-show").addEventListener("click", () => { $("#ha-conn-token").innerHTML = `<code>${esc(agent.token)}</code>`; });
+  $("#ha-conn-copy").addEventListener("click", (e) => copyText(agent.token, e.target));
+  $("#ha-conn-actions").innerHTML = `<a class="button small" href="${LOCAL_INTEGRATION_LINK}" target="_top">Integration „Borg Server“ öffnen</a>`;
+  $("#ha-conn-hint").textContent = "Normalerweise richtet sich dieses Home Assistant über die Erkennung selbst ein. Nur wenn das nicht klappt: Integration von Hand mit diesen Werten hinzufügen.";
+}
+
+function showRemoteConnection(client, agent) {
+  $("#ha-conn-host").textContent = agent.client_host || (agent.lan_hosts || [])[0] || "?";
+  $("#ha-conn-port").textContent = agent.lan_port || "fehlt";
+  $("#ha-conn-token").innerHTML = `${client.has_token ? "nur beim Erzeugen sichtbar" : "noch keins"}
+    <button type="button" class="small ghost" id="ha-conn-new">Neues Token</button>`;
+  $("#ha-conn-new").addEventListener("click", () => { closeClientForm(); newToken(client.name); });
+  $("#ha-conn-actions").innerHTML = `<a class="button small" href="${HACS_LINK}" target="_blank" rel="noopener">Integration in HACS</a>
+    <a class="button small ghost" href="${ADD_INTEGRATION_LINK}" target="_blank" rel="noopener">Integration hinzufügen</a>`;
+  const missing = [!agent.lan && "Einstellungen → „Andere Home Assistants“ ist aus", !agent.lan_port && "in der App-Konfiguration (Netzwerk) fehlt der Port für 8775/tcp"].filter(Boolean);
+  $("#ha-conn-hint").textContent = "Im anderen Home Assistant: Integration über HACS installieren, dann mit Adresse, Port und Token hinzufügen."
+    + (missing.length ? " Achtung: " + missing.join("; ") + "." : "");
+}
+
 function updateKind() {
   const ha = form.kind.value === "ha";
-  $("#ha-fields").classList.toggle("hidden", !ha);
+  $("#ha-fields").classList.toggle("hidden", !ha || !!editing);
   $("#ssh-fields").classList.toggle("hidden", ha);
   form.public_key.required = !ha;
   form.allowed_from.placeholder = ha ? "z. B. 192.168.1.20" : "z. B. 10.8.0.2";
@@ -330,7 +342,7 @@ function updateKind() {
 const form = $("#client-form");
 const F = (n) => form.elements[n];
 
-function openClientForm(name) {
+function openClientForm(name, kind) {
   editing = name || null;
   form.reset();
   $("#client-form-error").classList.add("hidden");
@@ -349,17 +361,20 @@ function openClientForm(name) {
     form.keep_within.value = c.keep_within || "";
     form.overdue_hours.value = c.overdue_hours;
     form.allowed_from.value = c.allowed_from || "";
+  } else if (kind) {
+    form.kind.value = kind;
   }
   updateRetention();
   updateKind();
+  renderHaConnection(editing && state.clients.find((x) => x.name === editing));
   $("#client-form-card").classList.remove("hidden");
-  $("#btn-add-client").classList.add("hidden");
+  $("#add-client-card").classList.add("hidden");
   $("#client-form-card").scrollIntoView({ behavior: "smooth" });
 }
 
 function closeClientForm() {
   $("#client-form-card").classList.add("hidden");
-  $("#btn-add-client").classList.remove("hidden");
+  $("#add-client-card").classList.remove("hidden");
 }
 
 function updateRetention() {
@@ -367,7 +382,7 @@ function updateRetention() {
 }
 form.retention.addEventListener("change", updateRetention);
 form.kind.addEventListener("change", updateKind);
-$("#btn-add-client").addEventListener("click", () => openClientForm());
+document.querySelectorAll("[data-add-kind]").forEach((b) => b.addEventListener("click", () => openClientForm(null, b.dataset.addKind)));
 $("#btn-cancel-client").addEventListener("click", closeClientForm);
 
 form.addEventListener("submit", async (ev) => {
@@ -408,6 +423,7 @@ async function showSetup(name, setup, kind) {
 }
 $("#btn-copy-setup").addEventListener("click", (e) => copyText($("#setup-script").textContent, e.target));
 $("#btn-close-setup").addEventListener("click", () => $("#setup-card").classList.add("hidden"));
+
 
 async function deleteClient(name) {
   if (!confirm(`Zugang für „${name}“ entfernen?\n\nDer Client kann sich danach nicht mehr verbinden. Seine Backups bleiben im Repo, werden aber nicht mehr aufgeräumt.`)) return;
@@ -754,7 +770,7 @@ async function loadSettings() {
   sform.client_host.value = s.client_host || "";
   sform.archive_template.value = s.archive_template || "";
   sform.check.value = s.check || "sun";
-  sform.check_data.checked = !!s.check_data;
+  sform.check_data.value = s.check_data ? "1" : "";
   sform.buffer_gib.value = s.buffer_gib || 20;
   sform.ha_lan.checked = !!s.ha_lan;
   sform.ha_lan_from.value = s.ha_lan_from || "";
@@ -785,7 +801,7 @@ sform.addEventListener("submit", async (ev) => {
         !confirm("Neues Namensschema: Alle vorhandenen Archive werden umbenannt. Weiter?")) return;
     await api("settings", "POST", {
       client_host: sform.client_host.value.trim(), archive_template: tpl,
-      check: sform.check.value, check_data: sform.check_data.checked, buffer_gib: Number(sform.buffer_gib.value),
+      check: sform.check.value, check_data: sform.check_data.value === "1", buffer_gib: Number(sform.buffer_gib.value),
       ha_lan: sform.ha_lan.checked, ha_lan_from: sform.ha_lan_from.value.trim(),
       mqtt_brokers: [...document.querySelectorAll("#mqtt-brokers .broker")].map(readBroker),
     });

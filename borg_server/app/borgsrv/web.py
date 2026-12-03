@@ -76,7 +76,7 @@ def ha_setup_info(app, c, token=None):
              "3. Einstellungen → System → Backups: Speicherort „Borg Server“ wählen. Verschlüsselung an lassen",
              "   und hier beim Client unter „Backup-Schlüssel“ den Verschlüsselungsschlüssel dieses HA hinterlegen."]
     if not settings.get("ha_lan"):
-        lines.append("Achtung: „Home Assistant auf einem anderen Host“ ist in den Einstellungen noch aus.")
+        lines.append("Achtung: Einstellungen → „Andere Home Assistants“ ist noch aus.")
     if not lan_port:
         lines.append("Achtung: In der App-Konfiguration (Netzwerk) ist für 8775/tcp noch kein Port eingetragen.")
     return {"script": "\n".join(lines), "token": token}
@@ -300,7 +300,7 @@ def _ha_agent(app, request):
     return {"host": info.get("hostname"), "port": haapi.PORT, "token": haapi.token(),
             "lan": bool(settings.get("ha_lan")), "lan_from": settings.get("ha_lan_from") or "",
             "lan_port": (info.get("network") or {}).get(f"{haapi.PORT}/tcp"),
-            "lan_hosts": supervisor.host_addresses()}
+            "lan_hosts": supervisor.host_addresses(), "client_host": settings.get("client_host") or ""}
 
 
 def _resolve_identity(app, request):

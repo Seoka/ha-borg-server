@@ -7,7 +7,7 @@
       },
       "user": {
         "title": "Borg Server",
-        "description": "This is normally set up automatically once the Borg Server app is running. Manual setup: use the values shown in the app (Settings → Home Assistant backups).",
+        "description": "This is normally set up automatically once the Borg Server app is running. Manual setup: use the values shown in the app (Clients → client → Bearbeiten → Verbindung).",
         "data": {
           "host": "Host",
           "port": "Port",
