@@ -14,7 +14,18 @@ from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
-from borgsrv import disks, downloads, haagent, main, mqttbrokers, repo, store, transfer, util, web
+from borgsrv import (
+    disks,
+    downloads,
+    haagent,
+    main,
+    mqttbrokers,
+    repo,
+    store,
+    transfer,
+    util,
+    web,
+)
 from conftest import borg_create, make_source
 
 MiB = 1024 * 1024
