@@ -493,3 +493,22 @@ def test_ha_client_via_ui(app):
     assert state["repos"]["pi"]["ha"]["pending"] == 0 and state["repos"]["pi"]["overdue"] is False
     assert "pi" in api(app, "GET", "/api/archives")[1]["clients"]
     assert api(app, "DELETE", "/api/clients/pi")[0] == 200
+
+
+def test_backup_key_via_ui(app, ssh_key, caplog):
+    secret = "AB12-CD34-EF56-GH78-IJ90-KL12-MN34"
+    assert api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha"})[0] == 200
+    assert api(app, "POST", "/api/clients", {"name": "laptop", "public_key": ssh_key})[0] == 200
+    assert api(app, "GET", "/api/clients/pi")[1]["backup_key"]["set"] is False
+    st, c, _ = api(app, "POST", "/api/clients/pi/backup-key", {"key": secret})
+    assert st == 200 and c["backup_key"]["set"] is True and secret not in json.dumps(c)
+    assert "Verschlüsselung an lassen" in c["setup"]["script"]
+    state = api(app, "GET", "/api/state")[1]
+    assert {x["name"]: x.get("backup_key", {}).get("set") for x in state["clients"]} == \
+        {"homeassistant": False, "pi": True, "laptop": None}
+    assert secret not in json.dumps(state) and secret not in caplog.text
+    assert api(app, "POST", "/api/clients/pi/backup-key", {"key": " "})[0] == 400
+    assert api(app, "POST", "/api/clients/laptop/backup-key", {"key": secret})[0] == 400
+    assert api(app, "POST", "/api/clients/fehlt/backup-key", {"key": secret})[0] == 404
+    st, c, _ = api(app, "DELETE", "/api/clients/pi/backup-key")
+    assert st == 200 and c["backup_key"]["set"] is False

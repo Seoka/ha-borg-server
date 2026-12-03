@@ -249,13 +249,17 @@ function renderClients() {
         <div><span>Aufbewahrung</span><b>${esc(c.retention_text || RETENTION[c.retention] || c.retention)}</b></div>
         <div><span>Erlaubt von</span><b>${esc(c.allowed_from || (ha ? "internes Netz und „HA im LAN“" : "überall"))}</b></div>
         <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
-        ${ha ? `<div><span>Zugang</span><b>${c.local ? "Token über die Erkennung (dieses Home Assistant)" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>`
+        ${ha ? `<div><span>Zugang</span><b>${c.local ? "Token über die Erkennung (dieses Home Assistant)" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
+             <div><span>Backup-Schlüssel</span><b>${backupKeyText(c.backup_key)}</b></div>`
              : `<div><span>Key</span><b><code>${esc(c.fingerprint)}</code></b></div>`}
       </div>
+      ${ha ? storedEncryptedWarning(c.name) : ""}
       <div class="actions">
         <button class="small" data-setup="${esc(c.name)}">Einrichtung</button>
         ${ha && !c.local ? `<button class="small ghost" data-token="${esc(c.name)}">Neues Token</button>` : ""}
         ${ha ? "" : `<button class="small ghost" data-key="${esc(c.name)}">Schlüssel ersetzen</button>`}
+        ${ha ? `<button class="small ghost" data-backup-key="${esc(c.name)}">${c.backup_key && c.backup_key.set ? "Backup-Schlüssel ändern" : "Backup-Schlüssel hinterlegen"}</button>` : ""}
+        ${ha && c.backup_key && c.backup_key.set ? `<button class="small ghost" data-backup-key-del="${esc(c.name)}">Backup-Schlüssel entfernen</button>` : ""}
         <button class="small ghost" data-edit="${esc(c.name)}">Bearbeiten</button>
         ${c.local ? "" : `<button class="small ghost" data-del="${esc(c.name)}">Zugang entfernen</button>`}
       </div></div>`;
@@ -265,6 +269,36 @@ function renderClients() {
   document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteClient(b.dataset.del)));
   document.querySelectorAll("[data-token]").forEach((b) => b.addEventListener("click", () => newToken(b.dataset.token)));
   document.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => replaceKey(b.dataset.key)));
+  document.querySelectorAll("[data-backup-key]").forEach((b) => b.addEventListener("click", () => setBackupKey(b.dataset.backupKey)));
+  document.querySelectorAll("[data-backup-key-del]").forEach((b) => b.addEventListener("click", () => removeBackupKeys(b.dataset.backupKeyDel)));
+}
+
+function backupKeyText(k) {
+  if (!k || !k.set) return "keiner: Verschlüsselung in Home Assistant für diesen Speicherort aus lassen";
+  return `hinterlegt seit ${esc(when(k.since))}${k.older ? ` (dazu ${k.older} ältere für ältere Backups)` : ""}`;
+}
+
+function storedEncryptedWarning(name) {
+  const n = ((((state.ha_backups || {}).per_client || {})[name]) || {}).stored_encrypted || 0;
+  if (!n) return "";
+  return `<div class="note warn">${n === 1 ? "1 Backup kam" : n + " Backups kamen"} verschlüsselt ohne passenden Schlüssel an und ${n === 1 ? "liegt" : "liegen"} unverändert im Repo (ohne Deduplizierung).</div>`;
+}
+
+async function setBackupKey(name) {
+  const key = prompt(`Verschlüsselungsschlüssel des Home Assistant „${name}“ eintragen.\n\nIn Home Assistant: Einstellungen → System → Backups → Backup-Einstellungen → Verschlüsselungsschlüssel (Notfall-Kit).\n\nDie App entschlüsselt damit die Backups beim Übernehmen (für die Deduplizierung) und verschlüsselt sie beim Wiederherstellen wieder. Ein früherer Schlüssel bleibt für ältere Backups gespeichert.`);
+  if (!key || !key.trim()) return;
+  try {
+    await api("clients/" + encodeURIComponent(name) + "/backup-key", "POST", { key: key.trim() });
+    await load();
+  } catch (e) { alert(e.message); }
+}
+
+async function removeBackupKeys(name) {
+  if (!confirm(`Alle Backup-Schlüssel von „${name}“ entfernen?\n\nVerschlüsselt angekommene Backups lassen sich dann erst wieder herunterladen oder wiederherstellen, wenn der passende Schlüssel erneut hinterlegt ist. Neue verschlüsselte Backups werden ohne Deduplizierung gespeichert.`)) return;
+  try {
+    await api("clients/" + encodeURIComponent(name) + "/backup-key", "DELETE", {});
+    await load();
+  } catch (e) { alert(e.message); }
 }
 
 async function replaceKey(name) {

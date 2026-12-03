@@ -1,2 +1,3 @@
 # Python-Pakete, die Alpine nicht in aktueller Fassung liefert (fest gepinnt, Updates über Renovate/Dependabot)
 paho-mqtt==2.2.0
+securetar==2026.10.0

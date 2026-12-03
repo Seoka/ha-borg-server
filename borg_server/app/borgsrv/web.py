@@ -20,6 +20,7 @@ from . import (
     downloads,
     haagent,
     haapi,
+    hakeys,
     hatar,
     identity,
     mqttbrokers,
@@ -43,8 +44,15 @@ class ApiError(Exception):
         self.status = status
 
 
-def _client_view(app, c, token=None):
+def _public_client(c):
     v = store.public_view(c)
+    if store.is_ha(c):
+        v["backup_key"] = hakeys.status(c["name"])
+    return v
+
+
+def _client_view(app, c, token=None):
+    v = _public_client(c)
     v["setup"] = ha_setup_info(app, c, token) if store.is_ha(c) else setup_info(app, c)
     return v
 
@@ -65,7 +73,8 @@ def ha_setup_info(app, c, token=None):
              f"   Host:  {host}",
              f"   Port:  {lan_port or '<Port für 8775/tcp in der App-Konfiguration eintragen>'}",
              f"   Token: {token or '<nur direkt nach dem Erzeugen sichtbar; sonst „Neues Token“>'}",
-             "3. Einstellungen → System → Backups: Speicherort „Borg Server“ wählen, Verschlüsselung dafür aus."]
+             "3. Einstellungen → System → Backups: Speicherort „Borg Server“ wählen. Verschlüsselung an lassen",
+             "   und hier beim Client unter „Backup-Schlüssel“ den Verschlüsselungsschlüssel dieses HA hinterlegen."]
     if not settings.get("ha_lan"):
         lines.append("Achtung: „Home Assistant auf einem anderen Host“ ist in den Einstellungen noch aus.")
     if not lan_port:
@@ -226,7 +235,7 @@ def _state(app, request):
         "version": os.environ.get("APP_VERSION", "dev"),
         "server": app.server_state(),
         "repos": app.archive_status.status(),
-        "clients": [store.public_view(c) for c in app.store.clients()],
+        "clients": [_public_client(c) for c in app.store.clients()],
         "jobs": [j.view() for j in sorted(app.jobs.all(), key=lambda j: j.started, reverse=True)][:10],
         "host_key": sshd.host_key_fingerprint(),
         "port": supervisor.ssh_port(),
@@ -390,6 +399,29 @@ def _replace_client_key(app, request):
     return _client_view(app, client)
 
 
+def _existing_ha_client(app, name):
+    client = _existing_client(app, name)
+    if not store.is_ha(client):
+        raise ApiError(400, "Nur Home-Assistant-Clients haben einen Backup-Schlüssel.")
+    return client
+
+
+def _set_backup_key(app, request):
+    name = request.params[0]
+    _existing_ha_client(app, name)
+    hakeys.add(name, request.body.get("key", ""))
+    util.log.info(f"HA-Backup-Schlüssel für '{name}' hinterlegt; neue Backups werden damit entschlüsselt.")
+    return _client_view(app, app.store.get(name))
+
+
+def _remove_backup_keys(app, request):
+    name = request.params[0]
+    _existing_ha_client(app, name)
+    hakeys.remove(name)
+    util.log.info(f"HA-Backup-Schlüssel für '{name}' entfernt.")
+    return _client_view(app, app.store.get(name))
+
+
 def _log_key_replaced(name, old_fingerprint, client):
     util.log.info(f"Schlüssel für Client '{name}' ersetzt ({old_fingerprint} → "
                   f"{store.fingerprint(client['public_key'])}); der alte gilt nicht mehr.")
@@ -444,6 +476,8 @@ ROUTES = (
     ("DELETE", ("clients", ANY), _delete_client),
     ("POST", ("clients", ANY, "token"), _new_client_token),
     ("POST", ("clients", ANY, "key"), _replace_client_key),
+    ("POST", ("clients", ANY, "backup-key"), _set_backup_key),
+    ("DELETE", ("clients", ANY, "backup-key"), _remove_backup_keys),
     ("POST", ("run",), _run),
     ("POST", ("format",), _start_format),
 )
