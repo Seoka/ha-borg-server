@@ -7,7 +7,7 @@
       },
       "user": {
         "title": "Borg Server",
-        "description": "Normalerweise richtet sich das automatisch ein, sobald die App Borg Server läuft. Von Hand: Werte aus der App (Einstellungen → Home-Assistant-Backups).",
+        "description": "Normalerweise richtet sich das automatisch ein, sobald die App Borg Server läuft. Ein weiteres Home Assistant: Werte aus der App (Clients → Client hinzufügen → Home Assistant).",
         "data": {
           "host": "Host",
           "port": "Port",

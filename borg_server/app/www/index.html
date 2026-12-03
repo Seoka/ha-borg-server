@@ -30,8 +30,6 @@
       <button id="btn-check">Prüfung jetzt</button>
       <button id="btn-refresh" class="ghost">Aktualisieren</button>
     </div>
-    <div class="card hidden" id="ha-card"><div id="ha-body"></div>
-      <details id="ha-manual"><summary>Von Hand einrichten</summary><div class="kv" id="ha-manual-kv">…</div></details></div>
     <div id="repo-list"></div>
     <div class="card" id="jobs-card"></div>
   </section>
@@ -83,7 +81,21 @@
   <!-- Clients -->
   <section id="tab-clients" class="tab hidden">
     <div id="client-list"></div>
-    <button id="btn-add-client">Client hinzufügen</button>
+    <div class="card" id="add-client-card">
+      <h2>Client hinzufügen</h2>
+      <div class="kinds">
+        <div class="kind">
+          <b>Borg über SSH</b>
+          <small>Rechner, Server oder NAS sichern mit <code>borg create</code> über einen SSH-Key. Die Aufbewahrung regelt die App.</small>
+          <button class="small" data-add-kind="ssh">Hinzufügen</button>
+        </div>
+        <div class="kind">
+          <b>Home Assistant</b>
+          <small>Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit eigenem Token. Die Aufbewahrung regelt Home Assistant.</small>
+          <button class="small" data-add-kind="ha">Hinzufügen</button>
+        </div>
+      </div>
+    </div>
 
     <div class="card hidden" id="client-form-card">
       <h2 id="client-form-title">Client hinzufügen</h2>
@@ -222,7 +234,7 @@ cat ~/.ssh/borg_ha.pub</pre>
       <h2>Home Assistant auf einem anderen Host</h2>
       <p class="muted">Läuft die App auf einem eigenen Gerät (z. B. Raspberry Pi), kann ein anderes Home Assistant hier seine Backups ablegen.
         Dazu in der App-Konfiguration unter „Netzwerk“ einen Port für 8775 eintragen und dort die Integration „Borg Server“
-        von Hand mit Adresse, Port und Token einrichten (Übersicht → Home Assistant → Von Hand einrichten).
+        von Hand mit Adresse, Port und Token einrichten (Clients → Client hinzufügen → Art „Home Assistant“).
         Die Verbindung ist HTTP ohne Verschlüsselung, geschützt nur durch das Token: nur im eigenen Netz oder über VPN nutzen.</p>
       <div class="grid">
         <label class="check"><input type="checkbox" name="ha_lan"><span>Backups aus dem LAN annehmen</span></label>

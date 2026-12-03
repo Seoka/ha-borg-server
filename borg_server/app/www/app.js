@@ -80,7 +80,7 @@ function renderDevelop() {
 async function load() {
   try {
     state = await api("state");
-    renderDevelop(); renderBanner(); renderServer(); renderHa(); renderRepos(); renderJobs(); renderClients();
+    renderDevelop(); renderBanner(); renderServer(); renderRepos(); renderJobs(); renderClients();
   } catch (e) {
     $("#banner").textContent = "Keine Verbindung zur App: " + e.message;
     $("#banner").classList.remove("hidden");
@@ -144,33 +144,6 @@ function renderServer() {
     ${s.maintenance_repo && s.maintenance_repo.state === "fehler" ? `<div class="error">Wartung: ${esc(s.maintenance_repo.message)}</div>` : ""}`;
 }
 
-function renderHa() {
-  const h = state.ha_backups || {};
-  $("#ha-card").classList.toggle("hidden", !h.enabled);
-  if (!h.enabled) return;
-  const haClients = (state.clients || []).filter((c) => c.kind === "ha").length;
-  $("#ha-body").innerHTML = `<div class="row"><h2>Home Assistant als Speicherort</h2><span>${h.error ? badge("Fehler", "bad") : badge(haClients + (haClients === 1 ? " Instanz" : " Instanzen"), "info")}</span></div>
-    ${h.error ? `<div class="error">${esc(h.error)}</div>` : ""}
-    <small>Jede Home-Assistant-Instanz ist ein eigener Client (siehe unten). Speicherort „Borg Server“ in Einstellungen → System → Backups.
-    Aufbewahrung regelt Home Assistant. Dort die Verschlüsselung für diesen Speicherort ausschalten, sonst kann Borg nicht deduplizieren.
-    Weitere Instanzen unter „Clients“ → „Client hinzufügen“ → Art „Home Assistant“.</small>`;
-}
-
-$("#ha-manual").addEventListener("toggle", async (ev) => {
-  if (!ev.target.open) return;
-  try {
-    const a = await api("ha-agent");
-    const lan = a.lan && a.lan_port
-      ? `<div><span>Aus dem LAN</span><b><code>${esc((a.lan_hosts || [])[0] || "<adresse>")}</code> Port <code>${esc(a.lan_port)}</code></b></div>`
-      : `<div><span>Aus dem LAN</span><b>${a.lan ? "freigegeben, aber kein Port für 8775 in der App-Konfiguration" : "aus (Einstellungen)"}</b></div>`;
-    $("#ha-manual-kv").innerHTML = `<div><span>Host</span><b><code>${esc(a.host || "?")}</code></b></div>
-      <div><span>Port</span><b><code>${esc(a.port)}</code></b></div>
-      <div><span>Token</span><b><code>${esc(a.token)}</code></b></div>${lan}`;
-  } catch (e) {
-    $("#ha-manual-kv").textContent = e.message;
-  }
-});
-
 function renderRepos() {
   const list = $("#repo-list");
   if (!state.clients.length) {
@@ -195,7 +168,8 @@ function renderRepos() {
     else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
     else if (r.overdue) st = badge("überfällig", "bad");
     else st = badge("ok", "ok");
-    const err = r.error || (m.state === "fehler" ? m.message : "");
+    const haError = ha ? (state.ha_backups || {}).error : "";
+    const err = r.error || (m.state === "fehler" ? m.message : "") || haError;
     return `<div class="card">
       <div class="row"><h2>${esc(c.name)} ${ha ? badge("Home Assistant", "info") : ""}</h2><span>${st}</span></div>
       <div class="kv">
@@ -253,7 +227,7 @@ function renderClients() {
              : `<div><span>Key</span><b><code>${esc(c.fingerprint)}</code></b></div>`}
       </div>
       <div class="actions">
-        <button class="small" data-setup="${esc(c.name)}">Einrichtung</button>
+        ${c.local ? "" : `<button class="small" data-setup="${esc(c.name)}">Einrichtung</button>`}
         ${ha && !c.local ? `<button class="small ghost" data-token="${esc(c.name)}">Neues Token</button>` : ""}
         ${ha ? "" : `<button class="small ghost" data-key="${esc(c.name)}">Schlüssel ersetzen</button>`}
         <button class="small ghost" data-edit="${esc(c.name)}">Bearbeiten</button>
@@ -296,7 +270,7 @@ function updateKind() {
 const form = $("#client-form");
 const F = (n) => form.elements[n];
 
-function openClientForm(name) {
+function openClientForm(name, kind) {
   editing = name || null;
   form.reset();
   $("#client-form-error").classList.add("hidden");
@@ -315,17 +289,19 @@ function openClientForm(name) {
     form.keep_within.value = c.keep_within || "";
     form.overdue_hours.value = c.overdue_hours;
     form.allowed_from.value = c.allowed_from || "";
+  } else if (kind) {
+    form.kind.value = kind;
   }
   updateRetention();
   updateKind();
   $("#client-form-card").classList.remove("hidden");
-  $("#btn-add-client").classList.add("hidden");
+  $("#add-client-card").classList.add("hidden");
   $("#client-form-card").scrollIntoView({ behavior: "smooth" });
 }
 
 function closeClientForm() {
   $("#client-form-card").classList.add("hidden");
-  $("#btn-add-client").classList.remove("hidden");
+  $("#add-client-card").classList.remove("hidden");
 }
 
 function updateRetention() {
@@ -333,7 +309,7 @@ function updateRetention() {
 }
 form.retention.addEventListener("change", updateRetention);
 form.kind.addEventListener("change", updateKind);
-$("#btn-add-client").addEventListener("click", () => openClientForm());
+document.querySelectorAll("[data-add-kind]").forEach((b) => b.addEventListener("click", () => openClientForm(null, b.dataset.addKind)));
 $("#btn-cancel-client").addEventListener("click", closeClientForm);
 
 form.addEventListener("submit", async (ev) => {
@@ -374,6 +350,7 @@ async function showSetup(name, setup, kind) {
 }
 $("#btn-copy-setup").addEventListener("click", (e) => copyText($("#setup-script").textContent, e.target));
 $("#btn-close-setup").addEventListener("click", () => $("#setup-card").classList.add("hidden"));
+
 
 async function deleteClient(name) {
   if (!confirm(`Zugang für „${name}“ entfernen?\n\nDer Client kann sich danach nicht mehr verbinden. Seine Backups bleiben im Repo, werden aber nicht mehr aufgeräumt.`)) return;

@@ -48,6 +48,10 @@ pre.snippet.small { font-size: 12px; font-weight: 400; }
 code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .row { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .row + .row { margin-top: 6px; }
+.kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.kind { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
+.kind small { flex: 1; margin: 0; }
+.kind button { align-self: flex-start; }
 .kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px 14px; margin-top: 8px; }
 .kv div span { display: block; color: var(--muted); font-size: 12.5px; }
 .kv div b { font-weight: 600; overflow-wrap: anywhere; }

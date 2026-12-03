@@ -45,8 +45,6 @@ Der **Schutzmodus** kann an bleiben.
 
 - Platte: eingehängt, Belegung, Größe des Repos, Belegung des Puffers,
   SMART-Zustand, Temperatur, letzte Wartung.
-- Home Assistant als Speicherort: wie viele Home-Assistant-Instanzen
-  sichern; „Von Hand einrichten“ zeigt Host, Port und Token des eigenen HA.
 - Je Client (auch jede Home-Assistant-Instanz, markiert mit „Home
   Assistant“): Zustand, **letztes Backup**, Anzahl Archive (unvollständige und
   noch gepufferte extra), Größe des letzten Backups, **exklusiv belegt** und
@@ -98,8 +96,9 @@ kein neues Lesen aus.
 
 ### Clients
 
-**Client hinzufügen**: Zuerst die **Art** wählen, sie lässt sich später
-nicht ändern:
+**Client hinzufügen**: Unter der Client-Liste stehen die beiden
+Anbindungsmöglichkeiten nebeneinander, jede mit eigenem Knopf
+„Hinzufügen“. Die **Art** lässt sich später nicht ändern:
 
 - **Borg über SSH** (Rechner, Server, NAS): Name, Public-Key und
   Aufbewahrung. Danach zeigt die App einen fertigen Block zum Kopieren für
@@ -264,8 +263,7 @@ entfernt die App das Archiv; den Platz gibt die nächste Wartung frei.
 
 Die Schnittstelle (Port 8775) ist nur im internen Netz von Home Assistant
 erreichbar und verlangt ein Token, das die App selbst erzeugt und über die
-Supervisor-Erkennung übergibt. Falls die Erkennung nicht greift: Übersicht →
-Home Assistant → „Von Hand einrichten“ zeigt Host, Port und Token.
+Supervisor-Erkennung übergibt; von Hand muss man dafür nichts eintragen.
 
 ### Weitere Home-Assistant-Instanzen
 

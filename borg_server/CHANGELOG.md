@@ -2,6 +2,16 @@
 
 ## Unveröffentlicht
 
+- **Übersicht ohne Einrichtungshilfe**: Die Karte „Home Assistant als
+  Speicherort“ mit „Von Hand einrichten“ (Host, Port und Token des eigenen
+  Home Assistant im Klartext) ist weg. Das eigene Home Assistant richtet
+  sich über die Erkennung ein; sein Client `homeassistant` hat deshalb auch
+  keinen Knopf „Einrichtung“ mehr. Ein Fehler beim Lesen der HA-Backups
+  erscheint in der Karte des jeweiligen HA-Clients.
+- **Client hinzufügen** zeigt die Anbindungsmöglichkeiten nebeneinander,
+  „Borg über SSH“ und „Home Assistant“, jeweils mit kurzer Erklärung und
+  eigenem Knopf „Hinzufügen“, der das Formular mit dieser Art öffnet.
+
 - **Schlüssel ersetzen**: Neuer Knopf an jedem SSH-Client. Für ein neues
   Gerät (z. B. Handy-Wechsel) den neuen Public-Key einfügen; Name, Archive
   und Einstellungen bleiben, der alte Schlüssel gilt nicht mehr, und das
