@@ -4,6 +4,7 @@
 import http.client
 import io
 import json
+import logging
 import os
 import tarfile
 import threading
@@ -416,6 +417,25 @@ def test_mqtt_own_broker(app, monkeypatch):
 def test_mount_hint_for_new_host(app, monkeypatch):
     monkeypatch.setattr(disks, "mount", lambda v: (_ for _ in ()).throw(disks.DiskError("Platte 'x' nicht gefunden. Angesteckt?")))
     assert app.mount() is False and "App-Konfiguration" in app.disk_error
+
+
+def test_replace_client_key_via_ui(app, ssh_key, other_ssh_key, caplog):
+    caplog.set_level(logging.INFO, logger="borg")
+    api(app, "POST", "/api/clients", {"name": "handy", "public_key": ssh_key})
+    st, c, _ = api(app, "POST", "/api/clients/handy/key", {"public_key": other_ssh_key})
+    assert st == 200 and c["fingerprint"] == store.fingerprint(other_ssh_key) and c["setup"]["repo"]
+    keys = open(store.AUTH_FILE).read()
+    assert ssh_key.split()[1] not in keys and other_ssh_key.split()[1] in keys
+    assert "Schlüssel für Client 'handy' ersetzt" in caplog.text
+    assert api(app, "POST", "/api/clients/handy/key", {"public_key": other_ssh_key})[0] == 400
+    assert api(app, "POST", "/api/clients/homeassistant/key", {"public_key": ssh_key})[0] == 400
+    assert api(app, "POST", "/api/clients/fehlt/key", {"public_key": ssh_key})[0] == 404
+    caplog.clear()
+    assert api(app, "POST", "/api/clients/handy", {"public_key": ssh_key})[0] == 200
+    assert "Schlüssel für Client 'handy' ersetzt" in caplog.text, "auch über Bearbeiten protokolliert"
+    caplog.clear()
+    assert api(app, "POST", "/api/clients/handy", {"overdue_hours": 2})[0] == 200
+    assert "ersetzt" not in caplog.text
 
 
 def test_ha_client_via_ui(app):
