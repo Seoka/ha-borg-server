@@ -14,8 +14,10 @@ Die Integration custom_components/borg_server spricht diese API an. Ablauf:
 3. Zum Herunterladen/Wiederherstellen baut die App das Backup wieder
    zusammen (gleiche Dateinamen, innere Archive neu gepackt).
 
-Verschlüsselte HA-Backups lassen sich nicht entpacken und werden unverändert
-gespeichert. Erreichbar nur im internen Netz von Home Assistant und mit dem
+Verschlüsselte HA-Backups (in HA ist die Verschlüsselung für den Speicherort an)
+entschlüsselt die App mit dem beim HA-Client hinterlegten Schlüssel (``hakeys``),
+speichert sie entpackt und verschlüsselt sie beim Zurückbauen wieder. Ohne
+passenden Schlüssel bleiben die inneren Archive unverändert. Erreichbar nur im internen Netz von Home Assistant und mit dem
 Token, das die App per Supervisor-Erkennung übergibt.
 """
 
@@ -30,7 +32,7 @@ import tarfile
 import threading
 import time
 
-from . import buffer, hatar, naming, repo, transfer, util
+from . import buffer, hacrypt, hatar, naming, repo, transfer, util
 
 CLIENT = "homeassistant"
 COMPRESSION = "auto,zstd,10"
@@ -332,7 +334,9 @@ def _import(backup_id, client=CLIENT):
     counter = naming.counter_for(template, client, names, _cfg["clients"]())
     name = naming.unique_name(template, client, when, set(names), counter=counter)
     src = _Source(backup_id, client).open()
-    lay = hatar.layout(src)
+    keyring = hacrypt.keyring_for(client)
+    lay = hatar.layout(src, keyring)
+    _warn_if_stored_encrypted(client, backup_id, lay, keyring)
     comment = hatar.encode_comment(meta, lay)
     stamp = when.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S") + "+00:00"
     errors = {}
@@ -341,7 +345,7 @@ def _import(backup_id, client=CLIENT):
     def producer():
         try:
             with os.fdopen(wr, "wb") as w, tarfile.open(fileobj=w, mode="w|", format=tarfile.PAX_FORMAT) as out:
-                hatar.flatten(src, lay, out)
+                hatar.flatten(src, lay, out, keyring)
         except Exception as e:
             errors["flatten"] = e
 
@@ -361,17 +365,37 @@ def _import(backup_id, client=CLIENT):
     return name
 
 
+def _warn_if_stored_encrypted(client, backup_id, lay, keyring):
+    if not hatar.stored_encrypted(lay):
+        return
+    reason = "kein passender Schlüssel hinterlegt" if keyring else "kein Schlüssel hinterlegt"
+    util.log.warning(f"[{client}] HA-Backup {backup_id} ist verschlüsselt, {reason}: "
+                     f"wird unverändert gespeichert (ohne Deduplizierung).")
+
+
 def rebuild(backup_id, dest, client=CLIENT):
     """Backup dieses HA-Clients aus dem Repo wieder als HA-Backup-tar nach ``dest`` schreiben."""
     archived = _archived(client).get(backup_id)
     if not archived:
         raise AgentError(404, "Backup nicht gefunden.")
     name, info = archived
-    return rebuild_archive(name, info, dest)
+    return rebuild_archive(name, info, dest, client)
 
 
-def rebuild_archive(name, info, dest):
-    """Archiv ``name`` (HA-Format, ``info`` aus dem Kommentar) als HA-Backup-tar nach ``dest`` schreiben."""
+def _keyring_for_rebuild(info, client):
+    keyring = hacrypt.keyring_for(client)
+    if any(not keyring.has(key) for key in hatar.key_fingerprints(info["layout"])):
+        raise AgentError(409, f"Dieses Backup kam verschlüsselt an; der HA-Backup-Schlüssel, mit dem es "
+                              f"verschlüsselt war, ist beim Client „{client}“ nicht mehr hinterlegt.")
+    return keyring
+
+
+def rebuild_archive(name, info, dest, client=CLIENT):
+    """Archiv ``name`` (HA-Format, ``info`` aus dem Kommentar) des HA-Clients ``client`` als HA-Backup-tar nach ``dest``.
+
+    Kam das Backup verschlüsselt an, wird es mit demselben Schlüssel wieder verschlüsselt.
+    """
+    keyring = _keyring_for_rebuild(info, client)
     tmpdir = repo.workdir("tmp", f"rebuild-{secrets.token_hex(6)}")
     try:
         with repo.gate.read():
@@ -380,7 +404,7 @@ def rebuild_archive(name, info, dest):
             exported = tarfile.open(fileobj=proc.stdout, mode="r|")
             with tarfile.open(dest, mode="w", format=tarfile.PAX_FORMAT) as out:
                 try:
-                    hatar.rebuild_into(info["layout"], exported, out, os.path.join(tmpdir, "inner"))
+                    hatar.rebuild_into(info["layout"], exported, out, os.path.join(tmpdir, "inner"), keyring)
                 except hatar.LayoutMismatch as e:
                     raise AgentError(500, str(e)) from e
             exported.close()
@@ -477,9 +501,10 @@ def receiving():
     return [dict(v, client=client, backup_id=bid) for (client, bid), v in list(_uploads.items())]
 
 
-def _summary(archived_metas, pending_metas):
-    metas = archived_metas + pending_metas
+def _summary(archived_infos, pending_metas):
+    metas = [info["meta"] for info in archived_infos] + pending_metas
     return {"backups": len(metas), "pending": len(pending_metas),
+            "stored_encrypted": sum(1 for info in archived_infos if hatar.stored_encrypted(info.get("layout") or [])),
             "last_backup": max((m.get("date") for m in metas if m.get("date")), default=None),
             "size": sum(m.get("size") or 0 for m in metas)}
 
@@ -495,9 +520,9 @@ def status():
         return {"enabled": True, "error": str(e), "per_client": {}}
     per_client = {}
     for client in sorted({c for c, _ in arch} | {c for c, _ in pending} | _ha_clients()):
-        per_client[client] = _summary([info["meta"] for (c, _), (_, info) in arch.items() if c == client],
+        per_client[client] = _summary([info for (c, _), (_, info) in arch.items() if c == client],
                                       [m for (c, _), m in pending.items() if c == client])
-    total = _summary([info["meta"] for _, info in arch.values()], list(pending.values()))
+    total = _summary([info for _, info in arch.values()], list(pending.values()))
     return {"enabled": True, **total, "importing": _busy["importing"], "receiving": receiving(),
             "per_client": per_client}
 

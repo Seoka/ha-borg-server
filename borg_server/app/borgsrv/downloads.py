@@ -97,7 +97,7 @@ def _build(it, a, password):
         if need and need > util.free_bytes():
             raise DownloadError(f"Zu wenig Platz auf der Platte (brauche etwa {need / 2**30:.1f} GiB).")
         if it["fmt"] == "ha":
-            haagent.rebuild_archive(a["name"], hatar.decode_comment(a.get("comment")), out)
+            haagent.rebuild_archive(a["name"], hatar.decode_comment(a.get("comment")), out, a.get("client"))
         else:
             os.makedirs(tmp, exist_ok=True)
             os.chown(tmp, *repo.borg_ids())
