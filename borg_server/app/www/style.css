@@ -115,3 +115,6 @@ table.help td:first-child code, table.help td:last-child code { white-space: now
 label.inline input[type=checkbox] { width: auto; margin: 0; }
 .bk .space { color: var(--muted); font-size: 12.5px; }
 .selbar { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 8px 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 0 18px; }
+.chips label.check { margin: 6px 0; }
+.broker-clients { margin-top: 4px; }

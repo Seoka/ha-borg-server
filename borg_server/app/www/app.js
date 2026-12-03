@@ -662,6 +662,75 @@ $("#btn-template-help").addEventListener("click", async () => {
       <code>{clientname}-{now:GGGG-[KW]WW}</code>, <code>{clientname}-{counter:5}-{now:YYYYMMDD-HHmmss.SSS}</code></p>`;
   box.classList.remove("hidden");
 });
+let mqttSetup = { groups: {}, clients: [], connected: {} };
+
+function brokerBadge(b) {
+  if (!b.enabled) return `<span class="badge">aus</span>`;
+  if (!b.id || !(b.id in mqttSetup.connected)) return `<span class="badge">nach dem Speichern</span>`;
+  return mqttSetup.connected[b.id] ? `<span class="badge ok">verbunden</span>` : `<span class="badge warn">nicht verbunden</span>`;
+}
+
+function brokerHtml(b) {
+  const own = b.source !== "supervisor";
+  const only = Array.isArray(b.clients);
+  const field = (label, f, value, attrs = "") =>
+    `<label>${label}<input data-f="${f}" value="${esc(value)}" ${attrs}></label>`;
+  const box = (attr, label, on) => `<label class="check"><input type="checkbox" ${attr} ${on ? "checked" : ""}><span>${esc(label)}</span></label>`;
+  return `<div class="broker part" data-id="${esc(b.id || "")}" data-source="${esc(b.source || "own")}">
+    <div class="row">
+      <label class="check"><input type="checkbox" data-f="enabled" ${b.enabled ? "checked" : ""}><span><b>${esc(b.name || "Neuer Broker")}</b></span></label>
+      <span>${brokerBadge(b)} ${own ? `<button type="button" class="ghost small" data-remove-broker title="Broker entfernen">Entfernen</button>` : ""}</span>
+    </div>
+    ${own ? `<div class="grid">
+      ${field("Name", "name", b.name || "", 'maxlength="40" placeholder="wie Adresse"')}
+      ${field("Adresse", "host", b.host || "", 'spellcheck="false" autocapitalize="off" placeholder="Hostname oder IP"')}
+      ${field("Port", "port", b.port || 1883, 'type="number" min="1" max="65535" step="1"')}
+      ${field("Benutzer", "user", b.user || "", 'autocomplete="off"')}
+      <label>Passwort<input data-f="password" type="password" autocomplete="new-password"
+        placeholder="${b.password_set ? "gespeichert" : ""}"></label>
+      ${box('data-f="tls"', "TLS", b.tls)}
+    </div>` : ""}
+    <div class="chips">${Object.entries(mqttSetup.groups).map(([g, label]) => box(`data-group="${esc(g)}"`, label, (b.data || []).includes(g))).join("")}</div>
+    <div class="broker-clients${(b.data || []).includes("clients") ? "" : " hidden"}">
+      <label class="inline">Clients
+        <select data-f="clients-mode"><option value="all">alle</option><option value="only" ${only ? "selected" : ""}>nur gewählte</option></select>
+      </label>
+      <div class="chips${only ? "" : " hidden"}">${mqttSetup.clients.map((c) => box(`data-client="${esc(c)}"`, c, only && b.clients.includes(c))).join("")}</div>
+    </div>
+  </div>`;
+}
+
+function readBroker(el) {
+  const v = (f) => el.querySelector(`[data-f="${f}"]`);
+  const only = v("clients-mode").value === "only";
+  const b = {
+    id: el.dataset.id, enabled: v("enabled").checked,
+    data: [...el.querySelectorAll("[data-group]")].filter((i) => i.checked).map((i) => i.dataset.group),
+    clients: only ? [...el.querySelectorAll("[data-client]")].filter((i) => i.checked).map((i) => i.dataset.client) : null,
+  };
+  if (el.dataset.source !== "supervisor") {
+    Object.assign(b, { name: v("name").value.trim(), host: v("host").value.trim(), port: Number(v("port").value) || 1883,
+      user: v("user").value.trim(), password: v("password").value, tls: v("tls").checked });
+  }
+  return b;
+}
+
+$("#btn-add-broker").addEventListener("click", () => {
+  $("#mqtt-brokers").insertAdjacentHTML("beforeend",
+    brokerHtml({ source: "own", enabled: true, port: 1883, data: Object.keys(mqttSetup.groups), clients: null }));
+});
+$("#mqtt-brokers").addEventListener("change", (ev) => {
+  const broker = ev.target.closest(".broker");
+  if (ev.target.dataset.group === "clients") broker.querySelector(".broker-clients").classList.toggle("hidden", !ev.target.checked);
+  if (ev.target.dataset.f === "clients-mode") broker.querySelector(".broker-clients .chips").classList.toggle("hidden", ev.target.value !== "only");
+});
+$("#mqtt-brokers").addEventListener("click", (ev) => {
+  const btn = ev.target.closest("[data-remove-broker]");
+  if (btn && confirm("Broker entfernen? Nach dem Speichern verschwinden seine Geräte dort.")) {
+    btn.closest(".broker").remove();
+  }
+});
+
 async function loadSettings() {
   const s = await api("settings");
   sform.client_host.value = s.client_host || "";
@@ -671,12 +740,8 @@ async function loadSettings() {
   sform.buffer_gib.value = s.buffer_gib || 20;
   sform.ha_lan.checked = !!s.ha_lan;
   sform.ha_lan_from.value = s.ha_lan_from || "";
-  sform.mqtt_host.value = s.mqtt_host || "";
-  sform.mqtt_port.value = s.mqtt_port || 1883;
-  sform.mqtt_user.value = s.mqtt_user || "";
-  sform.mqtt_password.value = "";
-  sform.mqtt_tls.checked = !!s.mqtt_tls;
-  $("#mqtt-pw-info").textContent = s.mqtt_password_set ? "gespeichert; leer lassen = unverändert" : "";
+  mqttSetup = { groups: s.mqtt_data_groups || {}, clients: s.client_names || [], connected: s.mqtt_connected || {} };
+  $("#mqtt-brokers").innerHTML = (s.mqtt_brokers || []).map(brokerHtml).join("");
   const b = state && state.server && state.server.buffer;
   $("#buffer-info").textContent = b ? `Jetzt ${size(b.size)}, davon ${size(b.used)} belegt` +
     (b.wanted !== b.size ? ` · nächste Größe ${size(b.wanted)}` : "") + (b.limit ? ` (${b.limit})` : "") : "";
@@ -704,8 +769,7 @@ sform.addEventListener("submit", async (ev) => {
       client_host: sform.client_host.value.trim(), archive_template: tpl,
       check: sform.check.value, check_data: sform.check_data.value === "1", buffer_gib: Number(sform.buffer_gib.value),
       ha_lan: sform.ha_lan.checked, ha_lan_from: sform.ha_lan_from.value.trim(),
-      mqtt_host: sform.mqtt_host.value.trim(), mqtt_port: Number(sform.mqtt_port.value) || 1883,
-      mqtt_user: sform.mqtt_user.value.trim(), mqtt_password: sform.mqtt_password.value, mqtt_tls: sform.mqtt_tls.checked,
+      mqtt_brokers: [...document.querySelectorAll("#mqtt-brokers .broker")].map(readBroker),
     });
     $("#settings-error").classList.add("hidden");
     loadSettings();

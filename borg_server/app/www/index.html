@@ -264,15 +264,15 @@ cat ~/.ssh/borg_ha.pub</pre>
           Die Verbindung ist HTTP ohne Verschlüsselung und nur durch das Token geschützt: nur im eigenen Netz oder über VPN nutzen.</p></details>
 
       <h2>MQTT-Broker</h2>
-      <p class="muted">Leer lassen: der Broker des Home Assistant auf diesem Host. Mit eigenem Broker erscheinen die Sensoren
-        in dem Home Assistant, das diesen Broker nutzt (z. B. das Haupt-System, wenn die App auf einem Pi läuft).</p>
-      <div class="grid">
-        <label>Broker (Hostname oder IP)<input name="mqtt_host" placeholder="vom Supervisor"></label>
-        <label>Port<input name="mqtt_port" type="number" min="1" max="65535" step="1"></label>
-        <label>Benutzer<input name="mqtt_user" autocomplete="off"></label>
-        <label>Passwort<input name="mqtt_password" type="password" autocomplete="new-password"><small id="mqtt-pw-info"></small></label>
-        <label class="check"><input type="checkbox" name="mqtt_tls"><span>TLS</span></label>
-      </div>
+      <details class="info"><summary>Wie funktioniert das?</summary>
+        <p>Jeder eingeschaltete Broker bekommt die gewählten Daten. Das Home Assistant an diesem Broker legt daraus Geräte
+          und Sensoren an. „Home Assistant (dieser Host)“ ist der Broker des Home Assistant, in dem die App läuft
+          (z. B. Mosquitto); weitere Broker trägst du mit Adresse und Zugang ein.</p>
+        <p>Abgewählte Daten, abgeschaltete und entfernte Broker räumt die App beim Speichern dort wieder weg.
+          „Wartung“ enthält auch die Buttons „Wartung starten“ und „Prüfung starten“.</p>
+      </details>
+      <div id="mqtt-brokers"></div>
+      <div class="actions"><button type="button" class="ghost small" id="btn-add-broker">+ Broker</button></div>
 
       <h2>Prüfung des Repos</h2>
       <div class="grid">
