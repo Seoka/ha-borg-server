@@ -11,6 +11,11 @@
 - **Client hinzufügen** zeigt die Anbindungsmöglichkeiten nebeneinander,
   „Borg über SSH“ und „Home Assistant“, jeweils mit kurzer Erklärung und
   eigenem Knopf „Hinzufügen“, der das Formular mit dieser Art öffnet.
+- **Einstellungen aufgeräumt**: weniger Text, Erklärungen in eingeklappten
+  Infoboxen unter dem jeweiligen Feld. Der Block „Home Assistant auf einem
+  anderen Host“ heißt jetzt „Andere Home Assistants“, mit einem klaren
+  Haken und einer Schritt-für-Schritt-Anleitung in der Infobox. „Prüfung
+  des Repos“ steht untereinander statt schief nebeneinander.
 
 - **Schlüssel ersetzen**: Neuer Knopf an jedem SSH-Client. Für ein neues
   Gerät (z. B. Handy-Wechsel) den neuen Public-Key einfügen; Name, Archive

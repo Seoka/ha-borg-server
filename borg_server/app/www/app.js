@@ -221,7 +221,7 @@ function renderClients() {
       <div class="row"><h2>${esc(c.name)}</h2><span>${badge(ha ? "Home Assistant" : "Borg über SSH", "info")}</span></div>
       <div class="kv">
         <div><span>Aufbewahrung</span><b>${esc(c.retention_text || RETENTION[c.retention] || c.retention)}</b></div>
-        <div><span>Erlaubt von</span><b>${esc(c.allowed_from || (ha ? "internes Netz und „HA im LAN“" : "überall"))}</b></div>
+        <div><span>Erlaubt von</span><b>${esc(c.allowed_from || (ha ? "internes Netz und andere Home Assistants" : "überall"))}</b></div>
         <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
         ${ha ? `<div><span>Zugang</span><b>${c.local ? "Token über die Erkennung (dieses Home Assistant)" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>`
              : `<div><span>Key</span><b><code>${esc(c.fingerprint)}</code></b></div>`}

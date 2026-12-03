@@ -116,7 +116,7 @@
         <div id="ha-fields" class="hidden">
           <p class="note">Ein anderes Home Assistant sichert seine Backups über die Integration „Borg Server“ hierher.
             Es bekommt ein eigenes Token, sieht und löscht nur seine eigenen Backups und regelt die Aufbewahrung selbst.
-            Voraussetzung: „Home Assistant auf einem anderen Host“ in den Einstellungen ist an.</p>
+            Voraussetzung: Einstellungen → „Andere Home Assistants“ ist an.</p>
         </div>
 
         <div id="ssh-fields">
@@ -209,39 +209,48 @@ cat ~/.ssh/borg_ha.pub</pre>
   <section id="tab-settings" class="tab hidden">
     <form id="settings-form" class="card">
       <h2>Adresse für Clients</h2>
-      <p class="muted">Unter dieser Adresse erreichen die Clients den Borg Server, z. B. die VPN-Adresse des HA-Hosts. Sie erscheint in den Einrichtungsbefehlen.</p>
       <label>Hostname oder IP
         <input name="client_host" placeholder="automatisch">
         <small id="detected-hosts"></small>
       </label>
+      <details class="info"><summary>Wozu?</summary>
+        <p>Unter dieser Adresse erreichen die Clients den Borg Server, z. B. die VPN-Adresse des HA-Hosts.
+          Sie erscheint in den Einrichtungsbefehlen der Clients.</p></details>
 
       <h2>Archivnamen</h2>
-      <p class="muted">Jedes Archiv heißt nach diesem Schema, egal welchen Namen der Client angibt. Pflicht: <code>{clientname}</code> und ein Zeitpunkt, z. B. <code>{now:YYYY-MM-DD-HH-mm-ss}</code>. Ändern benennt alle vorhandenen Archive um.</p>
       <label>Schema <button type="button" class="info-btn" id="btn-template-help" title="Variablen und Formate anzeigen" aria-label="Variablen und Formate anzeigen">i</button>
         <input name="archive_template" spellcheck="false" autocapitalize="off" autocomplete="off">
         <small id="template-example"></small>
       </label>
       <div class="help-box hidden" id="template-help"></div>
+      <details class="info"><summary>Wie wirkt das Schema?</summary>
+        <p>Jedes Archiv heißt nach diesem Schema, egal welchen Namen der Client angibt. Pflicht sind <code>{clientname}</code>
+          und ein Zeitpunkt, z. B. <code>{now:YYYY-MM-DD-HH-mm-ss}</code>. Ändern benennt alle vorhandenen Archive um.</p></details>
 
       <h2>Puffer</h2>
       <label>Größe in GiB
         <input name="buffer_gib" type="number" min="1" max="2000" step="1">
-        <small>Neue Backups landen erst hier und kommen ins Repo, sobald es frei ist. Die Datei wird einmal am Stück
-          reserviert. Höchstens <b>20&nbsp;% des freien Platzes</b> der Platte; eine neue Größe gilt, sobald der Puffer leer ist.</small>
         <small id="buffer-info"></small>
       </label>
+      <details class="info"><summary>Was ist der Puffer?</summary>
+        <p>Neue Backups landen erst hier und kommen ins Repo, sobald es frei ist. So muss kein Client warten.
+          Die Datei wird einmal am Stück reserviert, höchstens <b>20&nbsp;% des freien Platzes</b> der Platte.
+          Eine neue Größe gilt, sobald der Puffer leer ist.</p></details>
 
-      <h2>Home Assistant auf einem anderen Host</h2>
-      <p class="muted">Läuft die App auf einem eigenen Gerät (z. B. Raspberry Pi), kann ein anderes Home Assistant hier seine Backups ablegen.
-        Dazu in der App-Konfiguration unter „Netzwerk“ einen Port für 8775 eintragen und dort die Integration „Borg Server“
-        von Hand mit Adresse, Port und Token einrichten (Clients → Client hinzufügen → Art „Home Assistant“).
-        Die Verbindung ist HTTP ohne Verschlüsselung, geschützt nur durch das Token: nur im eigenen Netz oder über VPN nutzen.</p>
-      <div class="grid">
-        <label class="check"><input type="checkbox" name="ha_lan"><span>Backups aus dem LAN annehmen</span></label>
-        <label>Nur von (optional)
-          <input name="ha_lan_from" placeholder="z. B. 192.168.178.97 oder 192.168.178.0/24">
-        </label>
-      </div>
+      <h2>Andere Home Assistants</h2>
+      <label class="check"><input type="checkbox" name="ha_lan"><span>Backups von Home Assistants auf anderen Geräten annehmen</span></label>
+      <label>Nur von diesen Adressen (optional)
+        <input name="ha_lan_from" placeholder="z. B. 192.168.178.97 oder 192.168.178.0/24">
+      </label>
+      <details class="info"><summary>So richtest du ein anderes Home Assistant ein</summary>
+        <ol>
+          <li>Haken oben setzen und speichern.</li>
+          <li>App-Konfiguration → Netzwerk: einen Port für <code>8775/tcp</code> eintragen.</li>
+          <li>Clients → Client hinzufügen → Home Assistant. Die App zeigt Adresse, Port und Token.</li>
+          <li>Im anderen Home Assistant die Integration „Borg Server“ mit diesen Werten einrichten.</li>
+        </ol>
+        <p>Das eigene Home Assistant braucht das nicht, es findet die App von selbst.
+          Die Verbindung ist HTTP ohne Verschlüsselung und nur durch das Token geschützt: nur im eigenen Netz oder über VPN nutzen.</p></details>
 
       <h2>MQTT-Broker</h2>
       <p class="muted">Leer lassen: der Broker des Home Assistant auf diesem Host. Mit eigenem Broker erscheinen die Sensoren
@@ -255,18 +264,19 @@ cat ~/.ssh/borg_ha.pub</pre>
       </div>
 
       <h2>Prüfung des Repos</h2>
-      <div class="grid">
-        <label>Prüftag
-          <select name="check">
-            <option value="sun">Sonntags</option><option value="mon">Montags</option>
-            <option value="tue">Dienstags</option><option value="wed">Mittwochs</option>
-            <option value="thu">Donnerstags</option><option value="fri">Freitags</option>
-            <option value="sat">Samstags</option><option value="daily">Täglich</option>
-            <option value="never">Nie</option>
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" name="check_data"><span>Vollständig (liest alle Daten, langsam)</span></label>
-      </div>
+      <label class="narrow">Wann
+        <select name="check">
+          <option value="sun">Sonntags</option><option value="mon">Montags</option>
+          <option value="tue">Dienstags</option><option value="wed">Mittwochs</option>
+          <option value="thu">Donnerstags</option><option value="fri">Freitags</option>
+          <option value="sat">Samstags</option><option value="daily">Täglich</option>
+          <option value="never">Nie</option>
+        </select>
+      </label>
+      <label class="check"><input type="checkbox" name="check_data"><span>Vollständig prüfen</span></label>
+      <details class="info"><summary>Normal oder vollständig?</summary>
+        <p>Normal prüft die Struktur von Repo und Archiven, das geht schnell. Vollständig liest zusätzlich alle Daten
+          und dauert bei großen Platten Stunden. Die Prüfung läuft am gewählten Tag nach der Wartung.</p></details>
       <div class="error hidden" id="settings-error"></div>
       <button type="submit">Speichern</button>
     </form>

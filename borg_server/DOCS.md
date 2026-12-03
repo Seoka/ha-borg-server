@@ -201,8 +201,11 @@ vorhandenen Archive um (laufende Nummern neu in zeitlicher Reihenfolge).
 **Prüfung des Repos**: Wochentag (oder täglich/nie) für `borg check` in
 der Wartung, optional vollständig (`--verify-data`, liest alles).
 
-**Home Assistant auf einem anderen Host**: „Backups aus dem LAN annehmen“
-öffnet den Backup-Speicherort (Container-Port 8775) für Adressen außerhalb
+Längere Erklärungen stehen in den Einstellungen in eingeklappten
+Infoboxen unter dem jeweiligen Feld.
+
+**Andere Home Assistants**: „Backups von Home Assistants auf anderen
+Geräten annehmen“ öffnet den Backup-Speicherort (Container-Port 8775) für Adressen außerhalb
 des internen Netzes von Home Assistant, optional nur für bestimmte IPs oder
 Netze. Zusätzlich in der App-Konfiguration unter „Netzwerk“ einen Host-Port
 für 8775 eintragen (Standard: aus). Der Zugang bleibt durch das Token
@@ -272,7 +275,7 @@ Es sichert unter seinem eigenen Namen (`<name>-…` nach dem Namensschema),
 sieht und löscht in Home Assistant **nur seine eigenen** Backups, hat eine
 eigene Überfällig-Grenze und ein eigenes MQTT-Gerät „Borg &lt;name&gt;“.
 
-1. In den Einstellungen „Backups aus dem LAN annehmen“ einschalten und in
+1. In den Einstellungen unter „Andere Home Assistants“ den Haken setzen und in
    der App-Konfiguration unter „Netzwerk“ einen Host-Port für 8775 eintragen.
 2. Clients → Client hinzufügen → Art **Home Assistant**, Namen vergeben,
    speichern. Die App zeigt Host, Port und das Token (nur jetzt).

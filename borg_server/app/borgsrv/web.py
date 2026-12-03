@@ -66,7 +66,7 @@ def ha_setup_info(app, c, token=None):
              f"   Token: {token or '<nur direkt nach dem Erzeugen sichtbar; sonst „Neues Token“>'}",
              "3. Einstellungen → System → Backups: Speicherort „Borg Server“ wählen, Verschlüsselung dafür aus."]
     if not settings.get("ha_lan"):
-        lines.append("Achtung: „Home Assistant auf einem anderen Host“ ist in den Einstellungen noch aus.")
+        lines.append("Achtung: Einstellungen → „Andere Home Assistants“ ist noch aus.")
     if not lan_port:
         lines.append("Achtung: In der App-Konfiguration (Netzwerk) ist für 8775/tcp noch kein Port eingetragen.")
     return {"script": "\n".join(lines), "token": token}
