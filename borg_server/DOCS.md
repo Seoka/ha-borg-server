@@ -267,6 +267,9 @@ entfernt die App das Archiv; den Platz gibt die nächste Wartung frei.
 Die Schnittstelle (Port 8775) ist nur im internen Netz von Home Assistant
 erreichbar und verlangt ein Token, das die App selbst erzeugt und über die
 Supervisor-Erkennung übergibt; von Hand muss man dafür nichts eintragen.
+Falls die Erkennung doch einmal versagt: Clients → `homeassistant` →
+„Bearbeiten“ zeigt unter „Verbindung“ Adresse und Port, das Token erst nach
+„Anzeigen“ (oder „Kopieren“), und öffnet die Integration „Borg Server“.
 
 ### Weitere Home-Assistant-Instanzen
 

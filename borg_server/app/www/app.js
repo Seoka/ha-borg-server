@@ -259,9 +259,47 @@ async function newToken(name) {
   } catch (e) { alert(e.message); }
 }
 
+const HACS_LINK = "https://my.home-assistant.io/redirect/hacs_repository/?owner=Seoka&repository=ha-borg-server&category=integration";
+const ADD_INTEGRATION_LINK = "https://my.home-assistant.io/redirect/config_flow_start/?domain=borg_server";
+const LOCAL_INTEGRATION_LINK = "/config/integrations/integration/borg_server";
+
+async function renderHaConnection(client) {
+  const box = $("#ha-connection");
+  box.classList.toggle("hidden", !client || client.kind !== "ha");
+  if (box.classList.contains("hidden")) return;
+  let agent;
+  try { agent = await api("ha-agent"); } catch (e) { $("#ha-conn-hint").textContent = e.message; return; }
+  if (client.local) showLocalConnection(agent);
+  else showRemoteConnection(client, agent);
+}
+
+function showLocalConnection(agent) {
+  $("#ha-conn-host").textContent = agent.host || "?";
+  $("#ha-conn-port").textContent = agent.port;
+  $("#ha-conn-token").innerHTML = `<button type="button" class="small ghost" id="ha-conn-show">Anzeigen</button>
+    <button type="button" class="small ghost" id="ha-conn-copy">Kopieren</button>`;
+  $("#ha-conn-show").addEventListener("click", () => { $("#ha-conn-token").innerHTML = `<code>${esc(agent.token)}</code>`; });
+  $("#ha-conn-copy").addEventListener("click", (e) => copyText(agent.token, e.target));
+  $("#ha-conn-actions").innerHTML = `<a class="button small" href="${LOCAL_INTEGRATION_LINK}" target="_top">Integration „Borg Server“ öffnen</a>`;
+  $("#ha-conn-hint").textContent = "Normalerweise richtet sich dieses Home Assistant über die Erkennung selbst ein. Nur wenn das nicht klappt: Integration von Hand mit diesen Werten hinzufügen.";
+}
+
+function showRemoteConnection(client, agent) {
+  $("#ha-conn-host").textContent = agent.client_host || (agent.lan_hosts || [])[0] || "?";
+  $("#ha-conn-port").textContent = agent.lan_port || "fehlt";
+  $("#ha-conn-token").innerHTML = `${client.has_token ? "nur beim Erzeugen sichtbar" : "noch keins"}
+    <button type="button" class="small ghost" id="ha-conn-new">Neues Token</button>`;
+  $("#ha-conn-new").addEventListener("click", () => { closeClientForm(); newToken(client.name); });
+  $("#ha-conn-actions").innerHTML = `<a class="button small" href="${HACS_LINK}" target="_blank" rel="noopener">Integration in HACS</a>
+    <a class="button small ghost" href="${ADD_INTEGRATION_LINK}" target="_blank" rel="noopener">Integration hinzufügen</a>`;
+  const missing = [!agent.lan && "Einstellungen → „Andere Home Assistants“ ist aus", !agent.lan_port && "in der App-Konfiguration (Netzwerk) fehlt der Port für 8775/tcp"].filter(Boolean);
+  $("#ha-conn-hint").textContent = "Im anderen Home Assistant: Integration über HACS installieren, dann mit Adresse, Port und Token hinzufügen."
+    + (missing.length ? " Achtung: " + missing.join("; ") + "." : "");
+}
+
 function updateKind() {
   const ha = form.kind.value === "ha";
-  $("#ha-fields").classList.toggle("hidden", !ha);
+  $("#ha-fields").classList.toggle("hidden", !ha || !!editing);
   $("#ssh-fields").classList.toggle("hidden", ha);
   form.public_key.required = !ha;
   form.allowed_from.placeholder = ha ? "z. B. 192.168.1.20" : "z. B. 10.8.0.2";
@@ -294,6 +332,7 @@ function openClientForm(name, kind) {
   }
   updateRetention();
   updateKind();
+  renderHaConnection(editing && state.clients.find((x) => x.name === editing));
   $("#client-form-card").classList.remove("hidden");
   $("#add-client-card").classList.add("hidden");
   $("#client-form-card").scrollIntoView({ behavior: "smooth" });

@@ -85,6 +85,10 @@ dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
 .note { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 label.inline { display: flex; gap: 8px; align-items: center; margin: 0; font-weight: 400; }
 label.inline select { width: auto; margin: 0; }
+#ha-connection { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 4px; }
+#ha-connection h3 { font-size: 14px; margin: 10px 0 0; }
+a.button.small { padding: 5px 10px; font-size: 13px; }
+a.button.ghost { background: transparent; color: var(--accent); border: 1px solid var(--border); }
 a.button { display: inline-block; background: var(--accent); color: var(--accent-fg); border-radius: 8px;
   padding: 9px 14px; font-weight: 600; text-decoration: none; }
 .bk { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 8px 0; border-top: 1px solid var(--border); align-items: center; }

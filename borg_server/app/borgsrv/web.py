@@ -290,7 +290,7 @@ def _ha_agent(app, request):
     return {"host": info.get("hostname"), "port": haapi.PORT, "token": haapi.token(),
             "lan": bool(settings.get("ha_lan")), "lan_from": settings.get("ha_lan_from") or "",
             "lan_port": (info.get("network") or {}).get(f"{haapi.PORT}/tcp"),
-            "lan_hosts": supervisor.host_addresses()}
+            "lan_hosts": supervisor.host_addresses(), "client_host": settings.get("client_host") or ""}
 
 
 def _resolve_identity(app, request):

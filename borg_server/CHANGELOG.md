@@ -8,6 +8,14 @@
   sich über die Erkennung ein; sein Client `homeassistant` hat deshalb auch
   keinen Knopf „Einrichtung“ mehr. Ein Fehler beim Lesen der HA-Backups
   erscheint in der Karte des jeweiligen HA-Clients.
+- **Verbindung im „Bearbeiten“ eines HA-Clients**: Adresse, Port und Token
+  stehen jetzt dort. Beim eigenen Home Assistant (Notlösung, falls die
+  Erkennung versagt) erscheint das Token erst nach „Anzeigen“ oder geht mit
+  „Kopieren“ direkt in die Zwischenablage; dazu ein Knopf, der die
+  Integration „Borg Server“ in diesem Home Assistant öffnet. Bei weiteren
+  Home Assistants: Links zur Integration in HACS und zum Hinzufügen der
+  Integration (my.home-assistant.io), „Neues Token“ und ein Hinweis, wenn
+  Freigabe oder Port fehlen.
 - **Client hinzufügen** zeigt die Anbindungsmöglichkeiten nebeneinander,
   „Borg über SSH“ und „Home Assistant“, jeweils mit kurzer Erklärung und
   eigenem Knopf „Hinzufügen“, der das Formular mit dieser Art öffnet.

@@ -119,6 +119,17 @@
             Voraussetzung: Einstellungen → „Andere Home Assistants“ ist an.</p>
         </div>
 
+        <div id="ha-connection" class="hidden">
+          <h3>Verbindung</h3>
+          <div class="kv">
+            <div><span>Adresse</span><b><code id="ha-conn-host">…</code></b></div>
+            <div><span>Port</span><b><code id="ha-conn-port">…</code></b></div>
+            <div><span>Token</span><b id="ha-conn-token">…</b></div>
+          </div>
+          <div class="actions" id="ha-conn-actions"></div>
+          <small id="ha-conn-hint"></small>
+        </div>
+
         <div id="ssh-fields">
         <label>Public-Key
           <textarea name="public_key" rows="3" required placeholder="ssh-ed25519 AAAA… root@server"></textarea>

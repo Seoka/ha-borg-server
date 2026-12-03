@@ -382,6 +382,7 @@ def _check_ha_lan_and_own_mqtt_broker(app, monkeypatch):
     monkeypatch.setattr(web.supervisor, "self_info", lambda: {"hostname": "abc-borg", "network": {"8775/tcp": 8775}})
     a = api(app, "GET", "/api/ha-agent")[1]
     assert a["lan"] is True and a["lan_port"] == 8775 and a["lan_hosts"] == ["192.168.1.5"]
+    assert a["client_host"] == ""
     from borgsrv import store as st_mod
     monkeypatch.setattr(st_mod, "lan_networks", lambda t: (_ for _ in ()).throw(ValueError()))
     assert app.ha_lan() == (False, [])
