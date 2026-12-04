@@ -267,3 +267,21 @@ def test_retention_text():
     assert store.retention_text({"kind": "ha"}) == "regelt Home Assistant"
     assert store.public_view({**custom, "name": "x", "public_key": "ssh-ed25519 AAAA"})["retention_text"] == \
         "7 Tage, 52 Wochen, 4 Jahre"
+
+
+def test_key_since_follows_key_changes(st, ssh_key, other_ssh_key, monkeypatch):
+    ticks = iter(range(1000))
+    monkeypatch.setattr(store.util, "iso", lambda _t: f"t{next(ticks):04d}")
+    st.upsert({"name": "handy", "public_key": ssh_key})
+    first = st.get("handy")["key_since"]
+    st.upsert({"name": "handy", "public_key": ssh_key + " anderer-kommentar", "overdue_hours": 12}, original_name="handy")
+    assert st.get("handy")["key_since"] == first
+    st.replace_key("handy", other_ssh_key)
+    replaced = st.get("handy")["key_since"]
+    assert replaced != first
+    assert store.public_view(st.get("handy"))["key_since"] == replaced
+
+
+def test_key_since_falls_back_to_created_at(ssh_key):
+    old = {"name": "alt", "public_key": ssh_key, "created_at": "2025-05-05T05:05:05+02:00"}
+    assert store.public_view(old)["key_since"] == old["created_at"]

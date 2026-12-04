@@ -271,7 +271,14 @@ def validate(data, existing=None):
     client["overdue_hours"] = _validated_overdue_hours(client)
     client["allowed_from"] = _validated_allowed_from(client)
     client.setdefault("created_at", util.iso(util.now()))
+    client["key_since"] = _key_since(client, existing)
     return client
+
+
+def _key_since(client, existing):
+    if existing and existing.get("public_key") and _key_body(existing["public_key"]) == _key_body(client["public_key"]):
+        return existing.get("key_since") or existing.get("created_at") or client["created_at"]
+    return util.iso(util.now())
 
 
 def public_view(c):
@@ -283,6 +290,7 @@ def public_view(c):
         v["has_token"] = v["local"] or bool(c.get("token_hash"))
     else:
         v["fingerprint"] = fingerprint(c["public_key"])
+        v["key_since"] = c.get("key_since") or c.get("created_at")
     v["keep_effective"] = keep_rules(c)
     v["retention_text"] = retention_text(c)
     return v
@@ -461,7 +469,7 @@ class Store:
             new_key = _validated_public_key({"public_key": public_key})
             if _key_body(new_key) == _key_body(existing["public_key"]):
                 raise ValidationError("Das ist der bisherige Schlüssel, nichts geändert.")
-            client = {**existing, "public_key": new_key}
+            client = {**existing, "public_key": new_key, "key_since": util.iso(util.now())}
             self._ensure_key_unused(clients, client)
             self._save([x for x in clients if x["name"] != name] + [client])
             return client, fingerprint(existing["public_key"])

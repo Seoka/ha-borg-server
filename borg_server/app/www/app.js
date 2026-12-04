@@ -171,7 +171,7 @@ function renderRepos() {
     const haError = ha ? (state.ha_backups || {}).error : "";
     const err = r.error || (m.state === "fehler" ? m.message : "") || haError;
     return `<div class="card">
-      <div class="row"><h2>${esc(c.name)} ${ha ? badge("Home Assistant", "info") : ""}</h2><span>${st}</span></div>
+      <div class="row"><h2>${esc(clientTitle(c))} ${ha ? badge(KIND_LABEL.ha, "info") : ""}</h2><span>${st}</span></div>
       <div class="kv">
         <div><span>Letztes Backup</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
         <div><span>Archive</span><b>${r.archives ?? 0}${r.checkpoints ? ` + ${r.checkpoints} unvollst.` : ""}${buf && buf.archives ? ` + ${buf.archives} gepuffert` : ""}</b></div>
@@ -213,27 +213,27 @@ $("#btn-refresh").addEventListener("click", async () => { await api("refresh", "
 // Clients --------------------------------------------------------------
 let editing = null;
 
+const KIND_LABEL = { ssh: "Rechner/Server (SSH)", ha: "Home Assistant" };
+
+function clientTitle(c) { return c.local ? "Dieses Home Assistant" : c.name; }
+
 function renderClients() {
   $("#client-list").innerHTML = state.clients.map((c) => {
     const ha = c.kind === "ha";
     return `
     <div class="card">
-      <div class="row"><h2>${esc(c.name)}</h2><span>${badge(ha ? "Home Assistant" : "Borg über SSH", "info")}</span></div>
+      <div class="row"><h2>${esc(clientTitle(c))}</h2><span>${badge(KIND_LABEL[c.kind] || c.kind, "info")}</span></div>
       <div class="kv">
         <div><span>Aufbewahrung</span><b>${esc(c.retention_text || RETENTION[c.retention] || c.retention)}</b></div>
-        <div><span>Erlaubt von</span><b>${esc(c.allowed_from || (ha ? "internes Netz und andere Home Assistants" : "überall"))}</b></div>
+        <div><span>Erlaubt von</span><b>${esc(c.allowed_from || (ha ? "intern + LAN" : "überall"))}</b></div>
         <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
-        ${ha ? `<div><span>Zugang</span><b>${c.local ? "Token über die Erkennung (dieses Home Assistant)" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
-             <div><span>Backup-Schlüssel</span><b>${backupKeyText(c.backup_key)}</b></div>`
-             : `<div><span>Key</span><b><code>${esc(c.fingerprint)}</code></b></div>`}
+        ${ha ? `<div><span>Zugang</span><b>${c.local ? "automatisch" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
+             <div><span>Backup-Schlüssel</span><b>${keySinceText(c.backup_key && c.backup_key.set && c.backup_key.since)}</b></div>`
+             : `<div><span>Key</span><b>${keySinceText(c.key_since)}</b></div>`}
       </div>
       ${ha ? storedEncryptedWarning(c.name) : ""}
       <div class="actions">
         ${c.local ? "" : `<button class="small" data-setup="${esc(c.name)}">Einrichtung</button>`}
-        ${ha && !c.local ? `<button class="small ghost" data-token="${esc(c.name)}">Neues Token</button>` : ""}
-        ${ha ? "" : `<button class="small ghost" data-key="${esc(c.name)}">Schlüssel ersetzen</button>`}
-        ${ha ? `<button class="small ghost" data-backup-key="${esc(c.name)}">${c.backup_key && c.backup_key.set ? "Backup-Schlüssel ändern" : "Backup-Schlüssel hinterlegen"}</button>` : ""}
-        ${ha && c.backup_key && c.backup_key.set ? `<button class="small ghost" data-backup-key-del="${esc(c.name)}">Backup-Schlüssel entfernen</button>` : ""}
         <button class="small ghost" data-edit="${esc(c.name)}">Bearbeiten</button>
         ${c.local ? "" : `<button class="small ghost" data-del="${esc(c.name)}">Zugang entfernen</button>`}
       </div></div>`;
@@ -241,15 +241,32 @@ function renderClients() {
   document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openClientForm(b.dataset.edit)));
   document.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", () => showSetup(b.dataset.setup)));
   document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteClient(b.dataset.del)));
-  document.querySelectorAll("[data-token]").forEach((b) => b.addEventListener("click", () => newToken(b.dataset.token)));
-  document.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => replaceKey(b.dataset.key)));
-  document.querySelectorAll("[data-backup-key]").forEach((b) => b.addEventListener("click", () => setBackupKey(b.dataset.backupKey)));
-  document.querySelectorAll("[data-backup-key-del]").forEach((b) => b.addEventListener("click", () => removeBackupKeys(b.dataset.backupKeyDel)));
+}
+
+function keySinceText(since) {
+  return since ? `hinterlegt seit ${when(since)}` : "keiner";
 }
 
 function backupKeyText(k) {
-  if (!k || !k.set) return "keiner: Verschlüsselung in Home Assistant für diesen Speicherort aus lassen";
-  return `hinterlegt seit ${esc(when(k.since))}${k.older ? ` (dazu ${k.older} ältere für ältere Backups)` : ""}`;
+  if (!k || !k.set) return "Keiner. Dann in Home Assistant die Verschlüsselung für diesen Speicherort ausschalten.";
+  return `Hinterlegt seit ${when(k.since)}${k.older ? `, dazu ${k.older} ältere für ältere Backups` : ""}.`;
+}
+
+function renderBackupKey(client) {
+  const box = $("#ha-backup-key");
+  box.classList.toggle("hidden", !client || client.kind !== "ha");
+  if (box.classList.contains("hidden")) return;
+  const k = client.backup_key || {};
+  $("#ha-bk-text").textContent = backupKeyText(k);
+  $("#ha-bk-actions").innerHTML = `<button type="button" class="small ghost" id="ha-bk-set">${k.set ? "Ändern" : "Hinterlegen"}</button>
+    ${k.set ? `<button type="button" class="small ghost" id="ha-bk-del">Entfernen</button>` : ""}`;
+  $("#ha-bk-set").addEventListener("click", () => setBackupKey(client.name));
+  if (k.set) $("#ha-bk-del").addEventListener("click", () => removeBackupKeys(client.name));
+}
+
+async function refreshBackupKey(name) {
+  await load();
+  renderBackupKey(state.clients.find((x) => x.name === name));
 }
 
 function storedEncryptedWarning(name) {
@@ -263,7 +280,7 @@ async function setBackupKey(name) {
   if (!key || !key.trim()) return;
   try {
     await api("clients/" + encodeURIComponent(name) + "/backup-key", "POST", { key: key.trim() });
-    await load();
+    await refreshBackupKey(name);
   } catch (e) { alert(e.message); }
 }
 
@@ -271,17 +288,7 @@ async function removeBackupKeys(name) {
   if (!confirm(`Alle Backup-Schlüssel von „${name}“ entfernen?\n\nVerschlüsselt angekommene Backups lassen sich dann erst wieder herunterladen oder wiederherstellen, wenn der passende Schlüssel erneut hinterlegt ist. Neue verschlüsselte Backups werden ohne Deduplizierung gespeichert.`)) return;
   try {
     await api("clients/" + encodeURIComponent(name) + "/backup-key", "DELETE", {});
-    await load();
-  } catch (e) { alert(e.message); }
-}
-
-async function replaceKey(name) {
-  const key = prompt(`Neuen Public-Key für „${name}“ einfügen (auf dem neuen Gerät: cat ~/.ssh/borg_ha.pub).\n\nDer bisherige Schlüssel gilt danach nicht mehr. Archive, Aufbewahrung und Einstellungen bleiben.`);
-  if (!key || !key.trim()) return;
-  try {
-    const c = await api("clients/" + encodeURIComponent(name) + "/key", "POST", { public_key: key.trim() });
-    await load();
-    showSetup(c.name, c.setup, c.kind);
+    await refreshBackupKey(name);
   } catch (e) { alert(e.message); }
 }
 
@@ -324,8 +331,8 @@ function showRemoteConnection(client, agent) {
   $("#ha-conn-token").innerHTML = `${client.has_token ? "nur beim Erzeugen sichtbar" : "noch keins"}
     <button type="button" class="small ghost" id="ha-conn-new">Neues Token</button>`;
   $("#ha-conn-new").addEventListener("click", () => { closeClientForm(); newToken(client.name); });
-  $("#ha-conn-actions").innerHTML = `<a class="button small" href="${HACS_LINK}" target="_blank" rel="noopener">Integration in HACS</a>
-    <a class="button small ghost" href="${ADD_INTEGRATION_LINK}" target="_blank" rel="noopener">Integration hinzufügen</a>`;
+  $("#ha-conn-actions").innerHTML = `<a class="button small" href="${HACS_LINK}" target="_blank" rel="noopener">1. Installieren (HACS)</a>
+    <a class="button small ghost" href="${ADD_INTEGRATION_LINK}" target="_blank" rel="noopener">2. Einrichten</a>`;
   const missing = [!agent.lan && "Einstellungen → „Andere Home Assistants“ ist aus", !agent.lan_port && "in der App-Konfiguration (Netzwerk) fehlt der Port für 8775/tcp"].filter(Boolean);
   $("#ha-conn-hint").textContent = "Im anderen Home Assistant: Integration über HACS installieren, dann mit Adresse, Port und Token hinzufügen."
     + (missing.length ? " Achtung: " + missing.join("; ") + "." : "");
@@ -347,7 +354,9 @@ function openClientForm(name, kind) {
   form.reset();
   $("#client-form-error").classList.add("hidden");
   $("#setup-card").classList.add("hidden");
-  $("#client-form-title").textContent = editing ? `Client „${editing}“ bearbeiten` : "Client hinzufügen";
+  const edited = editing && state.clients.find((x) => x.name === editing);
+  $("#client-form-title").textContent = edited ? `„${clientTitle(edited)}“ bearbeiten` : `${KIND_LABEL[kind] || "Client"} hinzufügen`;
+  $("#key-fingerprint").textContent = edited && edited.fingerprint ? `Jetzt: ${edited.fingerprint}, hinterlegt seit ${when(edited.key_since)}` : "";
   F("name").disabled = !!editing;
   form.kind.disabled = !!editing;
   $("#kind-label").classList.toggle("hidden", !!editing);
@@ -366,7 +375,8 @@ function openClientForm(name, kind) {
   }
   updateRetention();
   updateKind();
-  renderHaConnection(editing && state.clients.find((x) => x.name === editing));
+  renderHaConnection(edited);
+  renderBackupKey(edited);
   $("#client-form-card").classList.remove("hidden");
   $("#add-client-card").classList.add("hidden");
   $("#client-form-card").scrollIntoView({ behavior: "smooth" });
@@ -382,7 +392,14 @@ function updateRetention() {
 }
 form.retention.addEventListener("change", updateRetention);
 form.kind.addEventListener("change", updateKind);
-document.querySelectorAll("[data-add-kind]").forEach((b) => b.addEventListener("click", () => openClientForm(null, b.dataset.addKind)));
+const ADD_KIND_TEXT = {
+  ssh: "Rechner, Server oder NAS sichern mit borg über einen SSH-Key. Die Aufbewahrung regelt die App.",
+  ha: "Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit eigenem Token.",
+};
+function updateAddKind() { $("#add-kind-text").textContent = ADD_KIND_TEXT[$("#add-kind").value] || ""; }
+$("#add-kind").addEventListener("change", updateAddKind);
+$("#btn-add-client").addEventListener("click", () => openClientForm(null, $("#add-kind").value));
+updateAddKind();
 $("#btn-cancel-client").addEventListener("click", closeClientForm);
 
 form.addEventListener("submit", async (ev) => {
@@ -682,9 +699,9 @@ function updateTemplateExample() {
 }
 sform.archive_template.addEventListener("input", updateTemplateExample);
 
-$("#btn-template-help").addEventListener("click", async () => {
+$("#template-info").addEventListener("toggle", async (ev) => {
   const box = $("#template-help");
-  if (!box.classList.contains("hidden")) { box.classList.add("hidden"); return; }
+  if (!ev.target.open || box.innerHTML) return;
   const h = await api("template-help");
   const row = (a, b, c) => `<tr><td><code>${esc(a)}</code></td><td>${esc(b)}</td><td><code>${esc(c)}</code></td></tr>`;
   box.innerHTML = `<h3>Variablen</h3><table class="help"><tr><th>Variable</th><th>Bedeutung</th><th>jetzt</th></tr>
@@ -694,8 +711,26 @@ $("#btn-template-help").addEventListener("click", async () => {
     <ul>${h.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>
     <p class="muted">Beispiele: <code>{clientname}-{now:YYYY-MM-DD-HH-mm-ss}</code>, <code>{clientname}-{now:YYYY-[Q]Q}</code>,
       <code>{clientname}-{now:GGGG-[KW]WW}</code>, <code>{clientname}-{counter:5}-{now:YYYYMMDD-HHmmss.SSS}</code></p>`;
-  box.classList.remove("hidden");
 });
+
+function attachInfoToTitles() {
+  document.querySelectorAll("details.info").forEach((details) => {
+    const title = precedingTitle(details);
+    if (!title) return;
+    const label = details.querySelector("summary").textContent;
+    title.classList.add("with-info");
+    title.insertAdjacentHTML("beforeend", `<button type="button" class="info-btn" title="${esc(label)}" aria-label="${esc(label)}">i</button>`);
+    title.lastElementChild.addEventListener("click", () => { details.open = !details.open; });
+    title.after(details);
+  });
+}
+
+function precedingTitle(el) {
+  let node = el.previousElementSibling;
+  while (node && node.tagName !== "H2") node = node.previousElementSibling;
+  return node;
+}
+attachInfoToTitles();
 let mqttSetup = { groups: {}, clients: [], connected: {} };
 
 function brokerBadge(b) {
@@ -710,11 +745,16 @@ function brokerHtml(b) {
   const field = (label, f, value, attrs = "") =>
     `<label>${label}<input data-f="${f}" value="${esc(value)}" ${attrs}></label>`;
   const box = (attr, label, on) => `<label class="check"><input type="checkbox" ${attr} ${on ? "checked" : ""}><span>${esc(label)}</span></label>`;
-  return `<div class="broker part" data-id="${esc(b.id || "")}" data-source="${esc(b.source || "own")}">
-    <div class="row">
-      <label class="check"><input type="checkbox" data-f="enabled" ${b.enabled ? "checked" : ""}><span><b>${esc(b.name || "Neuer Broker")}</b></span></label>
-      <span>${brokerBadge(b)} ${own ? `<button type="button" class="ghost small" data-remove-broker title="Broker entfernen">Entfernen</button>` : ""}</span>
+  return `<div class="broker" data-id="${esc(b.id || "")}" data-source="${esc(b.source || "own")}">
+    <div class="broker-row">
+      <input type="checkbox" data-f="enabled" ${b.enabled ? "checked" : ""} title="an/aus" aria-label="an/aus">
+      <b>${esc(b.name || "Neuer Broker")}</b>
+      <span class="muted">${esc(brokerAddress(b))}</span>
+      <span>${brokerBadge(b)}</span>
+      <span class="muted">${esc(brokerDataText(b))}</span>
+      <button type="button" class="ghost small" data-edit-broker>Bearbeiten</button>
     </div>
+    <div class="broker-edit${b.id ? " hidden" : ""}">
     ${own ? `<div class="grid">
       ${field("Name", "name", b.name || "", 'maxlength="40" placeholder="wie Adresse"')}
       ${field("Adresse", "host", b.host || "", 'spellcheck="false" autocapitalize="off" placeholder="Hostname oder IP"')}
@@ -731,7 +771,20 @@ function brokerHtml(b) {
       </label>
       <div class="chips${only ? "" : " hidden"}">${mqttSetup.clients.map((c) => box(`data-client="${esc(c)}"`, c, only && b.clients.includes(c))).join("")}</div>
     </div>
+    ${own ? `<div class="actions"><button type="button" class="ghost small" data-remove-broker>Broker entfernen</button></div>` : ""}
+    </div>
   </div>`;
+}
+
+function brokerAddress(b) {
+  if (b.source === "supervisor") return "dieser Host";
+  return b.host ? `${b.host}:${b.port || 1883}` : "";
+}
+
+function brokerDataText(b) {
+  const groups = (b.data || []).map((g) => g === "clients" && Array.isArray(b.clients)
+    ? `${mqttSetup.groups[g]} (${b.clients.length})` : mqttSetup.groups[g]).filter(Boolean);
+  return groups.length ? groups.join(", ") : "keine Daten";
 }
 
 function readBroker(el) {
@@ -759,6 +812,8 @@ $("#mqtt-brokers").addEventListener("change", (ev) => {
   if (ev.target.dataset.f === "clients-mode") broker.querySelector(".broker-clients .chips").classList.toggle("hidden", ev.target.value !== "only");
 });
 $("#mqtt-brokers").addEventListener("click", (ev) => {
+  const edit = ev.target.closest("[data-edit-broker]");
+  if (edit) edit.closest(".broker").querySelector(".broker-edit").classList.toggle("hidden");
   const btn = ev.target.closest("[data-remove-broker]");
   if (btn && confirm("Broker entfernen? Nach dem Speichern verschwinden seine Geräte dort.")) {
     btn.closest(".broker").remove();
