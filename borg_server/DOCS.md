@@ -106,14 +106,18 @@ wählen (mit kurzer Erklärung darunter) und „Hinzufügen“ drücken. Die
   `borg create`. Ein `borg init` ist nicht nötig; der Pfad in `BORG_REPO`
   spielt keine Rolle.
 - **Home Assistant** (eine weitere HA-Instanz, z. B. das HA eines zweiten
-  Hauses): nur Name, „Überfällig nach“ und optional erlaubte Adressen. Die
+  Hauses): Name, Aufbewahrung, „Überfällig nach“ und erlaubte Adressen. Die
   App erzeugt ein eigenes **Token** und zeigt es **einmal** zusammen mit
   Host und Port (siehe „Weitere Home-Assistant-Instanzen“). Gespeichert wird
   nur sein Hash; „Neues Token“ erzeugt ein neues, das alte gilt dann nicht
   mehr.
 
-Der Name muss eindeutig sein, steckt in jedem Archivnamen und lässt sich
-später nicht ändern. Den Client `homeassistant` (das Home Assistant, in dem
+Jeder Client hat eine **technische ID** (Kleinbuchstaben, Ziffern, `-`/`_`;
+eindeutig, steckt in jedem Archivnamen, im Repo-Zugang und in den
+MQTT-Geräten, lässt sich deshalb später nicht ändern) und einen
+**Anzeigenamen** (Freitext mit Großbuchstaben und Leerzeichen, bis 40
+Zeichen, jederzeit änderbar; leer = die ID). Die Oberfläche zeigt den
+Anzeigenamen. Den Client `homeassistant` (das Home Assistant, in dem
 die App läuft) gibt es immer; die Oberfläche zeigt ihn als „Dieses Home
 Assistant“. Er lässt sich bearbeiten, aber nicht entfernen.
 
@@ -123,10 +127,9 @@ und Token stehen unter **Bearbeiten**.
 
 | Einstellung | Bedeutung |
 |---|---|
-| Aufbewahrung | **Standard** (7 Tage, 4 Wochen, 12 Monate), **Lang** (14 Tage, 8 Wochen, 24 Monate, 5 Jahre), **Alles behalten** oder **Eigene Regeln**. Die App räumt nur Archive dieses Clients auf. |
+| Aufbewahrung | **Standard** (7 Tage, 4 Wochen, 12 Monate), **Lang** (14 Tage, 8 Wochen, 24 Monate, 5 Jahre), **Alles behalten** oder **Eigene Regeln**. Die App räumt nur Archive dieses Clients auf, auch bei Home Assistants (siehe „Löschen in Home Assistant“). |
 | Überfällig nach | Nach so vielen Stunden ohne neues Archiv meldet die App „überfällig“ (0 = nie). Beim Client `homeassistant` steht es anfangs auf 0. |
-| Erlaubte Adressen | SSH: IPs, Netze oder Muster wie in `authorized_keys` (`from=`). Home Assistant: IPs oder Netze, von denen dieses Token gilt. Leer = überall. |
-| Erlaubte Adressen | Nur von diesen IPs/Netzen (z. B. die VPN-Adresse des Clients). |
+| Erlaubt von | **Überall**, **Feste Adresse** (eine IP), **Adressbereich** (IPs oder Netze, durch Komma getrennt; bei SSH auch Muster wie in `authorized_keys` `from=`) oder, nur bei Home Assistant, **Erkannt (erster Kontakt)**: Die App merkt sich die Adresse, von der sich das HA zum ersten Mal meldet, und lässt danach nur sie zu. „Neu erkennen“ im Bearbeiten vergisst sie wieder. |
 
 Wiederherstellen auf dem Client: `borg list` und `borg extract ::<archiv>`
 (nur eigene Archive), oder über „Backups“ herunterladen.
@@ -214,13 +217,17 @@ der Wartung, optional vollständig (`--verify-data`, liest alles).
 Längere Erklärungen öffnet das ⓘ rechts am Titel des jeweiligen
 Abschnitts.
 
-**Andere Home Assistants**: „Backups von Home Assistants auf anderen
-Geräten annehmen“ öffnet den Backup-Speicherort (Container-Port 8775) für Adressen außerhalb
-des internen Netzes von Home Assistant, optional nur für bestimmte IPs oder
-Netze. Zusätzlich in der App-Konfiguration unter „Netzwerk“ einen Host-Port
-für 8775 eintragen (Standard: aus). Der Zugang bleibt durch das Token
-geschützt, läuft aber über HTTP ohne Verschlüsselung: nur im eigenen Netz
-oder über VPN.
+**Puffer**: Unter der Größe steht eine **Empfehlung mit Grund**: der
+stärkste Tag der letzten 30 Tage (so viel kam an einem Tag aus Clients und
+Home Assistants in den Puffer) plus 25 % Reserve, mindestens 2 GiB.
+„Übernehmen“ setzt sie ins Feld. Ohne gemessene Tage (frisch eingerichtet)
+erscheint keine Empfehlung.
+
+Einen eigenen Schalter für Home Assistants auf anderen Geräten gibt es seit
+0.5.9 nicht mehr: Der Speicherort ist aus dem LAN erreichbar, sobald es
+einen solchen HA-Client gibt, und welche Adressen gelten, steht an jedem
+Client unter „Erlaubt von“. Ein früher eingetragener Adressfilter wird
+beim Update an die HA-Clients ohne eigenen übertragen.
 
 **MQTT-Broker**: eine Tabelle mit einer Zeile je Broker (an/aus, Name,
 Adresse, Verbindung, Daten kurz); **Bearbeiten** klappt die volle
@@ -331,10 +338,17 @@ der Inhalt der Backups trotzdem nur verschlüsselt durchs Netz.
 Die Schlüssel stehen nur in `/data/ha_backup_keys.json` (Rechte 0600) und mit
 der Identität auf der Platte, nie im Log, in der Oberfläche oder in der API.
 
-Wie viele Backups bleiben, regelt Home Assistant. Löscht HA ein Backup,
-entfernt die App das Archiv; den Platz gibt die nächste Wartung frei.
+### Löschen in Home Assistant
 
-Die Schnittstelle (Port 8775) ist nur im internen Netz von Home Assistant
+Wie viele Backups bleiben, regelt die **App** über die Aufbewahrung am
+HA-Client (beim eigenen Home Assistant anfangs „Alles behalten“). Home
+Assistant darf nichts löschen: Löscht man dort ein Backup (von Hand oder
+über die automatische Aufbewahrung von HA), **blendet** die App es für
+dieses HA nur aus. Das Archiv bleibt im Repo, bis die Aufbewahrung der App
+es entfernt, und lässt sich unter „Backups“ weiter herunterladen. Lädt HA
+dasselbe Backup erneut hoch, ist es wieder sichtbar.
+
+Die Schnittstelle (Port 8775) ist im internen Netz von Home Assistant (aus dem LAN nur für weitere HA-Clients, siehe unten)
 erreichbar und verlangt ein Token, das die App selbst erzeugt und über die
 Supervisor-Erkennung übergibt; von Hand muss man dafür nichts eintragen.
 Falls die Erkennung doch einmal versagt: Clients → `homeassistant` →
@@ -348,10 +362,14 @@ Es sichert unter seinem eigenen Namen (`<name>-…` nach dem Namensschema),
 sieht und löscht in Home Assistant **nur seine eigenen** Backups, hat eine
 eigene Überfällig-Grenze und ein eigenes MQTT-Gerät „Borg &lt;name&gt;“.
 
-1. In den Einstellungen unter „Andere Home Assistants“ den Haken setzen und in
-   der App-Konfiguration unter „Netzwerk“ einen Host-Port für 8775 eintragen.
-2. Clients → Client hinzufügen → Art **Home Assistant**, Namen vergeben,
-   speichern. Die App zeigt Host, Port und das Token (nur jetzt).
+1. Clients → Client hinzufügen → **Home Assistant**. Ist noch kein Port für
+   das LAN festgelegt, fragt die App zuerst danach (Standard 8775; frei
+   wählbar von 1024 bis 65535, nicht der SSH-Port) und startet danach neu.
+   Ohne Port lässt sich kein solcher Client anlegen; fehlt der Port später
+   (z. B. in der App-Konfiguration gelöscht), zeigt die Client-Karte eine
+   rote Meldung.
+2. ID, Anzeigename, Aufbewahrung und „Erlaubt von“ wählen, speichern. Die
+   App zeigt Host, Port und das Token (nur jetzt).
 3. Im anderen Home Assistant die Integration **Borg Server** installieren
    (HACS wie oben) und von Hand mit Host, Port und Token einrichten.
 4. Dort unter Einstellungen → System → Backups den Speicherort **Borg

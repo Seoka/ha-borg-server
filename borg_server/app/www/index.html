@@ -28,7 +28,6 @@
     <div class="actions">
       <button id="btn-maint">Wartung jetzt</button>
       <button id="btn-check">Prüfung jetzt</button>
-      <button id="btn-refresh" class="ghost">Aktualisieren</button>
     </div>
     <div id="repo-list"></div>
     <div class="card" id="jobs-card"></div>
@@ -91,6 +90,10 @@
         <button class="small" id="btn-add-client">Hinzufügen</button>
       </div>
       <small id="add-kind-text"></small>
+      <div id="add-port" class="hidden">
+        <p class="note">Dafür braucht die App einen Port im LAN, über den das andere Home Assistant sie erreicht.</p>
+        <label>Port im LAN <span id="add-port-field"></span></label>
+      </div>
     </div>
 
     <div class="card hidden" id="client-form-card">
@@ -106,20 +109,25 @@
 
         <label>Name
           <input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" placeholder="z. B. seoka">
-          <small>Eindeutig; Kleinbuchstaben, Ziffern, - und _. Steckt im Namen jedes Archivs und lässt sich später nicht ändern.</small>
+          <small>Technische ID: a–z, 0–9, - und _. Steckt in jedem Archivnamen und bleibt fest.</small>
+        </label>
+
+        <label>Anzeigename
+          <input name="title" maxlength="40" placeholder="z. B. Garten-HA">
+          <small>Frei wählbar, jederzeit änderbar. Leer = technische ID.</small>
         </label>
 
         <div id="ha-fields" class="hidden">
-          <p class="note">Ein anderes Home Assistant sichert seine Backups über die Integration „Borg Server“ hierher.
-            Es bekommt ein eigenes Token, sieht und löscht nur seine eigenen Backups und regelt die Aufbewahrung selbst.
-            Voraussetzung: Einstellungen → „Andere Home Assistants“ ist an.</p>
+          <p class="note">Ein anderes Home Assistant sichert seine Backups über die Integration „Borg Server“ hierher,
+            mit eigenem Token. Es sieht nur seine eigenen Backups. Löschen in Home Assistant blendet sie dort nur aus;
+            gelöscht wird nach der Aufbewahrung hier.</p>
         </div>
 
         <div id="ha-connection" class="hidden">
           <h3>Verbindung</h3>
           <div class="kv">
             <div><span>Adresse</span><b><code id="ha-conn-host">…</code></b></div>
-            <div><span>Port</span><b><code id="ha-conn-port">…</code></b></div>
+            <div><span>Port</span><b id="ha-conn-port">…</b></div>
             <div><span>Token</span><b id="ha-conn-token">…</b></div>
           </div>
           <div class="actions" id="ha-conn-actions"></div>
@@ -141,7 +149,8 @@
 cat ~/.ssh/borg_ha.pub</pre>
         </label>
 
-        <p class="note">Clients schreiben nur neue Backups (abgebrochene setzt der nächste Lauf fort) und sehen nur ihre eigenen. Löschen geht nur über die Aufbewahrung hier.</p>
+        <p class="note" id="ssh-note">Clients schreiben nur neue Backups (abgebrochene setzt der nächste Lauf fort) und sehen nur ihre eigenen. Löschen geht nur über die Aufbewahrung hier.</p>
+        </div>
 
         <label>Aufbewahrung
           <select name="retention">
@@ -159,16 +168,21 @@ cat ~/.ssh/borg_ha.pub</pre>
           <label>Jährlich<input type="number" min="0" name="keep_yearly"></label>
           <label>Alles jünger als<input name="keep_within" placeholder="z. B. 7d"></label>
         </div>
-        </div>
 
-        <div class="grid">
+        <div class="grid top">
           <label>Überfällig nach (Stunden)
             <input type="number" min="0" max="2160" name="overdue_hours" value="26">
             <small>0 = nie melden</small>
           </label>
-          <label>Erlaubte Adressen
+          <label>Erlaubt von
+            <select name="allowed_mode">
+              <option value="any">überall</option>
+              <option value="detected">erkannt (erste Verbindung)</option>
+              <option value="static">feste Adresse</option>
+              <option value="range">Adressbereich</option>
+            </select>
             <input name="allowed_from" placeholder="z. B. 10.8.0.2">
-            <small>leer = von überall</small>
+            <small id="allowed-hint"></small>
           </label>
         </div>
 
@@ -245,26 +259,12 @@ cat ~/.ssh/borg_ha.pub</pre>
       <label>Größe in GiB
         <input name="buffer_gib" type="number" min="1" max="2000" step="1">
         <small id="buffer-info"></small>
+        <small id="buffer-recommendation"></small>
       </label>
       <details class="info"><summary>Was ist der Puffer?</summary>
         <p>Neue Backups landen erst hier und kommen ins Repo, sobald es frei ist. So muss kein Client warten.
           Die Datei wird einmal am Stück reserviert, höchstens <b>20&nbsp;% des freien Platzes</b> der Platte.
           Eine neue Größe gilt, sobald der Puffer leer ist.</p></details>
-
-      <h2>Andere Home Assistants</h2>
-      <label class="check"><input type="checkbox" name="ha_lan"><span>Backups von Home Assistants auf anderen Geräten annehmen</span></label>
-      <label>Nur von diesen Adressen (optional)
-        <input name="ha_lan_from" placeholder="z. B. 192.168.178.97 oder 192.168.178.0/24">
-      </label>
-      <details class="info"><summary>So richtest du ein anderes Home Assistant ein</summary>
-        <ol>
-          <li>Haken oben setzen und speichern.</li>
-          <li>App-Konfiguration → Netzwerk: einen Port für <code>8775/tcp</code> eintragen.</li>
-          <li>Clients → Client hinzufügen → Home Assistant. Die App zeigt Adresse, Port und Token.</li>
-          <li>Im anderen Home Assistant die Integration „Borg Server“ mit diesen Werten einrichten.</li>
-        </ol>
-        <p>Das eigene Home Assistant braucht das nicht, es findet die App von selbst.
-          Die Verbindung ist HTTP ohne Verschlüsselung und nur durch das Token geschützt: nur im eigenen Netz oder über VPN nutzen.</p></details>
 
       <h2>MQTT-Broker</h2>
       <details class="info"><summary>Wie funktioniert das?</summary>

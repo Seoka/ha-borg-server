@@ -471,7 +471,8 @@ class App:
         self.prepare_repo()
         self.apply_clients()
         haagent.configure(self.template, self.refresh_status, self.client_names, self.store.ha_client_names)
-        haapi.configure(self.ha_lan, self.store.ha_client_for_token)
+        self._migrate_lan_settings()
+        haapi.configure(self.ha_lan, self.store.ha_client_for_token, self.store.remember_address)
         haapi.serve()
         haapi.announce()
         downloads.cleanup()
@@ -488,13 +489,13 @@ class App:
         self.shutdown()
 
     def ha_lan(self):
-        """Freigabe „HA im LAN“: (eingeschaltet, erlaubte Netze)."""
-        s = self.store.settings()
-        try:
-            nets = store.lan_networks(s.get("ha_lan_from"))
-        except ValueError:
-            return False, []
-        return bool(s.get("ha_lan")), nets
+        """Nimmt die App HA-Backups aus dem LAN an? Ja, sobald es einen HA-Client auf einem anderen Gerät gibt."""
+        return bool(self.store.remote_ha_clients())
+
+    def _migrate_lan_settings(self):
+        moved = self.store.migrate_lan_settings()
+        if moved:
+            util.log.info(f"Adressfilter „Andere Home Assistants“ an die HA-Clients übertragen: {', '.join(moved)}.")
 
     def mqtt_brokers(self):
         """Eingeschaltete Broker mit Zugang und Datenauswahl (ID -> Broker); der des Supervisors, wenn vorhanden."""

@@ -41,6 +41,7 @@ textarea { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
 label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; }
 label.check input { width: auto; margin-top: 3px; flex: none; }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0 12px; align-items: end; }
+.grid.top { align-items: start; }
 .grid > label.check { min-height: 40px; align-items: center; }
 .grid > label.check input { margin-top: 0; }
 small:empty { display: none; }
@@ -123,3 +124,5 @@ label.inline input[type=checkbox] { width: auto; margin: 0; }
 .broker-row input[type=checkbox] { width: auto; margin: 0; }
 .broker-edit { padding: 8px 0 4px; }
 @media (max-width: 640px) { .broker-row { grid-template-columns: auto 1fr auto; } .broker-row .muted { grid-column: 2 / -1; } }
+.port-field { display: inline-flex; gap: 6px; align-items: center; }
+.port-field input { width: 110px; margin: 0; }

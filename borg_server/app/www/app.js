@@ -208,14 +208,21 @@ async function run(action, name) {
 }
 $("#btn-maint").addEventListener("click", () => run("maintenance"));
 $("#btn-check").addEventListener("click", () => run("check"));
-$("#btn-refresh").addEventListener("click", async () => { await api("refresh", "POST", {}); load(); });
 
 // Clients --------------------------------------------------------------
 let editing = null;
 
 const KIND_LABEL = { ssh: "Rechner/Server (SSH)", ha: "Home Assistant" };
 
-function clientTitle(c) { return c.local ? "Dieses Home Assistant" : c.name; }
+function clientTitle(c) { return c.display_name || c.name; }
+
+function allowedText(c) {
+  if (c.allowed_mode === "detected") return c.allowed_from ? `erkannt: ${c.allowed_from}` : "wird beim ersten Kontakt erkannt";
+  if (c.allowed_mode === "any" || !c.allowed_from) return c.kind === "ha" && c.local ? "intern" : "überall";
+  return c.allowed_from;
+}
+
+function portMissing(c) { return c.kind === "ha" && !c.local && !state.lan_port; }
 
 function renderClients() {
   $("#client-list").innerHTML = state.clients.map((c) => {
@@ -225,13 +232,14 @@ function renderClients() {
       <div class="row"><h2>${esc(clientTitle(c))}</h2><span>${badge(KIND_LABEL[c.kind] || c.kind, "info")}</span></div>
       <div class="kv">
         <div><span>Aufbewahrung</span><b>${esc(c.retention_text || RETENTION[c.retention] || c.retention)}</b></div>
-        <div><span>Erlaubt von</span><b>${esc(c.allowed_from || (ha ? "intern + LAN" : "überall"))}</b></div>
+        <div><span>Erlaubt von</span><b>${esc(allowedText(c))}</b></div>
         <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
         ${ha ? `<div><span>Zugang</span><b>${c.local ? "automatisch" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
              <div><span>Backup-Schlüssel</span><b>${keySinceText(c.backup_key && c.backup_key.set && c.backup_key.since)}</b></div>`
              : `<div><span>Key</span><b>${keySinceText(c.key_since)}</b></div>`}
       </div>
       ${ha ? storedEncryptedWarning(c.name) : ""}
+      ${portMissing(c) ? `<div class="error">Kein Port im LAN festgelegt: dieses Home Assistant erreicht die App nicht. Unter „Bearbeiten“ → Verbindung festlegen.</div>` : ""}
       <div class="actions">
         ${c.local ? "" : `<button class="small" data-setup="${esc(c.name)}">Einrichtung</button>`}
         <button class="small ghost" data-edit="${esc(c.name)}">Bearbeiten</button>
@@ -241,6 +249,7 @@ function renderClients() {
   document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openClientForm(b.dataset.edit)));
   document.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", () => showSetup(b.dataset.setup)));
   document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteClient(b.dataset.del)));
+  updateAddKind();
 }
 
 function keySinceText(since) {
@@ -327,15 +336,29 @@ function showLocalConnection(agent) {
 
 function showRemoteConnection(client, agent) {
   $("#ha-conn-host").textContent = agent.client_host || (agent.lan_hosts || [])[0] || "?";
-  $("#ha-conn-port").textContent = agent.lan_port || "fehlt";
+  renderPortField($("#ha-conn-port"), agent.lan_port);
   $("#ha-conn-token").innerHTML = `${client.has_token ? "nur beim Erzeugen sichtbar" : "noch keins"}
     <button type="button" class="small ghost" id="ha-conn-new">Neues Token</button>`;
   $("#ha-conn-new").addEventListener("click", () => { closeClientForm(); newToken(client.name); });
   $("#ha-conn-actions").innerHTML = `<a class="button small" href="${HACS_LINK}" target="_blank" rel="noopener">1. Installieren (HACS)</a>
     <a class="button small ghost" href="${ADD_INTEGRATION_LINK}" target="_blank" rel="noopener">2. Einrichten</a>`;
-  const missing = [!agent.lan && "Einstellungen → „Andere Home Assistants“ ist aus", !agent.lan_port && "in der App-Konfiguration (Netzwerk) fehlt der Port für 8775/tcp"].filter(Boolean);
-  $("#ha-conn-hint").textContent = "Im anderen Home Assistant: Integration über HACS installieren, dann mit Adresse, Port und Token hinzufügen."
-    + (missing.length ? " Achtung: " + missing.join("; ") + "." : "");
+  $("#ha-conn-hint").textContent = "Im anderen Home Assistant: Integration über HACS installieren, dann mit Adresse, Port und Token einrichten.";
+}
+
+function renderPortField(box, port) {
+  box.innerHTML = `<span class="port-field"><input type="number" min="1024" max="65535" value="${esc(port || "")}" placeholder="z. B. 8775">
+    <button type="button" class="small ghost">${port ? "Ändern" : "Festlegen"}</button></span>`;
+  box.querySelector("button").addEventListener("click", () => setLanPort(box.querySelector("input").value));
+}
+
+async function setLanPort(value) {
+  const port = Number(value);
+  if (!port) return;
+  if (!confirm(`Port ${port} für Backups anderer Home Assistants festlegen?\n\nDie App startet dafür neu (etwa eine Minute). In bereits eingerichteten Home Assistants den Port in der Integration anpassen.`)) return;
+  try {
+    await api("ha-port", "POST", { port });
+    alert("Port gespeichert. Die App startet jetzt neu; danach die Seite neu laden.");
+  } catch (e) { alert(e.message); }
 }
 
 function updateKind() {
@@ -343,7 +366,21 @@ function updateKind() {
   $("#ha-fields").classList.toggle("hidden", !ha || !!editing);
   $("#ssh-fields").classList.toggle("hidden", ha);
   form.public_key.required = !ha;
-  form.allowed_from.placeholder = ha ? "z. B. 192.168.1.20" : "z. B. 10.8.0.2";
+  form.allowed_mode.querySelector('[value="detected"]').hidden = !ha;
+  if (!ha && form.allowed_mode.value === "detected") form.allowed_mode.value = "any";
+  updateAllowed();
+}
+
+function updateAllowed() {
+  const mode = form.allowed_mode.value;
+  const edited = editing && state.clients.find((x) => x.name === editing);
+  form.allowed_from.classList.toggle("hidden", mode === "any" || mode === "detected");
+  form.allowed_from.placeholder = mode === "static" ? "z. B. 192.168.1.20" : "z. B. 192.168.1.0/24";
+  const known = edited && edited.allowed_mode === "detected" && edited.allowed_from;
+  $("#allowed-hint").innerHTML = mode === "detected"
+    ? (known ? `Erkannt: <code>${esc(known)}</code> <label class="inline"><input type="checkbox" name="redetect"> neu erkennen</label>`
+      : "Die Adresse der ersten Verbindung gilt danach fest.")
+    : mode === "any" ? "" : mode === "static" ? "Eine IP." : "IPs oder Netze, mit Komma getrennt.";
 }
 
 const form = $("#client-form");
@@ -357,6 +394,7 @@ function openClientForm(name, kind) {
   const edited = editing && state.clients.find((x) => x.name === editing);
   $("#client-form-title").textContent = edited ? `„${clientTitle(edited)}“ bearbeiten` : `${KIND_LABEL[kind] || "Client"} hinzufügen`;
   $("#key-fingerprint").textContent = edited && edited.fingerprint ? `Jetzt: ${edited.fingerprint}, hinterlegt seit ${when(edited.key_since)}` : "";
+  F("title").placeholder = edited && edited.local ? "Dieses Home Assistant" : "z. B. Garten-HA";
   F("name").disabled = !!editing;
   form.kind.disabled = !!editing;
   $("#kind-label").classList.toggle("hidden", !!editing);
@@ -369,7 +407,9 @@ function openClientForm(name, kind) {
     for (const k of ["hourly", "daily", "weekly", "monthly", "yearly"]) form["keep_" + k].value = (c.keep || {})[k] || "";
     form.keep_within.value = c.keep_within || "";
     form.overdue_hours.value = c.overdue_hours;
-    form.allowed_from.value = c.allowed_from || "";
+    F("title").value = c.title || "";
+    form.allowed_mode.value = c.allowed_mode || "any";
+    form.allowed_from.value = c.allowed_mode === "detected" ? "" : c.allowed_from || "";
   } else if (kind) {
     form.kind.value = kind;
   }
@@ -392,11 +432,19 @@ function updateRetention() {
 }
 form.retention.addEventListener("change", updateRetention);
 form.kind.addEventListener("change", updateKind);
+form.allowed_mode.addEventListener("change", updateAllowed);
 const ADD_KIND_TEXT = {
   ssh: "Rechner, Server oder NAS sichern mit borg über einen SSH-Key. Die Aufbewahrung regelt die App.",
-  ha: "Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit eigenem Token.",
+  ha: "Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit eigenem Token. Die Aufbewahrung regelt die App.",
 };
-function updateAddKind() { $("#add-kind-text").textContent = ADD_KIND_TEXT[$("#add-kind").value] || ""; }
+function updateAddKind() {
+  const kind = $("#add-kind").value;
+  const needsPort = kind === "ha" && state && !state.lan_port;
+  $("#add-kind-text").textContent = ADD_KIND_TEXT[kind] || "";
+  $("#btn-add-client").classList.toggle("hidden", needsPort);
+  $("#add-port").classList.toggle("hidden", !needsPort);
+  if (needsPort) renderPortField($("#add-port-field"), null);
+}
 $("#add-kind").addEventListener("change", updateAddKind);
 $("#btn-add-client").addEventListener("click", () => openClientForm(null, $("#add-kind").value));
 updateAddKind();
@@ -407,12 +455,11 @@ form.addEventListener("submit", async (ev) => {
   const f = form;
   const keep = {};
   for (const k of ["hourly", "daily", "weekly", "monthly", "yearly"]) if (f["keep_" + k].value) keep[k] = +f["keep_" + k].value;
-  const common = { name: F("name").value.trim(), kind: f.kind.value,
-    overdue_hours: +f.overdue_hours.value || 0, allowed_from: f.allowed_from.value.trim() };
-  const body = f.kind.value === "ha" ? common : {
-    ...common, public_key: f.public_key.value.trim(),
-    retention: f.retention.value, keep, keep_within: f.keep_within.value.trim(),
-  };
+  const common = { name: F("name").value.trim(), kind: f.kind.value, title: F("title").value.trim(),
+    overdue_hours: +f.overdue_hours.value || 0, allowed_mode: f.allowed_mode.value, allowed_from: f.allowed_from.value.trim(),
+    redetect: !!(f.redetect && f.redetect.checked),
+    retention: f.retention.value, keep, keep_within: f.keep_within.value.trim() };
+  const body = f.kind.value === "ha" ? common : { ...common, public_key: f.public_key.value.trim() };
   try {
     const c = editing ? await api("clients/" + encodeURIComponent(editing), "POST", body) : await api("clients", "POST", body);
     closeClientForm();
@@ -713,6 +760,14 @@ $("#template-info").addEventListener("toggle", async (ev) => {
       <code>{clientname}-{now:GGGG-[KW]WW}</code>, <code>{clientname}-{counter:5}-{now:YYYYMMDD-HHmmss.SSS}</code></p>`;
 });
 
+function renderBufferRecommendation(r) {
+  const box = $("#buffer-recommendation");
+  box.innerHTML = r
+    ? `Empfohlen: <b>${r.gib} GiB</b>, ${esc(r.reason)}. <button type="button" class="small ghost" id="btn-buffer-take">Übernehmen</button>`
+    : "Empfehlung folgt, sobald Backups übertragen wurden.";
+  if (r) $("#btn-buffer-take").addEventListener("click", () => { sform.buffer_gib.value = r.gib; });
+}
+
 function attachInfoToTitles() {
   document.querySelectorAll("details.info").forEach((details) => {
     const title = precedingTitle(details);
@@ -827,13 +882,12 @@ async function loadSettings() {
   sform.check.value = s.check || "sun";
   sform.check_data.value = s.check_data ? "1" : "";
   sform.buffer_gib.value = s.buffer_gib || 20;
-  sform.ha_lan.checked = !!s.ha_lan;
-  sform.ha_lan_from.value = s.ha_lan_from || "";
   mqttSetup = { groups: s.mqtt_data_groups || {}, clients: s.client_names || [], connected: s.mqtt_connected || {} };
   $("#mqtt-brokers").innerHTML = (s.mqtt_brokers || []).map(brokerHtml).join("");
   const b = state && state.server && state.server.buffer;
   $("#buffer-info").textContent = b ? `Jetzt ${size(b.size)}, davon ${size(b.used)} belegt` +
     (b.wanted !== b.size ? ` · nächste Größe ${size(b.wanted)}` : "") + (b.limit ? ` (${b.limit})` : "") : "";
+  renderBufferRecommendation(s.buffer_recommendation);
   updateTemplateExample();
   sform.client_host.placeholder = (s.detected_hosts || [])[0] || "automatisch";
   $("#detected-hosts").textContent = s.detected_hosts && s.detected_hosts.length
@@ -857,7 +911,6 @@ sform.addEventListener("submit", async (ev) => {
     await api("settings", "POST", {
       client_host: sform.client_host.value.trim(), archive_template: tpl,
       check: sform.check.value, check_data: sform.check_data.value === "1", buffer_gib: Number(sform.buffer_gib.value),
-      ha_lan: sform.ha_lan.checked, ha_lan_from: sform.ha_lan_from.value.trim(),
       mqtt_brokers: [...document.querySelectorAll("#mqtt-brokers .broker")].map(readBroker),
     });
     $("#settings-error").classList.add("hidden");

@@ -31,7 +31,12 @@ def test_validate_defaults_and_cleanup(ssh_key):
     ({"name": "ok", "retention": "custom"}, "mindestens eine Regel"),
     ({"name": "ok", "overdue_hours": "x"}, "Stunden"),
     ({"name": "ok", "overdue_hours": 99999}, "2160"),
-    ({"name": "ok", "allowed_from": "evil\"host"}, "Adressen"),
+    ({"name": "ok", "allowed_from": "evil\"host"}, "Feste Adresse"),
+    ({"name": "ok", "allowed_mode": "range", "allowed_from": "evil\"host"}, "Adressbereich"),
+    ({"name": "ok", "allowed_mode": "range"}, "Adressbereich"),
+    ({"name": "ok", "allowed_mode": "detected"}, "Erlaubt von"),
+    ({"name": "ok", "allowed_mode": "irgendwo"}, "Erlaubt von"),
+    ({"name": "ok", "title": "x" * 41}, "Anzeigename"),
 ])
 def test_validate_rejects(ssh_key, data, msg):
     data = {"public_key": ssh_key, **data}
@@ -117,12 +122,48 @@ def test_settings(st):
     assert st.settings()["archive_template"] == naming.DEFAULT_TEMPLATE
 
 
-def test_network_settings(st):
-    s = st.set_settings({"ha_lan": 1, "ha_lan_from": "192.168.178.97, 10.0.0.0/8"})
-    assert s["ha_lan"] is True and s["ha_lan_from"] == "192.168.178.97,10.0.0.0/8"
-    assert [str(n) for n in store.lan_networks(s["ha_lan_from"])] == ["192.168.178.97/32", "10.0.0.0/8"]
-    with pytest.raises(store.ValidationError, match="LAN"):
-        st.set_settings({"ha_lan_from": "192.168.1.300"})
+def test_lan_settings_from_0_5_9_move_to_ha_clients(st):
+    st.upsert({"name": "pi", "kind": "ha"})
+    st.upsert({"name": "garten", "kind": "ha", "allowed_mode": "static", "allowed_from": "10.0.0.9"})
+    util.write_json(store.SETTINGS_FILE, {"ha_lan": True, "ha_lan_from": "192.168.178.97, 10.0.0.0/8", "check": "mon"})
+    assert st.migrate_lan_settings() == ["pi"]
+    assert st.get("pi")["allowed_from"] == "192.168.178.97,10.0.0.0/8" and st.get("pi")["allowed_mode"] == "range"
+    assert st.get("garten")["allowed_from"] == "10.0.0.9", "eigener Filter bleibt"
+    assert util.read_json(store.SETTINGS_FILE, {}) == {"check": "mon"}
+    assert st.migrate_lan_settings() == [], "nur einmal"
+    assert [str(n) for n in store.lan_networks("192.168.178.97,10.0.0.0/8")] == ["192.168.178.97/32", "10.0.0.0/8"]
+
+
+def test_lan_settings_without_filter_are_just_dropped(st):
+    util.write_json(store.SETTINGS_FILE, {"ha_lan": False})
+    assert st.migrate_lan_settings() == []
+    assert "ha_lan" not in util.read_json(store.SETTINGS_FILE, {})
+
+
+def test_allowed_modes(st, ssh_key):
+    assert store.allowed_mode({}) == "any"
+    assert store.allowed_mode({"allowed_from": "10.0.0.1"}) == "static"
+    assert store.allowed_mode({"allowed_from": "10.0.0.0/8"}) == "range"
+    ssh = st.upsert({"name": "laptop", "public_key": ssh_key, "allowed_mode": "range", "allowed_from": "10.8.0.*"})
+    assert ssh["allowed_from"] == "10.8.0.*", "SSH darf Muster wie in authorized_keys"
+    st.upsert({"name": "pi", "kind": "ha", "allowed_mode": "detected", "allowed_from": "1.2.3.4"})
+    assert st.get("pi")["allowed_from"] == "", "erkannt wird erst beim ersten Kontakt"
+    assert st.remember_address("pi", "192.168.1.20") is True
+    assert st.remember_address("pi", "192.168.1.99") is False, "danach fest"
+    assert st.upsert({"overdue_hours": 5}, original_name="pi")["allowed_from"] == "192.168.1.20"
+    assert st.upsert({"redetect": True}, original_name="pi")["allowed_from"] == ""
+    assert "redetect" not in st.get("pi")
+    assert st.remember_address("laptop", "1.1.1.1") is False
+    assert st.upsert({"allowed_mode": "any", "allowed_from": "9.9.9.9"}, original_name="pi")["allowed_from"] == ""
+    assert st.upsert({"allowed_mode": "static", "allowed_from": " 10.0.0.5 "}, original_name="pi")["allowed_from"] == "10.0.0.5"
+
+
+def test_display_name(st, ssh_key):
+    assert store.display_name(st.get("homeassistant")) == "Dieses Home Assistant"
+    c = st.upsert({"name": "laptop", "public_key": ssh_key, "title": "  Martins   Laptop "})
+    assert c["title"] == "Martins Laptop" and store.public_view(c)["display_name"] == "Martins Laptop"
+    assert store.display_name(st.upsert({"title": ""}, original_name="laptop")) == "laptop"
+    assert [c["name"] for c in st.remote_ha_clients()] == []
 
 
 def test_mqtt_brokers_default_is_supervisor_with_everything(st):
@@ -220,13 +261,15 @@ def test_ha_clients(st, ssh_key):
         st.upsert({"name": "homeassistant", "kind": "ha"})
     with pytest.raises(store.ValidationError, match="Art"):
         st.upsert({"name": "x", "kind": "ftp"})
-    with pytest.raises(store.ValidationError, match="Adressen"):
+    with pytest.raises(store.ValidationError, match="Adressbereich"):
         st.upsert({"name": "pi", "kind": "ha", "allowed_from": "*.lan"})
 
     pi = st.upsert({"name": "pi", "kind": "ha", "public_key": "egal", "retention": "standard", "token_hash": "x",
                     "allowed_from": "192.168.1.0/24"})
-    assert pi["kind"] == "ha" and pi["retention"] == "alle" and "public_key" not in pi and "token_hash" not in pi
-    assert store.keep_rules(pi) == {}
+    assert pi["kind"] == "ha" and "public_key" not in pi and "token_hash" not in pi
+    assert store.keep_rules(pi) == {"daily": 7, "weekly": 4, "monthly": 12}, "die App regelt die Aufbewahrung"
+    assert store.keep_rules(st.get("homeassistant")) == {}, "eigenes HA behält anfangs alles"
+    assert [c["name"] for c in st.remote_ha_clients()] == ["pi"]
     token = st.new_ha_token("pi")
     assert st.ha_client_for_token(token)["name"] == "pi"
     assert st.ha_client_for_token("falsch") is None and st.ha_client_for_token("") is None
@@ -264,7 +307,7 @@ def test_retention_text():
     assert store.retention_text({"retention": "alle"}) == "Alles behalten"
     assert store.retention_text({"retention": "alle", "keep_within": "3m"}) == "alles der letzten 3 Monate", "prune löscht dann Älteres"
     assert store.retention_text({"retention": "custom", "keep": {}}) == "Eigene Regeln"
-    assert store.retention_text({"kind": "ha"}) == "regelt Home Assistant"
+    assert store.retention_text({"kind": "ha", "retention": "alle"}) == "Alles behalten"
     assert store.public_view({**custom, "name": "x", "public_key": "ssh-ed25519 AAAA"})["retention_text"] == \
         "7 Tage, 52 Wochen, 4 Jahre"
 

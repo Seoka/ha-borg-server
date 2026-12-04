@@ -23,6 +23,7 @@ from . import (
     hakeys,
     hatar,
     identity,
+    inflow,
     mqttbrokers,
     naming,
     sshd,
@@ -59,10 +60,9 @@ def _client_view(app, c, token=None):
 
 def ha_setup_info(app, c, token=None):
     """Einrichtung eines HA-Clients: Adresse, Port und (nur direkt nach dem Erzeugen) das Token."""
-    info = supervisor.self_info()
     settings = app.store.settings()
     host = settings.get("client_host") or (supervisor.host_addresses() or ["<ha-adresse>"])[0]
-    lan_port = (info.get("network") or {}).get(f"{haapi.PORT}/tcp")
+    lan_port = supervisor.lan_port(haapi.PORT)
     if c["name"] == store.LOCAL_HA:
         lines = ["Das eigene Home Assistant richtet sich über die Erkennung selbst ein:",
                  "Einstellungen → Geräte & Dienste → „Borg Server“ (entdeckt) → Hinzufügen."]
@@ -71,14 +71,10 @@ def ha_setup_info(app, c, token=None):
              "1. Ordner custom_components/borg_server aus dem Repo nach /config/custom_components kopieren, HA neu starten.",
              "2. Einstellungen → Geräte & Dienste → Integration hinzufügen → „Borg Server“:",
              f"   Host:  {host}",
-             f"   Port:  {lan_port or '<Port für 8775/tcp in der App-Konfiguration eintragen>'}",
+             f"   Port:  {lan_port or '<erst unter Clients → Bearbeiten → Verbindung den Port festlegen>'}",
              f"   Token: {token or '<nur direkt nach dem Erzeugen sichtbar; sonst „Neues Token“>'}",
              "3. Einstellungen → System → Backups: Speicherort „Borg Server“ wählen. Verschlüsselung an lassen",
              "   und hier beim Client unter „Backup-Schlüssel“ den Verschlüsselungsschlüssel dieses HA hinterlegen."]
-    if not settings.get("ha_lan"):
-        lines.append("Achtung: Einstellungen → „Andere Home Assistants“ ist noch aus.")
-    if not lan_port:
-        lines.append("Achtung: In der App-Konfiguration (Netzwerk) ist für 8775/tcp noch kein Port eingetragen.")
     return {"script": "\n".join(lines), "token": token}
 
 
@@ -239,6 +235,7 @@ def _state(app, request):
         "jobs": [j.view() for j in sorted(app.jobs.all(), key=lambda j: j.started, reverse=True)][:10],
         "host_key": sshd.host_key_fingerprint(),
         "port": supervisor.ssh_port(),
+        "lan_port": supervisor.lan_port(haapi.PORT),
         "disk_value": app.disk_value,
         "maintenance_time": app.opts.get("maintenance_time") or "05:00",
         "ha_backups": {**(app.ha_status or {}), "receiving": haagent.receiving()},
@@ -298,9 +295,22 @@ def _ha_agent(app, request):
     info = supervisor.self_info()
     settings = app.store.settings()
     return {"host": info.get("hostname"), "port": haapi.PORT, "token": haapi.token(),
-            "lan": bool(settings.get("ha_lan")), "lan_from": settings.get("ha_lan_from") or "",
-            "lan_port": (info.get("network") or {}).get(f"{haapi.PORT}/tcp"),
+            "lan_port": supervisor.lan_port(haapi.PORT),
             "lan_hosts": supervisor.host_addresses(), "client_host": settings.get("client_host") or ""}
+
+
+def _set_lan_port(app, request):
+    try:
+        port = int(request.body.get("port"))
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, "Port: Zahl von 1024 bis 65535.") from e
+    if not 1024 <= port <= 65535 or port == supervisor.ssh_port():
+        raise ApiError(400, "Port: 1024 bis 65535, nicht der SSH-Port.")
+    if not supervisor.set_lan_port(haapi.PORT, port):
+        raise ApiError(502, "Der Supervisor hat den Port nicht übernommen.")
+    util.log.info(f"Port für HA-Backups aus dem LAN: {port}. Die App startet neu.")
+    threading.Timer(2, supervisor.restart_self).start()
+    return {"port": port, "restart": True}
 
 
 def _resolve_identity(app, request):
@@ -326,7 +336,7 @@ def _disks(app, request):
 def _settings(app, request):
     return {**store.public_settings(app.store.settings()), "detected_hosts": supervisor.host_addresses(),
             "mqtt_connected": app.mqtt.status(), "mqtt_data_groups": mqttbrokers.DATA_GROUPS,
-            "client_names": [c["name"] for c in app.store.clients()]}
+            "client_names": [c["name"] for c in app.store.clients()], "buffer_recommendation": inflow.recommendation()}
 
 
 def _save_settings(app, request):
@@ -348,6 +358,8 @@ def _after_client_change(app):
 
 
 def _create_client(app, request):
+    if request.body.get("kind") == store.KIND_HA and not supervisor.lan_port(haapi.PORT):
+        raise ApiError(400, "Für ein weiteres Home Assistant erst den Port festlegen (Client hinzufügen → Home Assistant).")
     client = app.store.upsert(request.body)
     token = None
     if store.is_ha(client):
@@ -467,6 +479,7 @@ ROUTES = (
     ("GET", ("ha-agent",), _ha_agent),
     ("POST", ("identity",), _resolve_identity),
     ("POST", ("refresh",), _refresh),
+    ("POST", ("ha-port",), _set_lan_port),
     ("GET", ("disks",), _disks),
     ("GET", ("settings",), _settings),
     ("POST", ("settings",), _save_settings),

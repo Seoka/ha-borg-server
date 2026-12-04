@@ -2,6 +2,28 @@
 
 ## Unveröffentlicht
 
+- **Anzeigename je Client**: Neben der festen technischen ID (Archivnamen,
+  Repo-Zugang, MQTT) hat jeder Client einen frei wählbaren Anzeigenamen mit
+  Großbuchstaben und Leerzeichen, jederzeit änderbar.
+- **Home Assistant darf nicht mehr löschen**: Die Aufbewahrung der
+  HA-Clients regelt die App (wie bei SSH-Clients). Löschen in Home
+  Assistant blendet ein Backup dort nur aus; das Archiv bleibt im Repo, bis
+  die Aufbewahrung der App es entfernt.
+- **Port für Home Assistants im LAN in der Oberfläche**: Beim ersten
+  HA-Client auf einem anderen Gerät fragt die App nach dem Port (Standard
+  8775) und trägt ihn selbst in die App-Konfiguration ein (Neustart). Ohne
+  Port lässt sich kein solcher Client anlegen; fehlt er später, zeigt die
+  Client-Karte eine rote Meldung.
+- **„Erlaubt von“ als Auswahl**: Überall, feste Adresse, Adressbereich
+  oder (bei Home Assistant) beim ersten Kontakt erkannt.
+- **Block „Andere Home Assistants“ entfällt**: Das LAN ist offen, sobald
+  es einen HA-Client auf einem anderen Gerät gibt; der frühere Adressfilter
+  wandert beim Update an diese Clients.
+- **Puffergröße mit Empfehlung**: stärkster Tag der letzten 30 Tage plus
+  25 % Reserve, mit Begründung und „Übernehmen“.
+- **Knopf „Aktualisieren“ entfernt**: Die Übersicht lädt ohnehin alle 15
+  Sekunden neu.
+
 - **Oberfläche übersichtlicher** (Martins Durchsicht vom 04.12.): MQTT-Broker
   als Tabelle, volle Einstellung erst unter „Bearbeiten“. Client-Karten
   zeigen nur noch, ob und seit wann ein Schlüssel hinterlegt ist;
@@ -24,15 +46,12 @@
   „Kopieren“ direkt in die Zwischenablage; dazu ein Knopf, der die
   Integration „Borg Server“ in diesem Home Assistant öffnet. Bei weiteren
   Home Assistants: Links zur Integration in HACS und zum Hinzufügen der
-  Integration (my.home-assistant.io), „Neues Token“ und ein Hinweis, wenn
-  Freigabe oder Port fehlen.
+  Integration (my.home-assistant.io) und „Neues Token“.
 - **Client hinzufügen** zeigt die Anbindungsmöglichkeiten nebeneinander,
   „Borg über SSH“ und „Home Assistant“, jeweils mit kurzer Erklärung und
   eigenem Knopf „Hinzufügen“, der das Formular mit dieser Art öffnet.
 - **Einstellungen aufgeräumt**: weniger Text, Erklärungen in eingeklappten
-  Infoboxen unter dem jeweiligen Feld. Der Block „Home Assistant auf einem
-  anderen Host“ heißt jetzt „Andere Home Assistants“, mit einem klaren
-  Haken und einer Schritt-für-Schritt-Anleitung in der Infobox. „Prüfung
+  Infoboxen unter dem jeweiligen Feld. „Prüfung
   des Repos“ hat zwei gleich große Auswahlfelder, „Wann“ und „Umfang“
   (Normal oder Vollständig). Felder in einer Zeile stehen bündig, auch
   wenn eine Beschriftung umbricht.

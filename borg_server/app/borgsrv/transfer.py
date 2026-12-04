@@ -12,7 +12,7 @@ import os
 import threading
 import time
 
-from . import buffer, repo, util
+from . import buffer, inflow, repo, util
 
 TEST_SIZE = int(os.environ.get("BUFFER_SIZE") or 0)
 EXTENT = int(os.environ.get("BUFFER_EXTENT") or buffer.DEFAULT_EXTENT)
@@ -176,6 +176,7 @@ def _transfer_client(b, client, on_change):
 
 def _log_transferred(client, result):
     _last_error.pop(client, None)
+    inflow.record(result.get("bytes"))
     if result.get("units"):
         util.log.info(f"Puffer → Repo: {client}, {len(result['archives'])} Archiv(e), "
                       f"{result['bytes'] / 2**30:.1f} GiB übertragen ({', '.join(result['archives'])}).")

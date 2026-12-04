@@ -384,25 +384,23 @@ def _check_ha_lan_and_own_mqtt_broker(app, monkeypatch):
     restarted = []
     monkeypatch.setattr(app, "apply_mqtt", lambda: restarted.append(1))
     own = {"host": "192.168.178.97", "user": "borg", "password": "geheim"}
-    st, s, _ = api(app, "POST", "/api/settings", {"ha_lan": True, "ha_lan_from": "192.168.178.0/24",
-                                                  "mqtt_brokers": [own]})
-    assert st == 200 and s["ha_lan"] is True and "geheim" not in json.dumps(s)
+    st, s, _ = api(app, "POST", "/api/settings", {"mqtt_brokers": [own]})
+    assert st == 200 and "ha_lan" not in s and "geheim" not in json.dumps(s)
     assert s["mqtt_brokers"][1]["password_set"] is True
     assert restarted == [1]
     assert api(app, "POST", "/api/settings", {"buffer_gib": 4})[0] == 200 and restarted == [1]
     shown = api(app, "GET", "/api/settings")[1]
     assert "geheim" not in json.dumps(shown) and shown["mqtt_connected"] == {}
     assert shown["client_names"] == ["homeassistant"] and "clients" in shown["mqtt_data_groups"]
+    assert shown["buffer_recommendation"] is None
     assert api(app, "POST", "/api/settings", {"mqtt_brokers": [{"host": "a b"}]})[0] == 400
-    enabled, nets = app.ha_lan()
-    assert enabled and str(nets[0]) == "192.168.178.0/24"
+    assert app.ha_lan() is False, "ohne HA-Client auf einem anderen Gerät bleibt das LAN zu"
     monkeypatch.setattr(web.supervisor, "self_info", lambda: {"hostname": "abc-borg", "network": {"8775/tcp": 8775}})
     a = api(app, "GET", "/api/ha-agent")[1]
-    assert a["lan"] is True and a["lan_port"] == 8775 and a["lan_hosts"] == ["192.168.1.5"]
+    assert "lan" not in a and a["lan_port"] == 8775 and a["lan_hosts"] == ["192.168.1.5"]
     assert a["client_host"] == ""
-    from borgsrv import store as st_mod
-    monkeypatch.setattr(st_mod, "lan_networks", lambda t: (_ for _ in ()).throw(ValueError()))
-    assert app.ha_lan() == (False, [])
+    assert api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha"})[0] == 200
+    assert app.ha_lan() is True
 
 
 def test_mqtt_brokers_follow_settings(app, monkeypatch):
@@ -476,7 +474,28 @@ def test_replace_client_key_via_ui(app, ssh_key, other_ssh_key, caplog):
     assert "ersetzt" not in caplog.text
 
 
-def test_ha_client_via_ui(app):
+def test_ha_client_needs_lan_port(app, monkeypatch):
+    st, err, _ = api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha"})
+    assert st == 400 and "Port" in err["error"]
+    assert api(app, "GET", "/api/state")[1]["lan_port"] is None
+
+
+def test_set_lan_port(app, monkeypatch):
+    saved, restarts = [], []
+    monkeypatch.setattr(web.supervisor, "set_lan_port", lambda c, h: saved.append((c, h)) or True)
+    monkeypatch.setattr(web.supervisor, "restart_self", lambda: restarts.append(1))
+    monkeypatch.setattr(web.threading, "Timer", lambda delay, fn: type("T", (), {"start": lambda self: fn()})())
+    for bad in ("x", 80, 70000, 2222):
+        assert api(app, "POST", "/api/ha-port", {"port": bad})[0] == 400
+    st, r, _ = api(app, "POST", "/api/ha-port", {"port": "8776"})
+    assert st == 200 and r == {"port": 8776, "restart": True}
+    assert saved == [(8775, 8776)] and restarts == [1]
+    monkeypatch.setattr(web.supervisor, "set_lan_port", lambda c, h: False)
+    assert api(app, "POST", "/api/ha-port", {"port": 8776})[0] == 502
+
+
+def test_ha_client_via_ui(app, monkeypatch):
+    monkeypatch.setenv("LAN_PORT_8775", "8775")
     st, c, _ = api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha", "overdue_hours": 30})
     assert st == 200 and c["kind"] == "ha" and c["setup"]["token"], "Token einmal direkt nach dem Anlegen"
     assert c["setup"]["token"] in c["setup"]["script"] and "token_hash" not in c
@@ -496,7 +515,8 @@ def test_ha_client_via_ui(app):
     assert api(app, "DELETE", "/api/clients/pi")[0] == 200
 
 
-def test_backup_key_via_ui(app, ssh_key, caplog):
+def test_backup_key_via_ui(app, ssh_key, caplog, monkeypatch):
+    monkeypatch.setenv("LAN_PORT_8775", "8775")
     secret = "AB12-CD34-EF56-GH78-IJ90-KL12-MN34"
     assert api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha"})[0] == 200
     assert api(app, "POST", "/api/clients", {"name": "laptop", "public_key": ssh_key})[0] == 200
