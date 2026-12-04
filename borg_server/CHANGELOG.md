@@ -2,6 +2,16 @@
 
 ## Unveröffentlicht
 
+- **Oberfläche übersichtlicher** (Martins Durchsicht vom 04.12.): MQTT-Broker
+  als Tabelle, volle Einstellung erst unter „Bearbeiten“. Client-Karten
+  zeigen nur noch, ob und seit wann ein Schlüssel hinterlegt ist;
+  Fingerabdruck, „Schlüssel ersetzen“ und Backup-Schlüssel stehen unter
+  „Bearbeiten“. Kürzere Texte („intern + LAN“, Zugang „automatisch“), das
+  eigene Home Assistant heißt in der Anzeige „Dieses Home Assistant“, die
+  Art „Borg über SSH“ heißt „Rechner/Server (SSH)“. „Client hinzufügen“
+  ist eine Auswahlliste. Die Infoboxen der Einstellungen öffnen über ein ⓘ
+  rechts am Titel; beim Archivnamen sind Erklärung und Variablen-Hilfe eins.
+  Die HACS-Knöpfe heißen „1. Installieren (HACS)“ und „2. Einrichten“.
 - **Übersicht ohne Einrichtungshilfe**: Die Karte „Home Assistant als
   Speicherort“ mit „Von Hand einrichten“ (Host, Port und Token des eigenen
   Home Assistant im Klartext) ist weg. Das eigene Home Assistant richtet

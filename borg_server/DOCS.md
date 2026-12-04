@@ -96,11 +96,11 @@ kein neues Lesen aus.
 
 ### Clients
 
-**Client hinzufügen**: Unter der Client-Liste stehen die beiden
-Anbindungsmöglichkeiten nebeneinander, jede mit eigenem Knopf
-„Hinzufügen“. Die **Art** lässt sich später nicht ändern:
+**Client hinzufügen**: Unter der Client-Liste die Art in der Auswahlliste
+wählen (mit kurzer Erklärung darunter) und „Hinzufügen“ drücken. Die
+**Art** lässt sich später nicht ändern:
 
-- **Borg über SSH** (Rechner, Server, NAS): Name, Public-Key und
+- **Rechner/Server (SSH)** (Rechner, Server, NAS): Name, Public-Key und
   Aufbewahrung. Danach zeigt die App einen fertigen Block zum Kopieren für
   den Client: Host-Key für `known_hosts`, `BORG_RSH`, `BORG_REPO`,
   `borg create`. Ein `borg init` ist nicht nötig; der Pfad in `BORG_REPO`
@@ -114,8 +114,12 @@ Anbindungsmöglichkeiten nebeneinander, jede mit eigenem Knopf
 
 Der Name muss eindeutig sein, steckt in jedem Archivnamen und lässt sich
 später nicht ändern. Den Client `homeassistant` (das Home Assistant, in dem
-die App läuft) gibt es immer; er lässt sich bearbeiten, aber nicht
-entfernen.
+die App läuft) gibt es immer; die Oberfläche zeigt ihn als „Dieses Home
+Assistant“. Er lässt sich bearbeiten, aber nicht entfernen.
+
+Die Karte eines Clients zeigt nur, ob und seit wann ein Schlüssel
+hinterlegt ist (SSH-Key bzw. Backup-Schlüssel). Fingerabdruck, Schlüssel
+und Token stehen unter **Bearbeiten**.
 
 | Einstellung | Bedeutung |
 |---|---|
@@ -138,14 +142,13 @@ cat ~/.ssh/borg_ha.pub
 ```
 
 **Schlüssel ersetzen** (SSH-Clients, z. B. neues Handy oder neuer
-Rechner): Auf dem neuen Gerät einen Schlüssel erzeugen (siehe oben), den
-Public-Key in den Dialog einfügen. Name, Archive, Aufbewahrung und
+Rechner): Auf dem neuen Gerät einen Schlüssel erzeugen (siehe oben), unter
+**Bearbeiten** den neuen Public-Key einfügen und speichern. Name, Archive, Aufbewahrung und
 Einstellungen bleiben; der alte Schlüssel gilt sofort nicht mehr (eine
 gerade laufende Sitzung läuft noch zu Ende). Danach zeigt die App wieder den
 Einrichtungsblock, und das neue Gerät kommt mit `borg list` und
 `borg extract` an alle bisherigen Archive dieses Clients. Das Log nennt
-alten und neuen Fingerabdruck. Den Schlüssel im Formular „Bearbeiten“ zu
-ändern, wirkt genauso.
+alten und neuen Fingerabdruck.
 
 **Backup-Schlüssel** (Home-Assistant-Clients): Mit dem Verschlüsselungsschlüssel
 dieses Home Assistant darf dort die Verschlüsselung für Borg Server an
@@ -180,9 +183,9 @@ Löschen ohne Inhaltsprüfung zusätzlich angehakt werden.
 **Adresse für Clients**: Hostname oder IP, unter der Clients den Server
 erreichen (z. B. die VPN-Adresse). Leer = erste erkannte Adresse des HA-Hosts.
 
-**Archivnamen**: Schema aus Text und Variablen. Das „i“ neben dem Feld
-zeigt alle Variablen und Datumsformate mit ihrem aktuellen Wert, darunter
-steht eine Vorschau.
+**Archivnamen**: Schema aus Text und Variablen. Das ⓘ rechts am Titel
+erklärt das Schema und zeigt alle Variablen und Datumsformate mit ihrem
+aktuellen Wert; unter dem Feld steht eine Vorschau.
 
 | Variable | Bedeutung |
 |---|---|
@@ -208,8 +211,8 @@ vorhandenen Archive um (laufende Nummern neu in zeitlicher Reihenfolge).
 **Prüfung des Repos**: Wochentag (oder täglich/nie) für `borg check` in
 der Wartung, optional vollständig (`--verify-data`, liest alles).
 
-Längere Erklärungen stehen in den Einstellungen in eingeklappten
-Infoboxen unter dem jeweiligen Feld.
+Längere Erklärungen öffnet das ⓘ rechts am Titel des jeweiligen
+Abschnitts.
 
 **Andere Home Assistants**: „Backups von Home Assistants auf anderen
 Geräten annehmen“ öffnet den Backup-Speicherort (Container-Port 8775) für Adressen außerhalb
@@ -219,8 +222,9 @@ für 8775 eintragen (Standard: aus). Der Zugang bleibt durch das Token
 geschützt, läuft aber über HTTP ohne Verschlüsselung: nur im eigenen Netz
 oder über VPN.
 
-**MQTT-Broker**: eine Liste von Brokern, jeder einzeln an- und
-abschaltbar. „Home Assistant (dieser Host)“ ist der Broker des Home
+**MQTT-Broker**: eine Tabelle mit einer Zeile je Broker (an/aus, Name,
+Adresse, Verbindung, Daten kurz); **Bearbeiten** klappt die volle
+Einstellung der Zeile auf. „Home Assistant (dieser Host)“ ist der Broker des Home
 Assistant, in dem die App läuft (vom Supervisor, z. B. Mosquitto); er steht
 immer in der Liste. Mit „+ Broker“ kommen weitere dazu (Name, Adresse, Port,
 Benutzer, Passwort, TLS, bis zu 10). Je Broker wählt man, welche Daten
@@ -275,7 +279,7 @@ Home Assistant die Integration **Borg Server** aus diesem Repository:
 3. Einstellungen → System → Backups → Backup-Einstellungen: Speicherort
    **Borg Server** anhaken.
 4. Verschlüsselung (empfohlen): für **Borg Server** an lassen und in der App
-   unter Clients → `homeassistant` → **Backup-Schlüssel hinterlegen** den
+   unter Clients → Dieses Home Assistant → Bearbeiten → Backup-Schlüssel → **Hinterlegen** den
    Verschlüsselungsschlüssel dieses Home Assistant eintragen (siehe
    „Verschlüsselt übertragen“). Ohne Schlüssel die Verschlüsselung für Borg
    Server ausschalten, sonst kann Borg nicht deduplizieren.
@@ -302,8 +306,8 @@ mit dem Verschlüsselungsschlüssel aus dem Notfall-Kit). Für Borg Server lohnt
 sich das: Die Verbindung zur App ist HTTP ohne TLS, mit Verschlüsselung geht
 der Inhalt der Backups trotzdem nur verschlüsselt durchs Netz.
 
-- **Schlüssel hinterlegen**: Clients → Karte des Home Assistant →
-  **Backup-Schlüssel hinterlegen**. Den Schlüssel findet man in Home
+- **Schlüssel hinterlegen**: Clients → Home Assistant → **Bearbeiten** →
+  Backup-Schlüssel → **Hinterlegen**. Den Schlüssel findet man in Home
   Assistant unter Einstellungen → System → Backups → Backup-Einstellungen →
   Verschlüsselungsschlüssel (auch im Notfall-Kit).
 - **Beim Übernehmen** ins Repo entschlüsselt die App die inneren Archive mit

@@ -83,18 +83,14 @@
     <div id="client-list"></div>
     <div class="card" id="add-client-card">
       <h2>Client hinzufügen</h2>
-      <div class="kinds">
-        <div class="kind">
-          <b>Borg über SSH</b>
-          <small>Rechner, Server oder NAS sichern mit <code>borg create</code> über einen SSH-Key. Die Aufbewahrung regelt die App.</small>
-          <button class="small" data-add-kind="ssh">Hinzufügen</button>
-        </div>
-        <div class="kind">
-          <b>Home Assistant</b>
-          <small>Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit eigenem Token. Die Aufbewahrung regelt Home Assistant.</small>
-          <button class="small" data-add-kind="ha">Hinzufügen</button>
-        </div>
+      <div class="add-kind">
+        <select id="add-kind" aria-label="Art des Clients">
+          <option value="ssh">Rechner/Server (SSH)</option>
+          <option value="ha">Home Assistant</option>
+        </select>
+        <button class="small" id="btn-add-client">Hinzufügen</button>
       </div>
+      <small id="add-kind-text"></small>
     </div>
 
     <div class="card hidden" id="client-form-card">
@@ -102,7 +98,7 @@
       <form id="client-form" autocomplete="off">
         <label id="kind-label">Art des Clients
           <select name="kind">
-            <option value="ssh">Borg über SSH (Rechner, Server, NAS)</option>
+            <option value="ssh">Rechner/Server (SSH)</option>
             <option value="ha">Home Assistant (weitere Instanz als Backup-Speicherort)</option>
           </select>
           <small>Lässt sich später nicht ändern.</small>
@@ -130,9 +126,16 @@
           <small id="ha-conn-hint"></small>
         </div>
 
+        <div id="ha-backup-key" class="hidden">
+          <h3>Backup-Schlüssel</h3>
+          <small id="ha-bk-text"></small>
+          <div class="actions" id="ha-bk-actions"></div>
+        </div>
+
         <div id="ssh-fields">
         <label>Public-Key
           <textarea name="public_key" rows="3" required placeholder="ssh-ed25519 AAAA… root@server"></textarea>
+          <small id="key-fingerprint"></small>
           <small>Auf dem Client erzeugen und anzeigen:</small>
           <pre class="snippet small">ssh-keygen -t ed25519 -N '' -f ~/.ssh/borg_ha
 cat ~/.ssh/borg_ha.pub</pre>
@@ -229,14 +232,14 @@ cat ~/.ssh/borg_ha.pub</pre>
           Sie erscheint in den Einrichtungsbefehlen der Clients.</p></details>
 
       <h2>Archivnamen</h2>
-      <label>Schema <button type="button" class="info-btn" id="btn-template-help" title="Variablen und Formate anzeigen" aria-label="Variablen und Formate anzeigen">i</button>
+      <label>Schema
         <input name="archive_template" spellcheck="false" autocapitalize="off" autocomplete="off">
         <small id="template-example"></small>
       </label>
-      <div class="help-box hidden" id="template-help"></div>
-      <details class="info"><summary>Wie wirkt das Schema?</summary>
+      <details class="info" id="template-info"><summary>Wie wirkt das Schema?</summary>
         <p>Jedes Archiv heißt nach diesem Schema, egal welchen Namen der Client angibt. Pflicht sind <code>{clientname}</code>
-          und ein Zeitpunkt, z. B. <code>{now:YYYY-MM-DD-HH-mm-ss}</code>. Ändern benennt alle vorhandenen Archive um.</p></details>
+          und ein Zeitpunkt, z. B. <code>{now:YYYY-MM-DD-HH-mm-ss}</code>. Ändern benennt alle vorhandenen Archive um.</p>
+        <div id="template-help"></div></details>
 
       <h2>Puffer</h2>
       <label>Größe in GiB
