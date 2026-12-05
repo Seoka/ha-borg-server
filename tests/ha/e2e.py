@@ -76,6 +76,18 @@ async def encrypt_only_for_borg(call, agent):
                 "agents": {agent: {"protected": True}, "backup.local": {"protected": False}}})
 
 
+async def wait_until_entry_saved(entry_id):
+    """HA speichert neue Einträge erst nach einer Sekunde; ein Backup davor enthält den Eintrag nicht."""
+    for _ in range(30):
+        try:
+            if entry_id in open("/config/.storage/core.config_entries").read():
+                return
+        except FileNotFoundError:
+            pass
+        await asyncio.sleep(1)
+    die("Eintrag nicht in .storage/core.config_entries gespeichert")
+
+
 async def wait_ha(s):
     for _ in range(180):
         try:
@@ -255,6 +267,7 @@ async def main():
             else:
                 die(f"Speicherort fehlt: {agents}")
             ok(f"Speicherort in HA: {agent}")
+            await wait_until_entry_saved(entry_id)
 
             if BACKUP_KEY:
                 await encrypt_only_for_borg(call, agent)

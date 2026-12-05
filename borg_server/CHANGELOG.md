@@ -1,5 +1,15 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **E2E-Test „Wiederherstellen“ stabil**: Der Test legte das HA-Backup an,
+  bevor Home Assistant den neuen Eintrag „Borg Server“ gespeichert hatte (HA
+  speichert eine Sekunde verzögert). Nach dem Wiederherstellen fehlte dann
+  der Eintrag und damit der Speicherort (etwa jeder siebte Lauf). Der Test
+  wartet jetzt, bis der Eintrag gespeichert ist, und gibt bei einem Fehler
+  Liste, Speicherorte und Zustand des Eintrags aus. Die App ist nicht
+  betroffen.
+
 ## 0.5.9
 
 - **Anzeigename je Client**: Neben der festen technischen ID (Archivnamen,
