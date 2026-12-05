@@ -1,5 +1,51 @@
 # Release Notes
 
+## 0.5.9 – Übersichtlichere Oberfläche, HA-Backups verschlüsselt
+
+### Neu
+
+- **HA-Backups verschlüsselt übertragen.** In Home Assistant darf die
+  Verschlüsselung für „Borg Server“ an bleiben. Den Backup-Schlüssel des HA
+  beim Client unter „Bearbeiten“ hinterlegen: Die App entschlüsselt beim
+  Übernehmen (Borg dedupliziert wie bisher) und verschlüsselt beim
+  Herunterladen und Wiederherstellen wieder.
+- **Mehrere MQTT-Broker** mit eigener Datenauswahl je Broker (Platte,
+  SMART, Wartung, Clients).
+- **Anzeigename je Client** (Freitext, jederzeit änderbar) neben der festen
+  technischen ID.
+- **„Erlaubt von“ als Auswahl:** überall, feste Adresse, Adressbereich oder
+  (bei Home Assistant) die beim ersten Kontakt erkannte Adresse.
+- **Port für weitere Home Assistants direkt in der Oberfläche.** Die App
+  trägt ihn selbst in die App-Konfiguration ein und startet neu. Ohne Port
+  lässt sich kein solcher Client anlegen; fehlt er, zeigt die Karte eine
+  rote Meldung.
+- **Puffergröße mit Empfehlung:** stärkster Tag der letzten 30 Tage plus
+  25 % Reserve, mit Begründung und „Übernehmen“.
+- **Schlüssel ersetzen** für SSH-Clients (z. B. neues Handy): Archive und
+  Einstellungen bleiben.
+
+### Geändert
+
+- **Home Assistant darf nicht mehr löschen.** Die Aufbewahrung regelt die
+  App wie bei SSH-Clients. Löschen in HA blendet ein Backup dort nur aus;
+  das Archiv bleibt, bis die Aufbewahrung der App es entfernt.
+- **Block „Andere Home Assistants“ entfällt.** Das LAN ist offen, sobald
+  es einen HA-Client auf einem anderen Gerät gibt; Adressen stehen am
+  Client.
+- **Oberfläche aufgeräumt:** Client-Karten zeigen nur, ob und seit wann
+  ein Schlüssel hinterlegt ist; Details unter „Bearbeiten“. „Client
+  hinzufügen“ ist eine Auswahlliste, Infoboxen öffnen über ⓘ, MQTT-Broker
+  als Tabelle. Die Einrichtungshilfe in der Übersicht und der Knopf
+  „Aktualisieren“ sind weg.
+
+### Update von 0.5.8
+
+Nichts zu tun. Die App startet neu. Ein früher unter „Andere Home
+Assistants“ eingetragener Adressfilter wandert an die HA-Clients ohne
+eigenen. Wer andere Home Assistants angebunden hat und HA dort eine
+Aufbewahrung eingestellt hat: Diese löscht ab jetzt nicht mehr im Repo,
+also die gewünschte Aufbewahrung am Client in der App einstellen.
+
 ## 0.5.8 – Ein Client je Home Assistant
 
 ### Neu

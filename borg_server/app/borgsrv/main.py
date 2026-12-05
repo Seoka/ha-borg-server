@@ -18,6 +18,7 @@ from . import (
     jobs,
     maintenance,
     mqtt,
+    mqttbrokers,
     naming,
     repo,
     smart,
@@ -50,7 +51,7 @@ class App:
         self.store = store.Store()
         self.archive_status = archivestatus.ArchiveStatus(self.store, self._ha_status_per_client)
         self.sshd = sshd.Sshd()
-        self.mqtt = None
+        self.mqtt = mqtt.Hub(self.on_command, VERSION)
         self.disk_error = None
         self.disk_lock = threading.Lock()
         self.maint_lock = threading.Lock()
@@ -100,7 +101,7 @@ class App:
             util.log.info("Identität von der Platte übernommen (aus der Oberfläche).")
             self._restart_sshd_with_new_host_key()
             haapi.announce()
-            self.restart_mqtt()
+            self.apply_mqtt()
         elif keep == "data":
             identity.save(force=True)
             util.log.info("Identität dieser Installation auf die Platte geschrieben (aus der Oberfläche).")
@@ -390,11 +391,12 @@ class App:
 
     def publish(self):
         """Zustand per MQTT an Home Assistant senden."""
-        if self.mqtt:
-            try:
-                self.mqtt.publish_state(self.server_state(), self.archive_status.status())
-            except Exception as e:
-                util.log.warning(f"MQTT: {e}")
+        if not self.mqtt.links:
+            return
+        try:
+            self.mqtt.publish_state(self.server_state(), self.archive_status.status())
+        except Exception as e:
+            util.log.warning(f"MQTT: {e}")
 
     def refresh_status(self, force=False):
         """Archivliste, Belegung und HA-Backups neu einlesen und veröffentlichen."""
@@ -469,12 +471,13 @@ class App:
         self.prepare_repo()
         self.apply_clients()
         haagent.configure(self.template, self.refresh_status, self.client_names, self.store.ha_client_names)
-        haapi.configure(self.ha_lan, self.store.ha_client_for_token)
+        self._migrate_lan_settings()
+        haapi.configure(self.ha_lan, self.store.ha_client_for_token, self.store.remember_address)
         haapi.serve()
         haapi.announce()
         downloads.cleanup()
 
-        self.start_mqtt()
+        self.apply_mqtt()
 
         self.resume_rename()
         threading.Thread(target=self.scheduler, daemon=True, name="scheduler").start()
@@ -486,36 +489,44 @@ class App:
         self.shutdown()
 
     def ha_lan(self):
-        """Freigabe „HA im LAN“: (eingeschaltet, erlaubte Netze)."""
-        s = self.store.settings()
-        try:
-            nets = store.lan_networks(s.get("ha_lan_from"))
-        except ValueError:
-            return False, []
-        return bool(s.get("ha_lan")), nets
+        """Nimmt die App HA-Backups aus dem LAN an? Ja, sobald es einen HA-Client auf einem anderen Gerät gibt."""
+        return bool(self.store.remote_ha_clients())
 
-    def start_mqtt(self):
-        """Eigener Broker aus den Einstellungen, sonst der vom Supervisor."""
-        own = store.mqtt_config(self.store.settings())
-        cfg = own or supervisor.mqtt()
-        if cfg:
-            if own:
-                util.log.info(f"MQTT: eigener Broker {own['host']}:{own['port']}.")
-            self.mqtt = mqtt.Mqtt(cfg, self.on_command, VERSION)
-            self.mqtt.repo_names = sorted(c["name"] for c in self.store.clients())
-            self.mqtt.start()
-        else:
-            self.mqtt = None
-            util.log.info("Kein MQTT-Broker verfügbar, Geräte in Home Assistant werden nicht angelegt.")
+    def _migrate_lan_settings(self):
+        moved = self.store.migrate_lan_settings()
+        if moved:
+            util.log.info(f"Adressfilter „Andere Home Assistants“ an die HA-Clients übertragen: {', '.join(moved)}.")
 
-    def restart_mqtt(self):
-        """Verbindung zum Broker neu aufbauen (geänderte Einstellungen)."""
-        if self.mqtt:
-            try:
-                self.mqtt.stop()
-            except Exception as e:
-                util.log.info(f"MQTT beenden: {e}")
-        self.start_mqtt()
+    def mqtt_brokers(self):
+        """Eingeschaltete Broker mit Zugang und Datenauswahl (ID -> Broker); der des Supervisors, wenn vorhanden."""
+        brokers = {}
+        for broker in self.store.settings()["mqtt_brokers"]:
+            if not broker["enabled"]:
+                continue
+            connection = self._broker_connection(broker)
+            if connection:
+                brokers[broker["id"]] = {"name": broker["name"], "connection": connection,
+                                         "selection": mqttbrokers.selection(broker)}
+        return brokers
+
+    @staticmethod
+    def _broker_connection(broker):
+        if broker["source"] != mqttbrokers.SOURCE_SUPERVISOR:
+            return mqttbrokers.connection(broker)
+        connection = supervisor.mqtt()
+        if not connection:
+            util.log.info("MQTT: Home Assistant hat keinen Broker (Mosquitto fehlt?), übersprungen.")
+        return connection
+
+    def apply_mqtt(self):
+        """Verbindungen an die Broker-Einstellungen angleichen (nur geänderte Broker verbinden sich neu)."""
+        brokers = self.mqtt_brokers()
+        for broker in brokers.values():
+            groups = ", ".join(mqttbrokers.DATA_GROUPS[g] for g in broker["selection"]["data"]) or "nichts"
+            util.log.info(f"MQTT: {broker['name']} ({broker['connection']['host']}), Daten: {groups}.")
+        if not brokers:
+            util.log.info("Kein MQTT-Broker eingeschaltet oder verfügbar, Geräte in Home Assistant werden nicht angelegt.")
+        self.mqtt.apply(brokers, sorted(c["name"] for c in self.store.clients()))
 
     def shutdown(self):
         """sshd, borg, Belegung und MQTT beenden, Platte aushängen."""
@@ -523,8 +534,7 @@ class App:
         self.sshd.stop()
         self._stop_borg()
         usage.tracker.close(pause=True)
-        if self.mqtt:
-            self.mqtt.stop()
+        self.mqtt.stop()
         try:
             disks.umount()
         except disks.DiskError as e:

@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import io
 import json
+import os
 import sys
 import tarfile
 
@@ -14,6 +15,13 @@ HA = "http://127.0.0.1:8123"
 CID = "http://127.0.0.1:8123/"
 
 
+def backup_json_without_protected(data):
+    """backup.json ohne „protected“: HA schreibt die Datei beim Ver- und Entschlüsseln neu."""
+    meta = json.loads(data)
+    meta.pop("protected", None)
+    return json.dumps(meta, sort_keys=True).encode()
+
+
 def content(path):
     """Einträge des Backups und Prüfsummen aller Dateien in den inneren Archiven."""
     out, names = {}, []
@@ -21,6 +29,8 @@ def content(path):
         for m in t:
             names.append(m.name)
             data = t.extractfile(m).read() if m.isfile() else b""
+            if m.name.lstrip("./") == "backup.json":
+                data = backup_json_without_protected(data)
             if m.name.endswith((".tar.gz", ".tar")):
                 with tarfile.open(fileobj=io.BytesIO(data)) as inner:
                     for im in inner:
@@ -29,6 +39,13 @@ def content(path):
             else:
                 out[m.name] = hashlib.sha256(data).hexdigest()
     return names, out
+
+
+def differences(path_a, path_b):
+    """Kurzbeschreibung, worin sich zwei Backups unterscheiden (für die Fehlermeldung)."""
+    (names_a, files_a), (names_b, files_b) = content(path_a), content(path_b)
+    changed = sorted(k for k in files_a.keys() | files_b.keys() if files_a.get(k) != files_b.get(k))
+    return {"einträge": names_a == names_b or (names_a, names_b), "dateien": changed[:10]}
 
 
 def ok(msg):
@@ -41,6 +58,21 @@ def die(msg):
 
 
 RESTART = "--nach-neustart" in sys.argv
+BACKUP_KEY = os.environ.get("E2E_BACKUP_KEY") or None
+SECURETAR_MAGIC = b"SecureTar"
+
+
+def inner_archives_encrypted(path):
+    """Sind alle inneren Archive des Backups verschlüsselt (SecureTar)?"""
+    with tarfile.open(path) as t:
+        inner = [t.extractfile(m).read(len(SECURETAR_MAGIC)) for m in t if m.name.endswith((".tar.gz", ".tar"))]
+    return bool(inner) and all(head == SECURETAR_MAGIC for head in inner)
+
+
+async def encrypt_only_for_borg(call, agent):
+    """HA-Backup-Einstellungen: Schlüssel setzen, Borg verschlüsselt, lokal unverschlüsselt (HA verschlüsselt beim Hochladen)."""
+    await call({"type": "backup/config/update", "create_backup": {"password": BACKUP_KEY},
+                "agents": {agent: {"protected": True}, "backup.local": {"protected": False}}})
 
 
 async def wait_ha(s):
@@ -111,7 +143,7 @@ async def after_restore(s):
             die("nach dem Löschen noch da")
         if info.get("agent_errors"):
             die(f"Fehler der Speicherorte: {info['agent_errors']}")
-        ok("Löschen über HA entfernt das Archiv")
+        ok("Löschen über HA blendet das Backup dort aus")
 
 
 async def after_restart(s):
@@ -149,7 +181,8 @@ async def after_restart(s):
 async def restore_while_ha_drops_connection_to_restart(call, bid, agent):
     try:
         await call({"type": "backup/restore", "backup_id": bid, "agent_id": agent,
-                    "restore_database": True, "restore_homeassistant": True})
+                    "restore_database": True, "restore_homeassistant": True,
+                    **({"password": BACKUP_KEY} if BACKUP_KEY else {})})
     except Exception:
         return
 
@@ -214,10 +247,13 @@ async def main():
                 die(f"Speicherort fehlt: {agents}")
             ok(f"Speicherort in HA: {agent}")
 
+            if BACKUP_KEY:
+                await encrypt_only_for_borg(call, agent)
+                ok("Verschlüsselung für Borg an, Schlüssel gesetzt")
             with open("/config/marker.txt", "w") as f:
                 f.write("eins")
             job = await call({"type": "backup/generate", "agent_ids": ["backup.local", agent],
-                              "name": "E2E", "password": None, "include_database": True})
+                              "name": "E2E", "password": BACKUP_KEY, "include_database": True})
             backup = None
             for _ in range(240):
                 info = await call({"type": "backup/info"})
@@ -231,12 +267,14 @@ async def main():
             if not backup:
                 die(f"Backup nicht im Speicherort (Job {job})")
             bid = backup["backup_id"]
-            if backup["agents"][agent].get("protected"):
-                die("Backup verschlüsselt")
-            ok(f"Backup {bid} in Borg gesichert ({backup['agents'][agent]['size']} Bytes)")
+            if bool(backup["agents"][agent].get("protected")) != bool(BACKUP_KEY):
+                die(f"Backup {'nicht ' if BACKUP_KEY else ''}verschlüsselt")
+            ok(f"Backup {bid} in Borg gesichert ({backup['agents'][agent]['size']} Bytes"
+               f"{', verschlüsselt übertragen' if BACKUP_KEY else ''})")
 
-            async def fetch(agent_id, path):
-                async with s.get(f"{HA}/api/backup/download/{bid}", params={"agent_id": agent_id}, headers=hdr) as r:
+            async def fetch(agent_id, path, password=None):
+                params = {"agent_id": agent_id, **({"password": password} if password else {})}
+                async with s.get(f"{HA}/api/backup/download/{bid}", params=params, headers=hdr) as r:
                     if r.status != 200:
                         die(f"Download {agent_id}: {r.status}")
                     with open(path, "wb") as f:
@@ -246,10 +284,16 @@ async def main():
             seconds_until_app_imported_backup_into_repo = 15
             await asyncio.sleep(seconds_until_app_imported_backup_into_repo)
             await fetch("backup.local", "/tmp/local.tar")
-            await fetch(agent, "/tmp/borg.tar")
+            if BACKUP_KEY:
+                await fetch(agent, "/tmp/borg-encrypted.tar")
+                if not inner_archives_encrypted("/tmp/borg-encrypted.tar"):
+                    die("Backup aus Borg kommt unverschlüsselt zurück")
+                ok("Backup aus Borg kommt wieder verschlüsselt zurück")
+            await fetch(agent, "/tmp/borg.tar", BACKUP_KEY)
             if content("/tmp/local.tar") != content("/tmp/borg.tar"):
-                die("Backup aus Borg weicht inhaltlich vom lokalen ab")
-            ok("Download aus Borg inhaltlich gleich dem lokalen Backup (gleiche Einträge und Dateien)")
+                die(f"Backup aus Borg weicht inhaltlich vom lokalen ab: {differences('/tmp/local.tar', '/tmp/borg.tar')}")
+            ok("Download aus Borg inhaltlich gleich dem lokalen Backup (gleiche Einträge und Dateien"
+               f"{', von HA mit dem Schlüssel entschlüsselt' if BACKUP_KEY else ''})")
 
             with open("/config/marker.txt", "w") as f:
                 f.write("zwei")

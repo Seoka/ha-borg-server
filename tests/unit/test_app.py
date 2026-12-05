@@ -4,6 +4,7 @@
 import http.client
 import io
 import json
+import logging
 import os
 import tarfile
 import threading
@@ -13,7 +14,18 @@ from http.server import ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
-from borgsrv import disks, downloads, haagent, main, repo, store, transfer, util, web
+from borgsrv import (
+    disks,
+    downloads,
+    haagent,
+    main,
+    mqttbrokers,
+    repo,
+    store,
+    transfer,
+    util,
+    web,
+)
 from conftest import borg_create, make_source
 
 MiB = 1024 * 1024
@@ -277,10 +289,12 @@ def test_format_and_mount_errors(app, monkeypatch):
 
 def test_status_publish_and_scheduler(app, monkeypatch):
     published = []
-    app.mqtt = SimpleNamespace(publish_state=lambda s, r: published.append((s, r)))
+    app.mqtt = SimpleNamespace(links={"x": 1}, publish_state=lambda s, r: published.append((s, r)))
     app.refresh_status(force=True)
     assert published and published[-1][0]["mounted"] is True
-    app.mqtt = SimpleNamespace(publish_state=lambda s, r: 1 / 0)
+    app.mqtt = SimpleNamespace(links={"x": 1}, publish_state=lambda s, r: 1 / 0)
+    app.publish()
+    app.mqtt = SimpleNamespace(links={}, publish_state=lambda s, r: 1 / 0)
     app.publish()
     monkeypatch.setattr(app.archive_status, "refresh", lambda force=False: 1 / 0)
     monkeypatch.setattr(main.haagent, "status", lambda: 1 / 0)
@@ -316,12 +330,12 @@ def test_run_and_shutdown(app, monkeypatch):
     app.stopping.set()
     app.run()
     assert not app.sshd.running
-    fake = SimpleNamespace(start=lambda: None, stop=lambda: None, repo_names=None)
+    fake = SimpleNamespace(start=lambda: None, stop=lambda: None, repo_names=None, label="mq")
     monkeypatch.setattr(main.supervisor, "mqtt", lambda: {"host": "mq"})
-    monkeypatch.setattr(main.mqtt, "Mqtt", lambda *a: fake)
+    monkeypatch.setattr(main.mqtt, "Mqtt", lambda *a, **kw: fake)
     monkeypatch.setattr(main.disks, "umount", lambda: (_ for _ in ()).throw(disks.DiskError("belegt")))
     app.run()
-    assert fake.repo_names == ["homeassistant"]
+    assert fake.repo_names == ["homeassistant"] and not app.mqtt.links
     assert main.borg_version().startswith("borg 1.4")
     assert main.App._borg_running() in (True, False)
 
@@ -355,7 +369,7 @@ def test_identity_and_network_settings(app, monkeypatch, ssh_key):
     assert api(app, "GET", "/api/state")[1]["identity"]["on_disk"] is True
     assert api(app, "POST", "/api/identity", {"keep": "x"})[0] == 400
     restarted = []
-    monkeypatch.setattr(app, "restart_mqtt", lambda: restarted.append(1))
+    monkeypatch.setattr(app, "apply_mqtt", lambda: restarted.append(1))
     monkeypatch.setattr(main.haapi, "announce", lambda: None)
     assert api(app, "POST", "/api/identity", {"keep": "disk"})[0] == 200 and restarted
     assert api(app, "POST", "/api/identity", {"keep": "data"})[0] == 200
@@ -368,49 +382,72 @@ def test_identity_and_network_settings(app, monkeypatch, ssh_key):
 
 def _check_ha_lan_and_own_mqtt_broker(app, monkeypatch):
     restarted = []
-    monkeypatch.setattr(app, "restart_mqtt", lambda: restarted.append(1))
-    st, s, _ = api(app, "POST", "/api/settings", {"ha_lan": True, "ha_lan_from": "192.168.178.0/24",
-                                                  "mqtt_host": "192.168.178.97", "mqtt_user": "borg",
-                                                  "mqtt_password": "geheim"})
-    assert st == 200 and s["ha_lan"] is True and "mqtt_password" not in s and s["mqtt_password_set"] is True
+    monkeypatch.setattr(app, "apply_mqtt", lambda: restarted.append(1))
+    own = {"host": "192.168.178.97", "user": "borg", "password": "geheim"}
+    st, s, _ = api(app, "POST", "/api/settings", {"mqtt_brokers": [own]})
+    assert st == 200 and "ha_lan" not in s and "geheim" not in json.dumps(s)
+    assert s["mqtt_brokers"][1]["password_set"] is True
     assert restarted == [1]
     assert api(app, "POST", "/api/settings", {"buffer_gib": 4})[0] == 200 and restarted == [1]
-    assert "mqtt_password" not in api(app, "GET", "/api/settings")[1]
-    enabled, nets = app.ha_lan()
-    assert enabled and str(nets[0]) == "192.168.178.0/24"
+    shown = api(app, "GET", "/api/settings")[1]
+    assert "geheim" not in json.dumps(shown) and shown["mqtt_connected"] == {}
+    assert shown["client_names"] == ["homeassistant"] and "clients" in shown["mqtt_data_groups"]
+    assert shown["buffer_recommendation"] is None
+    assert api(app, "POST", "/api/settings", {"mqtt_brokers": [{"host": "a b"}]})[0] == 400
+    assert app.ha_lan() is False, "ohne HA-Client auf einem anderen Gerät bleibt das LAN zu"
     monkeypatch.setattr(web.supervisor, "self_info", lambda: {"hostname": "abc-borg", "network": {"8775/tcp": 8775}})
     a = api(app, "GET", "/api/ha-agent")[1]
-    assert a["lan"] is True and a["lan_port"] == 8775 and a["lan_hosts"] == ["192.168.1.5"]
-    from borgsrv import store as st_mod
-    monkeypatch.setattr(st_mod, "lan_networks", lambda t: (_ for _ in ()).throw(ValueError()))
-    assert app.ha_lan() == (False, [])
+    assert "lan" not in a and a["lan_port"] == 8775 and a["lan_hosts"] == ["192.168.1.5"]
+    assert a["client_host"] == ""
+    assert api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha"})[0] == 200
+    assert app.ha_lan() is True
 
 
-def test_mqtt_own_broker(app, monkeypatch):
-    made = []
+def test_mqtt_brokers_follow_settings(app, monkeypatch):
+    made, stopped, retired = [], [], []
 
     class Fake:
-        def __init__(self, cfg, cb, version):
-            made.append(cfg)
+        def __init__(self, cfg, cb, version, selection, client_id, label):
+            made.append((cfg, selection, client_id))
+            self.label = label
             self.repo_names = None
+            self.connected = threading.Event()
 
         def start(self):
             pass
 
         def stop(self):
+            stopped.append(self.label)
+            raise OSError("weg")
+
+        def retire(self):
+            retired.append(self.label)
             raise OSError("weg")
 
     monkeypatch.setattr(main.mqtt, "Mqtt", Fake)
     monkeypatch.setattr(main.supervisor, "mqtt", lambda: {"host": "core-mosquitto"})
-    app.start_mqtt()
-    assert made[-1]["host"] == "core-mosquitto"
-    app.store.set_settings({"mqtt_host": "mq.lan", "mqtt_port": 8883, "mqtt_tls": True})
-    app.restart_mqtt()
-    assert made[-1] == {"host": "mq.lan", "port": 8883, "username": "", "password": "", "ssl": True}
-    app.store.set_settings({"mqtt_host": ""})
+    app.apply_mqtt()
+    assert made[-1][0]["host"] == "core-mosquitto" and made[-1][2] == "borg_server-homeassistant"
+    assert made[-1][1] == {"data": ["disk", "smart", "maintenance", "clients"], "clients": None}
+    sup = mqttbrokers.supervisor_broker()
+    own = {"name": "Haupt-HA", "host": "mq.lan", "port": 8883, "tls": True, "data": ["clients"], "clients": ["a"]}
+    app.store.set_settings({"mqtt_brokers": [sup, own]})
+    app.apply_mqtt()
+    assert len(made) == 2, "unveränderter Supervisor-Broker bleibt verbunden"
+    assert made[-1][0] == {"host": "mq.lan", "port": 8883, "username": "", "password": "", "ssl": True}
+    assert made[-1][1] == {"data": ["clients"], "clients": ["a"]}
+    assert set(app.mqtt.status()) == {"homeassistant", made[-1][2].split("-", 1)[1]}
+    own_id = made[-1][2].split("-", 1)[1]
+    app.store.set_settings({"mqtt_brokers": [sup, {**own, "id": own_id, "data": ["disk"]}]})
+    app.apply_mqtt()
+    assert stopped == ["Haupt-HA"] and made[-1][1]["data"] == ["disk"]
+    app.store.set_settings({"mqtt_brokers": [{**sup, "enabled": False}]})
     monkeypatch.setattr(main.supervisor, "mqtt", lambda: None)
-    app.restart_mqtt()
-    assert app.mqtt is None
+    app.apply_mqtt()
+    assert sorted(retired) == ["Haupt-HA", "Home Assistant (dieser Host)"] and app.mqtt.links == {}
+    app.store.set_settings({"mqtt_brokers": [sup]})
+    app.apply_mqtt()
+    assert app.mqtt.links == {}, "ohne Mosquitto kein Supervisor-Broker"
 
 
 def test_mount_hint_for_new_host(app, monkeypatch):
@@ -418,7 +455,47 @@ def test_mount_hint_for_new_host(app, monkeypatch):
     assert app.mount() is False and "App-Konfiguration" in app.disk_error
 
 
-def test_ha_client_via_ui(app):
+def test_replace_client_key_via_ui(app, ssh_key, other_ssh_key, caplog):
+    caplog.set_level(logging.INFO, logger="borg")
+    api(app, "POST", "/api/clients", {"name": "handy", "public_key": ssh_key})
+    st, c, _ = api(app, "POST", "/api/clients/handy/key", {"public_key": other_ssh_key})
+    assert st == 200 and c["fingerprint"] == store.fingerprint(other_ssh_key) and c["setup"]["repo"]
+    keys = open(store.AUTH_FILE).read()
+    assert ssh_key.split()[1] not in keys and other_ssh_key.split()[1] in keys
+    assert "Schlüssel für Client 'handy' ersetzt" in caplog.text
+    assert api(app, "POST", "/api/clients/handy/key", {"public_key": other_ssh_key})[0] == 400
+    assert api(app, "POST", "/api/clients/homeassistant/key", {"public_key": ssh_key})[0] == 400
+    assert api(app, "POST", "/api/clients/fehlt/key", {"public_key": ssh_key})[0] == 404
+    caplog.clear()
+    assert api(app, "POST", "/api/clients/handy", {"public_key": ssh_key})[0] == 200
+    assert "Schlüssel für Client 'handy' ersetzt" in caplog.text, "auch über Bearbeiten protokolliert"
+    caplog.clear()
+    assert api(app, "POST", "/api/clients/handy", {"overdue_hours": 2})[0] == 200
+    assert "ersetzt" not in caplog.text
+
+
+def test_ha_client_needs_lan_port(app, monkeypatch):
+    st, err, _ = api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha"})
+    assert st == 400 and "Port" in err["error"]
+    assert api(app, "GET", "/api/state")[1]["lan_port"] is None
+
+
+def test_set_lan_port(app, monkeypatch):
+    saved, restarts = [], []
+    monkeypatch.setattr(web.supervisor, "set_lan_port", lambda c, h: saved.append((c, h)) or True)
+    monkeypatch.setattr(web.supervisor, "restart_self", lambda: restarts.append(1))
+    monkeypatch.setattr(web.threading, "Timer", lambda delay, fn: type("T", (), {"start": lambda self: fn()})())
+    for bad in ("x", 80, 70000, 2222):
+        assert api(app, "POST", "/api/ha-port", {"port": bad})[0] == 400
+    st, r, _ = api(app, "POST", "/api/ha-port", {"port": "8776"})
+    assert st == 200 and r == {"port": 8776, "restart": True}
+    assert saved == [(8775, 8776)] and restarts == [1]
+    monkeypatch.setattr(web.supervisor, "set_lan_port", lambda c, h: False)
+    assert api(app, "POST", "/api/ha-port", {"port": 8776})[0] == 502
+
+
+def test_ha_client_via_ui(app, monkeypatch):
+    monkeypatch.setenv("LAN_PORT_8775", "8775")
     st, c, _ = api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha", "overdue_hours": 30})
     assert st == 200 and c["kind"] == "ha" and c["setup"]["token"], "Token einmal direkt nach dem Anlegen"
     assert c["setup"]["token"] in c["setup"]["script"] and "token_hash" not in c
@@ -436,3 +513,23 @@ def test_ha_client_via_ui(app):
     assert state["repos"]["pi"]["ha"]["pending"] == 0 and state["repos"]["pi"]["overdue"] is False
     assert "pi" in api(app, "GET", "/api/archives")[1]["clients"]
     assert api(app, "DELETE", "/api/clients/pi")[0] == 200
+
+
+def test_backup_key_via_ui(app, ssh_key, caplog, monkeypatch):
+    monkeypatch.setenv("LAN_PORT_8775", "8775")
+    secret = "AB12-CD34-EF56-GH78-IJ90-KL12-MN34"
+    assert api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha"})[0] == 200
+    assert api(app, "POST", "/api/clients", {"name": "laptop", "public_key": ssh_key})[0] == 200
+    assert api(app, "GET", "/api/clients/pi")[1]["backup_key"]["set"] is False
+    st, c, _ = api(app, "POST", "/api/clients/pi/backup-key", {"key": secret})
+    assert st == 200 and c["backup_key"]["set"] is True and secret not in json.dumps(c)
+    assert "Verschlüsselung an lassen" in c["setup"]["script"]
+    state = api(app, "GET", "/api/state")[1]
+    assert {x["name"]: x.get("backup_key", {}).get("set") for x in state["clients"]} == \
+        {"homeassistant": False, "pi": True, "laptop": None}
+    assert secret not in json.dumps(state) and secret not in caplog.text
+    assert api(app, "POST", "/api/clients/pi/backup-key", {"key": " "})[0] == 400
+    assert api(app, "POST", "/api/clients/laptop/backup-key", {"key": secret})[0] == 400
+    assert api(app, "POST", "/api/clients/fehlt/backup-key", {"key": secret})[0] == 404
+    st, c, _ = api(app, "DELETE", "/api/clients/pi/backup-key")
+    assert st == 200 and c["backup_key"]["set"] is False

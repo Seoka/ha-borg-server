@@ -56,6 +56,8 @@ jobs:
         run: sudo tests/protected.sh
       - name: Home Assistant End-to-End (Backup-Speicherort)
         run: sudo tests/ha_e2e.sh
+      - name: Home Assistant End-to-End (verschlüsselt übertragen)
+        run: sudo ENCRYPTED=1 tests/ha_e2e.sh
 
   arm64:
     # aarch64 (z. B. Raspberry Pi 4): Image bauen und Unit-Tests nativ auf ARM

@@ -54,6 +54,7 @@ sudo tests/integration.sh   # End-to-End: API, borg über SSH, Wartung, MQTT (Mo
 sudo tests/format.sh        # Löschen/Formatieren aus der Konfiguration
 sudo tests/protected.sh     # Schutzmodus: nichts löschen, wenn Partitionen nicht lesbar
 sudo tests/ha_e2e.sh        # echtes Home Assistant: Erkennung, Backup in Borg, Download, Löschen
+sudo ENCRYPTED=1 tests/ha_e2e.sh   # dasselbe mit verschlüsselt übertragenem HA-Backup
 ```
 
 Die Unit-Tests (`tests/unit/`) laufen im Testimage mit derselben Python-
@@ -67,7 +68,8 @@ Archive, gesperrtes Löschen/prune/Umbenennen/check, Checkpoint und
 Fortsetzen, Deduplizierung über Clients, Namensschema, Wartung je Client,
 Downloads (zip/7z mit Passwort), HA-Backups entpackt und zurückgebaut,
 MQTT und den Betrieb ohne Platte. Der HA-Test sichert ein echtes
-Home Assistant in Borg und stellt es daraus wieder her.
+Home Assistant in Borg und stellt es daraus wieder her, einmal
+unverschlüsselt und einmal verschlüsselt übertragen (`ENCRYPTED=1`).
 
 In dieses Repo gehören keine Geheimnisse. Public-Keys, Passphrasen und
 Adressen stehen nur in der App-Konfiguration in Home Assistant.

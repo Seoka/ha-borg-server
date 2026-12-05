@@ -1,5 +1,5 @@
 # Bewusst ohne HA-Base-Image: schlankes Alpine. Dienst in Python (Standardbibliothek, paho-mqtt,
-# borg selbst für den Serve-Wächter), Platten-Schritte in scripts/disk.sh.
+# securetar für verschlüsselte HA-Backups, borg selbst für den Serve-Wächter), Platten-Schritte in scripts/disk.sh.
 FROM alpine:3.24.4
 
 # apk upgrade: Basispakete auf den Stand des Zweigs (Sicherheitsupdates; passt dann zu tools/source-bundle.py)
@@ -18,7 +18,9 @@ RUN apk upgrade --no-cache \
         openssh-keygen \
         openssh-server \
         procps \
+        py3-cryptography \
         py3-pip \
+        py3-pynacl \
         python3 \
         sgdisk \
         smartmontools \
@@ -53,7 +55,7 @@ RUN chmod 0755 /opt/borg-server/scripts/*.sh \
 
 # Lizenz der App, Hinweise zum Fremdcode und die Paketliste dieses Images (Version, Herkunft, Lizenz)
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/borg-server/
-RUN { apk list -I 2>/dev/null; python3 -c 'import importlib.metadata as m; d = m.distribution("paho-mqtt"); print("paho-mqtt-" + d.version, "(pip)", "(" + d.metadata.get("License-Expression") + ")")'; } \
+RUN { apk list -I 2>/dev/null; python3 -c 'import importlib.metadata as m; [print(n + "-" + m.version(n), "(pip)", "(" + (m.metadata(n).get("License-Expression") or m.metadata(n).get("License")) + ")") for n in ("paho-mqtt", "securetar")]'; } \
         | sort > /usr/share/doc/borg-server/PACKAGES.txt
 
 WORKDIR /opt/borg-server/app

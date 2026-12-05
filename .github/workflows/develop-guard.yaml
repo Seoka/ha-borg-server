@@ -52,9 +52,20 @@ jobs:
           fi
           for c in $(git rev-list --first-parent "$range"); do
             [ -n "$bad" ] && break
-            # (a) Merge-Commit eines gemergten PR
-            pr=$(gh api "repos/$REPO/commits/$c/pulls" \
-                  --jq "[.[] | select(.merge_commit_sha == \"$c\" and .merged_at != null)] | length")
+            # (a) Merge-Commit eines gemergten PR. Die Zuordnung Commit → PR
+            # (commits/<sha>/pulls) kommt bei GitHub oft erst Sekunden nach dem
+            # Merge an; deshalb zuerst den PR aus der Merge-Nachricht direkt
+            # fragen (pulls/<n> ist sofort aktuell) und gegen seinen Merge-Commit prüfen.
+            nr=$(git log -1 --format=%s "$c" | sed -n 's/^Merge pull request #\([0-9][0-9]*\) .*/\1/p')
+            pr=0
+            if [ -n "$nr" ]; then
+              pr=$(gh api "repos/$REPO/pulls/$nr" \
+                    --jq "if .merge_commit_sha == \"$c\" and .merged_at != null then 1 else 0 end")
+            fi
+            if [ "$pr" = "0" ]; then
+              pr=$(gh api "repos/$REPO/commits/$c/pulls" \
+                    --jq "[.[] | select(.merge_commit_sha == \"$c\" and .merged_at != null)] | length")
+            fi
             if [ "$pr" != "0" ]; then
               echo "ok  $c  PR-Merge"
               continue

@@ -21,7 +21,7 @@ import subprocess
 import tempfile
 import threading
 
-from . import identity, naming, util
+from . import identity, mqttbrokers, naming, util
 
 CLIENTS_FILE = os.path.join(util.DATA_DIR, "clients.json")
 SETTINGS_FILE = os.path.join(util.DATA_DIR, "settings.json")
@@ -66,7 +66,11 @@ KINDS = (KIND_SSH, KIND_HA)
 LOCAL_HA = "homeassistant"
 RESERVED = (LOCAL_HA,)
 HA_ONLY_FIELDS = ("token_hash",)
-SSH_ONLY_FIELDS = ("public_key", "keep", "keep_within")
+SSH_ONLY_FIELDS = ("public_key",)
+ALLOWED_ANY, ALLOWED_STATIC, ALLOWED_RANGE, ALLOWED_DETECTED = "any", "static", "range", "detected"
+ALLOWED_MODES = (ALLOWED_ANY, ALLOWED_STATIC, ALLOWED_RANGE, ALLOWED_DETECTED)
+TITLE_MAX = 40
+LOCAL_HA_TITLE = "Dieses Home Assistant"
 SERVE_CMD = "/usr/local/bin/borgsrv-serve"
 MAX_TEMPLATE_HISTORY = 5
 
@@ -76,14 +80,8 @@ DEFAULT_SETTINGS = {
     "check": "sun",
     "check_data": False,
     "buffer_gib": 20,
-    "ha_lan": False,
-    "ha_lan_from": "",
-    "mqtt_host": "",
-    "mqtt_port": 1883,
-    "mqtt_user": "",
-    "mqtt_password": "",
-    "mqtt_tls": False,
 }
+LEGACY_LAN_SETTINGS = ("ha_lan", "ha_lan_from")
 BUFFER_GIB_MAX = 2000
 
 
@@ -127,8 +125,6 @@ def hash_token(token):
 
 def keep_rules(client):
     """Effektive keep-Regeln eines Clients (leer = App pruned nicht)."""
-    if is_ha(client):
-        return {}
     preset = client.get("retention", "alle")
     if preset == "custom":
         return {k: int(v) for k, v in (client.get("keep") or {}).items() if k in KEEP_KEYS and int(v) > 0}
@@ -142,8 +138,6 @@ def _amount(n, rule):
 
 def retention_text(client):
     """Aufbewahrung lesbar, z. B. „7 Tage, 52 Wochen, 4 Jahre“ (leere Regeln fehlen)."""
-    if is_ha(client):
-        return "regelt Home Assistant"
     rules = keep_rules(client)
     within = client.get("keep_within") or ""
     parts = [f"alles der letzten {_amount(int(within[:-1]), WITHIN_UNITS[within[-1]])}"] if within else []
@@ -176,6 +170,10 @@ def _validated_public_key(client):
     if not _is_valid_public_key(key):
         raise ValidationError("Public-Key ist kein gültiger SSH-Public-Key (eine Zeile, z. B. 'ssh-ed25519 AAAA… kommentar').")
     return key
+
+
+def _key_body(key):
+    return key.split()[1]
 
 
 def _validated_keep(client):
@@ -212,11 +210,63 @@ def _validated_overdue_hours(client):
     return hours
 
 
-def _validated_allowed_from(client):
+def allowed_mode(client):
+    """Wie die erlaubten Adressen gemeint sind: überall, feste Adresse, Adressbereich oder beim ersten Kontakt erkannt."""
+    mode = client.get("allowed_mode")
+    if mode in ALLOWED_MODES:
+        return mode
+    allowed = client.get("allowed_from") or ""
+    if not allowed:
+        return ALLOWED_ANY
+    return ALLOWED_RANGE if any(ch in allowed for ch in "/,*") else ALLOWED_STATIC
+
+
+def _validated_allowed(client, existing):
+    mode = client.get("allowed_mode") or allowed_mode(client)
+    if mode not in ALLOWED_MODES or (mode == ALLOWED_DETECTED and not is_ha(client)):
+        raise ValidationError("Erlaubt von: überall, feste Adresse, Adressbereich oder erkannt.")
     allowed = str(client.get("allowed_from") or "").replace(" ", "")
-    if allowed and not FROM_RE.match(allowed):
-        raise ValidationError("Erlaubte Adressen: IPs oder Netze, mit Komma getrennt.")
+    if mode == ALLOWED_ANY:
+        return mode, ""
+    if mode == ALLOWED_DETECTED:
+        kept = existing and allowed_mode(existing) == ALLOWED_DETECTED and not client.get("redetect")
+        return mode, (existing.get("allowed_from") or "") if kept else ""
+    if mode == ALLOWED_STATIC:
+        return mode, _validated_single_address(allowed)
+    return mode, _validated_range(allowed, client)
+
+
+def _validated_single_address(allowed):
+    try:
+        return str(ipaddress.ip_address(allowed))
+    except ValueError as e:
+        raise ValidationError("Feste Adresse: eine IP, z. B. 192.168.1.20.") from e
+
+
+def _validated_range(allowed, client):
+    if not allowed:
+        raise ValidationError("Adressbereich: z. B. 192.168.1.0/24 (mehrere mit Komma).")
+    if not is_ha(client) and FROM_RE.match(allowed):
+        return allowed
+    try:
+        lan_networks(allowed)
+    except ValueError as e:
+        raise ValidationError("Adressbereich: IPs oder Netze, z. B. 192.168.1.0/24, mit Komma getrennt.") from e
     return allowed
+
+
+def _validated_title(client):
+    title = " ".join(str(client.get("title") or "").split())
+    if len(title) > TITLE_MAX:
+        raise ValidationError(f"Anzeigename: höchstens {TITLE_MAX} Zeichen.")
+    return title
+
+
+def display_name(client):
+    """Name für die Anzeige: frei gewählter Anzeigename, sonst der technische Name."""
+    if client.get("title"):
+        return client["title"]
+    return LOCAL_HA_TITLE if client.get("name") == LOCAL_HA else client.get("name", "")
 
 
 def _validated_kind(data, existing):
@@ -228,25 +278,28 @@ def _validated_kind(data, existing):
     return kind
 
 
-def _validated_ha_allowed_from(client):
-    allowed = str(client.get("allowed_from") or "").replace(" ", "")
-    try:
-        lan_networks(allowed)
-    except ValueError as e:
-        raise ValidationError("Erlaubte Adressen: IPs oder Netze (z. B. 192.168.1.20 oder 10.0.0.0/24), mit Komma getrennt.") from e
-    return allowed
-
-
 def _validate_ha(client, existing):
     client = {k: v for k, v in client.items() if k not in SSH_ONLY_FIELDS}
     client["name"] = _validated_name(client, existing)
-    client.update(kind=KIND_HA, retention="alle", keep={}, keep_within="")
-    client["overdue_hours"] = _validated_overdue_hours(client)
-    client["allowed_from"] = _validated_ha_allowed_from(client)
+    client["kind"] = KIND_HA
+    _apply_common(client, existing)
     if existing and existing.get("token_hash"):
         client["token_hash"] = existing["token_hash"]
     client.setdefault("created_at", util.iso(util.now()))
     return client
+
+
+def _apply_common(client, existing):
+    if client.get("retention") not in PRESETS:
+        raise ValidationError("Unbekannte Aufbewahrung.")
+    client["keep"] = _validated_keep(client)
+    client["keep_within"] = _validated_keep_within(client)
+    if client["retention"] == "custom" and not client["keep"] and not client["keep_within"]:
+        raise ValidationError("Eigene Aufbewahrung braucht mindestens eine Regel (sonst würde alles gelöscht).")
+    client["overdue_hours"] = _validated_overdue_hours(client)
+    client["allowed_mode"], client["allowed_from"] = _validated_allowed(client, existing)
+    client.pop("redetect", None)
+    client["title"] = _validated_title(client)
 
 
 def validate(data, existing=None):
@@ -263,16 +316,16 @@ def validate(data, existing=None):
 
     client["name"] = _validated_name(client, existing)
     client["public_key"] = _validated_public_key(client)
-    if client.get("retention") not in PRESETS:
-        raise ValidationError("Unbekannte Aufbewahrung.")
-    client["keep"] = _validated_keep(client)
-    client["keep_within"] = _validated_keep_within(client)
-    if client["retention"] == "custom" and not client["keep"] and not client["keep_within"]:
-        raise ValidationError("Eigene Aufbewahrung braucht mindestens eine Regel (sonst würde alles gelöscht).")
-    client["overdue_hours"] = _validated_overdue_hours(client)
-    client["allowed_from"] = _validated_allowed_from(client)
+    _apply_common(client, existing)
     client.setdefault("created_at", util.iso(util.now()))
+    client["key_since"] = _key_since(client, existing)
     return client
+
+
+def _key_since(client, existing):
+    if existing and existing.get("public_key") and _key_body(existing["public_key"]) == _key_body(client["public_key"]):
+        return existing.get("key_since") or existing.get("created_at") or client["created_at"]
+    return util.iso(util.now())
 
 
 def public_view(c):
@@ -284,7 +337,10 @@ def public_view(c):
         v["has_token"] = v["local"] or bool(c.get("token_hash"))
     else:
         v["fingerprint"] = fingerprint(c["public_key"])
+        v["key_since"] = c.get("key_since") or c.get("created_at")
     v["keep_effective"] = keep_rules(c)
+    v["allowed_mode"] = allowed_mode(c)
+    v["display_name"] = display_name(c)
     v["retention_text"] = retention_text(c)
     return v
 
@@ -303,18 +359,8 @@ def lan_networks(text):
 
 
 def public_settings(s):
-    """Einstellungen für die Oberfläche: das MQTT-Passwort verlässt die App nicht."""
-    v = {k: val for k, val in s.items() if k != "mqtt_password"}
-    v["mqtt_password_set"] = bool(s.get("mqtt_password"))
-    return v
-
-
-def mqtt_config(s):
-    """Eigener Broker aus den Einstellungen oder None (dann der vom Supervisor)."""
-    if not s.get("mqtt_host"):
-        return None
-    return {"host": s["mqtt_host"], "port": int(s.get("mqtt_port") or 1883), "username": s.get("mqtt_user") or "",
-            "password": s.get("mqtt_password") or "", "ssl": bool(s.get("mqtt_tls"))}
+    """Einstellungen für die Oberfläche: MQTT-Passwörter verlassen die App nicht."""
+    return {**s, "mqtt_brokers": mqttbrokers.public_view(s["mqtt_brokers"])}
 
 
 def _validated_host(value, message):
@@ -358,37 +404,13 @@ def _apply_buffer_size(settings, data):
     settings["buffer_gib"] = gib
 
 
-def _apply_ha_lan(settings, data):
-    settings["ha_lan"] = bool(data.get("ha_lan", settings["ha_lan"]))
-    allowed = str(data.get("ha_lan_from", settings["ha_lan_from"]) or "").replace(" ", "")
+def _apply_mqtt_brokers(settings, data):
+    if "mqtt_brokers" not in data:
+        return
     try:
-        lan_networks(allowed)
-    except ValueError as e:
-        raise ValidationError("HA im LAN, erlaubte Adressen: IPs oder Netze, mit Komma getrennt.") from e
-    settings["ha_lan_from"] = allowed
-
-
-def _validated_mqtt_port(data, settings):
-    try:
-        port = int(data.get("mqtt_port", settings["mqtt_port"]) or 1883)
-    except (TypeError, ValueError) as e:
-        raise ValidationError("MQTT-Port: Zahl.") from e
-    if not 1 <= port <= 65535:
-        raise ValidationError("MQTT-Port: 1 bis 65535.")
-    return port
-
-
-def _apply_mqtt(settings, data):
-    host = _validated_host(data.get("mqtt_host", settings["mqtt_host"]), "MQTT-Broker: Hostname oder IP ohne Port.")
-    settings["mqtt_host"] = host
-    settings["mqtt_port"] = _validated_mqtt_port(data, settings)
-    settings["mqtt_user"] = str(data.get("mqtt_user", settings["mqtt_user"]) or "").strip()
-    new_password = data.get("mqtt_password")
-    if new_password:
-        settings["mqtt_password"] = str(new_password)
-    if not settings["mqtt_user"] or not host:
-        settings["mqtt_password"] = ""
-    settings["mqtt_tls"] = bool(data.get("mqtt_tls", settings["mqtt_tls"]))
+        settings["mqtt_brokers"] = mqttbrokers.validate(data["mqtt_brokers"], settings["mqtt_brokers"])
+    except mqttbrokers.BrokerError as e:
+        raise ValidationError(str(e)) from e
 
 
 class Store:
@@ -403,6 +425,37 @@ class Store:
             stored = [_without_old_fields(c) for c in util.read_json(CLIENTS_FILE, [])]
         local = next((c for c in stored if c["name"] == LOCAL_HA), None) or local_ha_client()
         return [local] + [c for c in stored if c["name"] != LOCAL_HA]
+
+    def remote_ha_clients(self):
+        """HA-Clients auf anderen Geräten (alle außer ``homeassistant``)."""
+        return [c for c in self.clients() if is_ha(c) and c["name"] != LOCAL_HA]
+
+    def remember_address(self, name, address):
+        """Erkannte Adresse eines HA-Clients festhalten (Modus „erkannt“, beim ersten Kontakt)."""
+        with self.lock:
+            client = self.get(name)
+            if not client or allowed_mode(client) != ALLOWED_DETECTED or client.get("allowed_from"):
+                return False
+            self._save([{**c, "allowed_from": address} if c["name"] == name else c for c in self.clients()])
+            return True
+
+    def migrate_lan_settings(self):
+        """Bis 0.5.9: „Andere Home Assistants“ mit globalem Adressfilter; der Filter geht an die HA-Clients ohne eigenen."""
+        with self.lock:
+            stored = util.read_json(SETTINGS_FILE, {})
+            if not any(k in stored for k in LEGACY_LAN_SETTINGS):
+                return []
+            legacy_from = str(stored.get("ha_lan_from") or "").replace(" ", "")
+            moved = []
+            if legacy_from:
+                clients = self.clients()
+                for c in clients:
+                    if is_ha(c) and c["name"] != LOCAL_HA and not c.get("allowed_from"):
+                        c.update(allowed_from=legacy_from, allowed_mode=ALLOWED_RANGE)
+                        moved.append(c["name"])
+                self._save(clients)
+            util.write_json(SETTINGS_FILE, {k: v for k, v in stored.items() if k not in LEGACY_LAN_SETTINGS})
+            return moved
 
     def ssh_clients(self):
         """Clients, die per SSH sichern (für authorized_keys)."""
@@ -471,11 +524,31 @@ class Store:
             raise ValidationError(f"Einen Client „{name}“ gibt es schon. Namen müssen eindeutig sein.")
         return None
 
+    def replace_key(self, name, public_key):
+        """Public-Key eines SSH-Clients ersetzen (z. B. neues Gerät); liefert (Client, alter Fingerabdruck).
+
+        Name, Archive, Aufbewahrung und Einstellungen bleiben; der alte Schlüssel gilt danach nicht mehr.
+        """
+        with self.lock:
+            clients = self.clients()
+            existing = next((c for c in clients if c["name"] == name), None)
+            if not existing:
+                raise ValidationError(f"Client '{name}' gibt es nicht.")
+            if is_ha(existing):
+                raise ValidationError("Ein Home-Assistant-Client hat keinen Schlüssel, sondern ein Token („Neues Token“).")
+            new_key = _validated_public_key({"public_key": public_key})
+            if _key_body(new_key) == _key_body(existing["public_key"]):
+                raise ValidationError("Das ist der bisherige Schlüssel, nichts geändert.")
+            client = {**existing, "public_key": new_key, "key_since": util.iso(util.now())}
+            self._ensure_key_unused(clients, client)
+            self._save([x for x in clients if x["name"] != name] + [client])
+            return client, fingerprint(existing["public_key"])
+
     @staticmethod
     def _ensure_key_unused(clients, client):
-        key_body = client["public_key"].split()[1]
+        key_body = _key_body(client["public_key"])
         owner = next((x["name"] for x in clients if x["name"] != client["name"] and not is_ha(x)
-                      and x["public_key"].split()[1] == key_body), None)
+                      and _key_body(x["public_key"]) == key_body), None)
         if owner:
             raise ValidationError(f"Dieser Public-Key gehört schon zu „{owner}“. Jeder Client braucht einen eigenen Schlüssel.")
 
@@ -495,7 +568,7 @@ class Store:
         s.update(util.read_json(SETTINGS_FILE, {}))
         if s.get("archive_template") == naming.OLD_DEFAULT:
             s["archive_template"] = naming.DEFAULT_TEMPLATE
-        return s
+        return mqttbrokers.migrate(s)
 
     def set_settings(self, data):
         """Geänderte Einstellungen prüfen und speichern; fehlende Felder bleiben, wie sie sind."""
@@ -506,8 +579,7 @@ class Store:
             _apply_archive_template(s, data)
             _apply_check(s, data)
             _apply_buffer_size(s, data)
-            _apply_ha_lan(s, data)
-            _apply_mqtt(s, data)
+            _apply_mqtt_brokers(s, data)
             util.write_json(SETTINGS_FILE, s)
             mirror()
             return s

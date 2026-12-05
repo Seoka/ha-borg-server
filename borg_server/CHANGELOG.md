@@ -1,5 +1,80 @@
 # Changelog
 
+## 0.5.9
+
+- **Anzeigename je Client**: Neben der festen technischen ID (Archivnamen,
+  Repo-Zugang, MQTT) hat jeder Client einen frei wählbaren Anzeigenamen mit
+  Großbuchstaben und Leerzeichen, jederzeit änderbar.
+- **Home Assistant darf nicht mehr löschen**: Die Aufbewahrung der
+  HA-Clients regelt die App (wie bei SSH-Clients). Löschen in Home
+  Assistant blendet ein Backup dort nur aus; das Archiv bleibt im Repo, bis
+  die Aufbewahrung der App es entfernt.
+- **Port für Home Assistants im LAN in der Oberfläche**: Beim ersten
+  HA-Client auf einem anderen Gerät fragt die App nach dem Port (Standard
+  8775) und trägt ihn selbst in die App-Konfiguration ein (Neustart). Ohne
+  Port lässt sich kein solcher Client anlegen; fehlt er später, zeigt die
+  Client-Karte eine rote Meldung.
+- **„Erlaubt von“ als Auswahl**: Überall, feste Adresse, Adressbereich
+  oder (bei Home Assistant) beim ersten Kontakt erkannt.
+- **Block „Andere Home Assistants“ entfällt**: Das LAN ist offen, sobald
+  es einen HA-Client auf einem anderen Gerät gibt; der frühere Adressfilter
+  wandert beim Update an diese Clients.
+- **Puffergröße mit Empfehlung**: stärkster Tag der letzten 30 Tage plus
+  25 % Reserve, mit Begründung und „Übernehmen“.
+- **Knopf „Aktualisieren“ entfernt**: Die Übersicht lädt ohnehin alle 15
+  Sekunden neu.
+
+- **Oberfläche übersichtlicher** (Martins Durchsicht vom 04.12.): MQTT-Broker
+  als Tabelle, volle Einstellung erst unter „Bearbeiten“. Client-Karten
+  zeigen nur noch, ob und seit wann ein Schlüssel hinterlegt ist;
+  Fingerabdruck, „Schlüssel ersetzen“ und Backup-Schlüssel stehen unter
+  „Bearbeiten“. Kürzere Texte („intern + LAN“, Zugang „automatisch“), das
+  eigene Home Assistant heißt in der Anzeige „Dieses Home Assistant“, die
+  Art „Borg über SSH“ heißt „Rechner/Server (SSH)“. „Client hinzufügen“
+  ist eine Auswahlliste. Die Infoboxen der Einstellungen öffnen über ein ⓘ
+  rechts am Titel; beim Archivnamen sind Erklärung und Variablen-Hilfe eins.
+  Die HACS-Knöpfe heißen „1. Installieren (HACS)“ und „2. Einrichten“.
+- **Übersicht ohne Einrichtungshilfe**: Die Karte „Home Assistant als
+  Speicherort“ mit „Von Hand einrichten“ (Host, Port und Token des eigenen
+  Home Assistant im Klartext) ist weg. Das eigene Home Assistant richtet
+  sich über die Erkennung ein; sein Client `homeassistant` hat deshalb auch
+  keinen Knopf „Einrichtung“ mehr. Ein Fehler beim Lesen der HA-Backups
+  erscheint in der Karte des jeweiligen HA-Clients.
+- **Verbindung im „Bearbeiten“ eines HA-Clients**: Adresse, Port und Token
+  stehen jetzt dort. Beim eigenen Home Assistant (Notlösung, falls die
+  Erkennung versagt) erscheint das Token erst nach „Anzeigen“ oder geht mit
+  „Kopieren“ direkt in die Zwischenablage; dazu ein Knopf, der die
+  Integration „Borg Server“ in diesem Home Assistant öffnet. Bei weiteren
+  Home Assistants: Links zur Integration in HACS und zum Hinzufügen der
+  Integration (my.home-assistant.io) und „Neues Token“.
+- **Einstellungen aufgeräumt**: weniger Text, Erklärungen in eingeklappten
+  Infoboxen. „Prüfung des Repos“ hat zwei gleich große Auswahlfelder, „Wann“ und „Umfang“
+  (Normal oder Vollständig). Felder in einer Zeile stehen bündig, auch
+  wenn eine Beschriftung umbricht.
+- **HA-Backups verschlüsselt übertragen**: In Home Assistant darf die
+  Verschlüsselung für den Speicherort „Borg Server“ jetzt an bleiben. An der
+  Client-Karte jedes Home Assistant lässt sich dessen Backup-Schlüssel
+  hinterlegen; die App entschlüsselt die Backups damit beim Übernehmen ins
+  Repo (Borg dedupliziert wie bisher) und verschlüsselt sie beim
+  Herunterladen und Wiederherstellen wieder (SecureTar v2 und v3, gleiche
+  Version wie angeliefert). Ein neuer Schlüssel ersetzt den alten nicht,
+  ältere Backups bleiben wiederherstellbar. Ohne passenden Schlüssel wird das
+  Backup unverändert gespeichert und auf der Karte gezählt. Neu im Image:
+  securetar (Apache-2.0) mit cryptography und PyNaCl.
+- **Mehrere MQTT-Broker mit Datenauswahl**: In den Einstellungen stehen
+  beliebig viele Broker (bis zu 10 eigene plus den des Home Assistant), jeder
+  einzeln an- und abschaltbar und mit Verbindungsanzeige. Je Broker wählt
+  man die Daten: Platte & Speicher, SMART & Temperatur, Wartung (mit den
+  Buttons) und Clients (alle oder nur gewählte). Abgewähltes und entfernte
+  Broker werden dort wieder aufgeräumt. Die bisherige Einstellung wird beim
+  Update ohne Zutun übernommen.
+- **Schlüssel ersetzen**: unter „Bearbeiten“ jedes SSH-Clients. Für ein neues
+  Gerät (z. B. Handy-Wechsel) den neuen Public-Key einfügen; Name, Archive
+  und Einstellungen bleiben, der alte Schlüssel gilt nicht mehr, und das
+  neue Gerät kommt per `borg extract` an alle bisherigen Archive. Das Log
+  nennt alten und neuen Fingerabdruck, auch wenn der Schlüssel über
+  „Bearbeiten“ geändert wird.
+
 ## 0.5.8
 
 - **Ein Client je Home Assistant**: Beim Anlegen eines Clients wählt man

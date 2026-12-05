@@ -106,14 +106,24 @@ def borg_create(name, src, timestamp=None, comment=None):
     repo.invalidate()
 
 
-@pytest.fixture
-def ssh_key():
-    """Gültiger ed25519-Public-Key (je Test neu)."""
+def _new_ssh_key():
     os.makedirs(KEYS, exist_ok=True)
     path = tempfile.mktemp(dir=KEYS)
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", path], check=True)
     with open(path + ".pub") as f:
         return f.read().strip()
+
+
+@pytest.fixture
+def ssh_key():
+    """Gültiger ed25519-Public-Key (je Test neu)."""
+    return _new_ssh_key()
+
+
+@pytest.fixture
+def other_ssh_key():
+    """Ein zweiter, anderer ed25519-Public-Key (z. B. für ein neues Gerät)."""
+    return _new_ssh_key()
 
 
 sys.path.insert(0, HERE)

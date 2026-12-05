@@ -20,8 +20,11 @@ from . import (
     downloads,
     haagent,
     haapi,
+    hakeys,
     hatar,
     identity,
+    inflow,
+    mqttbrokers,
     naming,
     sshd,
     store,
@@ -42,18 +45,24 @@ class ApiError(Exception):
         self.status = status
 
 
-def _client_view(app, c, token=None):
+def _public_client(c):
     v = store.public_view(c)
+    if store.is_ha(c):
+        v["backup_key"] = hakeys.status(c["name"])
+    return v
+
+
+def _client_view(app, c, token=None):
+    v = _public_client(c)
     v["setup"] = ha_setup_info(app, c, token) if store.is_ha(c) else setup_info(app, c)
     return v
 
 
 def ha_setup_info(app, c, token=None):
     """Einrichtung eines HA-Clients: Adresse, Port und (nur direkt nach dem Erzeugen) das Token."""
-    info = supervisor.self_info()
     settings = app.store.settings()
     host = settings.get("client_host") or (supervisor.host_addresses() or ["<ha-adresse>"])[0]
-    lan_port = (info.get("network") or {}).get(f"{haapi.PORT}/tcp")
+    lan_port = supervisor.lan_port(haapi.PORT)
     if c["name"] == store.LOCAL_HA:
         lines = ["Das eigene Home Assistant richtet sich über die Erkennung selbst ein:",
                  "Einstellungen → Geräte & Dienste → „Borg Server“ (entdeckt) → Hinzufügen."]
@@ -62,13 +71,10 @@ def ha_setup_info(app, c, token=None):
              "1. Ordner custom_components/borg_server aus dem Repo nach /config/custom_components kopieren, HA neu starten.",
              "2. Einstellungen → Geräte & Dienste → Integration hinzufügen → „Borg Server“:",
              f"   Host:  {host}",
-             f"   Port:  {lan_port or '<Port für 8775/tcp in der App-Konfiguration eintragen>'}",
+             f"   Port:  {lan_port or '<erst unter Clients → Bearbeiten → Verbindung den Port festlegen>'}",
              f"   Token: {token or '<nur direkt nach dem Erzeugen sichtbar; sonst „Neues Token“>'}",
-             "3. Einstellungen → System → Backups: Speicherort „Borg Server“ wählen, Verschlüsselung dafür aus."]
-    if not settings.get("ha_lan"):
-        lines.append("Achtung: „Home Assistant auf einem anderen Host“ ist in den Einstellungen noch aus.")
-    if not lan_port:
-        lines.append("Achtung: In der App-Konfiguration (Netzwerk) ist für 8775/tcp noch kein Port eingetragen.")
+             "3. Einstellungen → System → Backups: Speicherort „Borg Server“ wählen. Verschlüsselung an lassen",
+             "   und hier beim Client unter „Backup-Schlüssel“ den Verschlüsselungsschlüssel dieses HA hinterlegen."]
     return {"script": "\n".join(lines), "token": token}
 
 
@@ -225,10 +231,11 @@ def _state(app, request):
         "version": os.environ.get("APP_VERSION", "dev"),
         "server": app.server_state(),
         "repos": app.archive_status.status(),
-        "clients": [store.public_view(c) for c in app.store.clients()],
+        "clients": [_public_client(c) for c in app.store.clients()],
         "jobs": [j.view() for j in sorted(app.jobs.all(), key=lambda j: j.started, reverse=True)][:10],
         "host_key": sshd.host_key_fingerprint(),
         "port": supervisor.ssh_port(),
+        "lan_port": supervisor.lan_port(haapi.PORT),
         "disk_value": app.disk_value,
         "maintenance_time": app.opts.get("maintenance_time") or "05:00",
         "ha_backups": {**(app.ha_status or {}), "receiving": haagent.receiving()},
@@ -288,9 +295,22 @@ def _ha_agent(app, request):
     info = supervisor.self_info()
     settings = app.store.settings()
     return {"host": info.get("hostname"), "port": haapi.PORT, "token": haapi.token(),
-            "lan": bool(settings.get("ha_lan")), "lan_from": settings.get("ha_lan_from") or "",
-            "lan_port": (info.get("network") or {}).get(f"{haapi.PORT}/tcp"),
-            "lan_hosts": supervisor.host_addresses()}
+            "lan_port": supervisor.lan_port(haapi.PORT),
+            "lan_hosts": supervisor.host_addresses(), "client_host": settings.get("client_host") or ""}
+
+
+def _set_lan_port(app, request):
+    try:
+        port = int(request.body.get("port"))
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, "Port: Zahl von 1024 bis 65535.") from e
+    if not 1024 <= port <= 65535 or port == supervisor.ssh_port():
+        raise ApiError(400, "Port: 1024 bis 65535, nicht der SSH-Port.")
+    if not supervisor.set_lan_port(haapi.PORT, port):
+        raise ApiError(502, "Der Supervisor hat den Port nicht übernommen.")
+    util.log.info(f"Port für HA-Backups aus dem LAN: {port}. Die App startet neu.")
+    threading.Timer(2, supervisor.restart_self).start()
+    return {"port": port, "restart": True}
 
 
 def _resolve_identity(app, request):
@@ -314,18 +334,20 @@ def _disks(app, request):
 
 
 def _settings(app, request):
-    return {**store.public_settings(app.store.settings()), "detected_hosts": supervisor.host_addresses()}
+    return {**store.public_settings(app.store.settings()), "detected_hosts": supervisor.host_addresses(),
+            "mqtt_connected": app.mqtt.status(), "mqtt_data_groups": mqttbrokers.DATA_GROUPS,
+            "client_names": [c["name"] for c in app.store.clients()], "buffer_recommendation": inflow.recommendation()}
 
 
 def _save_settings(app, request):
     old_template = app.template()
-    old_mqtt = store.mqtt_config(app.store.settings())
+    old_brokers = app.store.settings()["mqtt_brokers"]
     settings = app.store.set_settings(request.body)
     if settings["archive_template"] != old_template:
         app.apply_clients()
         app.jobs.start("rename", "Archive umbenennen", lambda: app.rename_archives(old_template))
-    if store.mqtt_config(settings) != old_mqtt:
-        app.restart_mqtt()
+    if settings["mqtt_brokers"] != old_brokers:
+        app.apply_mqtt()
     transfer.wake()
     return store.public_settings(settings)
 
@@ -336,6 +358,8 @@ def _after_client_change(app):
 
 
 def _create_client(app, request):
+    if request.body.get("kind") == store.KIND_HA and not supervisor.lan_port(haapi.PORT):
+        raise ApiError(400, "Für ein weiteres Home Assistant erst den Port festlegen (Client hinzufügen → Home Assistant).")
     client = app.store.upsert(request.body)
     token = None
     if store.is_ha(client):
@@ -369,11 +393,50 @@ def _get_client(app, request):
 
 def _update_client(app, request):
     name = request.params[0]
-    _existing_client(app, name)
+    before = _existing_client(app, name)
     client = app.store.upsert({**request.body, "name": name}, original_name=name)
     _after_client_change(app)
     util.log.info(f"Client '{client['name']}' geändert.")
+    if not store.is_ha(client) and before.get("public_key") != client["public_key"]:
+        _log_key_replaced(name, store.fingerprint(before["public_key"]), client)
     return _client_view(app, client)
+
+
+def _replace_client_key(app, request):
+    name = request.params[0]
+    _existing_client(app, name)
+    client, old_fingerprint = app.store.replace_key(name, request.body.get("public_key", ""))
+    _after_client_change(app)
+    _log_key_replaced(name, old_fingerprint, client)
+    return _client_view(app, client)
+
+
+def _existing_ha_client(app, name):
+    client = _existing_client(app, name)
+    if not store.is_ha(client):
+        raise ApiError(400, "Nur Home-Assistant-Clients haben einen Backup-Schlüssel.")
+    return client
+
+
+def _set_backup_key(app, request):
+    name = request.params[0]
+    _existing_ha_client(app, name)
+    hakeys.add(name, request.body.get("key", ""))
+    util.log.info(f"HA-Backup-Schlüssel für '{name}' hinterlegt; neue Backups werden damit entschlüsselt.")
+    return _client_view(app, app.store.get(name))
+
+
+def _remove_backup_keys(app, request):
+    name = request.params[0]
+    _existing_ha_client(app, name)
+    hakeys.remove(name)
+    util.log.info(f"HA-Backup-Schlüssel für '{name}' entfernt.")
+    return _client_view(app, app.store.get(name))
+
+
+def _log_key_replaced(name, old_fingerprint, client):
+    util.log.info(f"Schlüssel für Client '{name}' ersetzt ({old_fingerprint} → "
+                  f"{store.fingerprint(client['public_key'])}); der alte gilt nicht mehr.")
 
 
 def _delete_client(app, request):
@@ -416,6 +479,7 @@ ROUTES = (
     ("GET", ("ha-agent",), _ha_agent),
     ("POST", ("identity",), _resolve_identity),
     ("POST", ("refresh",), _refresh),
+    ("POST", ("ha-port",), _set_lan_port),
     ("GET", ("disks",), _disks),
     ("GET", ("settings",), _settings),
     ("POST", ("settings",), _save_settings),
@@ -424,6 +488,9 @@ ROUTES = (
     ("POST", ("clients", ANY), _update_client),
     ("DELETE", ("clients", ANY), _delete_client),
     ("POST", ("clients", ANY, "token"), _new_client_token),
+    ("POST", ("clients", ANY, "key"), _replace_client_key),
+    ("POST", ("clients", ANY, "backup-key"), _set_backup_key),
+    ("DELETE", ("clients", ANY, "backup-key"), _remove_backup_keys),
     ("POST", ("run",), _run),
     ("POST", ("format",), _start_format),
 )

@@ -45,8 +45,6 @@ Der **Schutzmodus** kann an bleiben.
 
 - Platte: eingehängt, Belegung, Größe des Repos, Belegung des Puffers,
   SMART-Zustand, Temperatur, letzte Wartung.
-- Home Assistant als Speicherort: wie viele Home-Assistant-Instanzen
-  sichern; „Von Hand einrichten“ zeigt Host, Port und Token des eigenen HA.
 - Je Client (auch jede Home-Assistant-Instanz, markiert mit „Home
   Assistant“): Zustand, **letztes Backup**, Anzahl Archive (unvollständige und
   noch gepufferte extra), Größe des letzten Backups, **exklusiv belegt** und
@@ -98,32 +96,40 @@ kein neues Lesen aus.
 
 ### Clients
 
-**Client hinzufügen**: Zuerst die **Art** wählen, sie lässt sich später
-nicht ändern:
+**Client hinzufügen**: Unter der Client-Liste die Art in der Auswahlliste
+wählen (mit kurzer Erklärung darunter) und „Hinzufügen“ drücken. Die
+**Art** lässt sich später nicht ändern:
 
-- **Borg über SSH** (Rechner, Server, NAS): Name, Public-Key und
+- **Rechner/Server (SSH)** (Rechner, Server, NAS): Name, Public-Key und
   Aufbewahrung. Danach zeigt die App einen fertigen Block zum Kopieren für
   den Client: Host-Key für `known_hosts`, `BORG_RSH`, `BORG_REPO`,
   `borg create`. Ein `borg init` ist nicht nötig; der Pfad in `BORG_REPO`
   spielt keine Rolle.
 - **Home Assistant** (eine weitere HA-Instanz, z. B. das HA eines zweiten
-  Hauses): nur Name, „Überfällig nach“ und optional erlaubte Adressen. Die
+  Hauses): Name, Aufbewahrung, „Überfällig nach“ und erlaubte Adressen. Die
   App erzeugt ein eigenes **Token** und zeigt es **einmal** zusammen mit
   Host und Port (siehe „Weitere Home-Assistant-Instanzen“). Gespeichert wird
   nur sein Hash; „Neues Token“ erzeugt ein neues, das alte gilt dann nicht
   mehr.
 
-Der Name muss eindeutig sein, steckt in jedem Archivnamen und lässt sich
-später nicht ändern. Den Client `homeassistant` (das Home Assistant, in dem
-die App läuft) gibt es immer; er lässt sich bearbeiten, aber nicht
-entfernen.
+Jeder Client hat eine **technische ID** (Kleinbuchstaben, Ziffern, `-`/`_`;
+eindeutig, steckt in jedem Archivnamen, im Repo-Zugang und in den
+MQTT-Geräten, lässt sich deshalb später nicht ändern) und einen
+**Anzeigenamen** (Freitext mit Großbuchstaben und Leerzeichen, bis 40
+Zeichen, jederzeit änderbar; leer = die ID). Die Oberfläche zeigt den
+Anzeigenamen. Den Client `homeassistant` (das Home Assistant, in dem
+die App läuft) gibt es immer; die Oberfläche zeigt ihn als „Dieses Home
+Assistant“. Er lässt sich bearbeiten, aber nicht entfernen.
+
+Die Karte eines Clients zeigt nur, ob und seit wann ein Schlüssel
+hinterlegt ist (SSH-Key bzw. Backup-Schlüssel). Fingerabdruck, Schlüssel
+und Token stehen unter **Bearbeiten**.
 
 | Einstellung | Bedeutung |
 |---|---|
-| Aufbewahrung | **Standard** (7 Tage, 4 Wochen, 12 Monate), **Lang** (14 Tage, 8 Wochen, 24 Monate, 5 Jahre), **Alles behalten** oder **Eigene Regeln**. Die App räumt nur Archive dieses Clients auf. |
+| Aufbewahrung | **Standard** (7 Tage, 4 Wochen, 12 Monate), **Lang** (14 Tage, 8 Wochen, 24 Monate, 5 Jahre), **Alles behalten** oder **Eigene Regeln**. Die App räumt nur Archive dieses Clients auf, auch bei Home Assistants (siehe „Löschen in Home Assistant“). |
 | Überfällig nach | Nach so vielen Stunden ohne neues Archiv meldet die App „überfällig“ (0 = nie). Beim Client `homeassistant` steht es anfangs auf 0. |
-| Erlaubte Adressen | SSH: IPs, Netze oder Muster wie in `authorized_keys` (`from=`). Home Assistant: IPs oder Netze, von denen dieses Token gilt. Leer = überall. |
-| Erlaubte Adressen | Nur von diesen IPs/Netzen (z. B. die VPN-Adresse des Clients). |
+| Erlaubt von | **Überall**, **Feste Adresse** (eine IP), **Adressbereich** (IPs oder Netze, durch Komma getrennt; bei SSH auch Muster wie in `authorized_keys` `from=`) oder, nur bei Home Assistant, **Erkannt (erster Kontakt)**: Die App merkt sich die Adresse, von der sich das HA zum ersten Mal meldet, und lässt danach nur sie zu. „Neu erkennen“ im Bearbeiten vergisst sie wieder. |
 
 Wiederherstellen auf dem Client: `borg list` und `borg extract ::<archiv>`
 (nur eigene Archive), oder über „Backups“ herunterladen.
@@ -138,8 +144,24 @@ ssh-keygen -t ed25519 -N '' -f ~/.ssh/borg_ha
 cat ~/.ssh/borg_ha.pub
 ```
 
+**Schlüssel ersetzen** (SSH-Clients, z. B. neues Handy oder neuer
+Rechner): Auf dem neuen Gerät einen Schlüssel erzeugen (siehe oben), unter
+**Bearbeiten** den neuen Public-Key einfügen und speichern. Name, Archive, Aufbewahrung und
+Einstellungen bleiben; der alte Schlüssel gilt sofort nicht mehr (eine
+gerade laufende Sitzung läuft noch zu Ende). Danach zeigt die App wieder den
+Einrichtungsblock, und das neue Gerät kommt mit `borg list` und
+`borg extract` an alle bisherigen Archive dieses Clients. Das Log nennt
+alten und neuen Fingerabdruck.
+
+**Backup-Schlüssel** (Home-Assistant-Clients): Mit dem Verschlüsselungsschlüssel
+dieses Home Assistant darf dort die Verschlüsselung für Borg Server an
+bleiben; die App entschlüsselt zum Deduplizieren und verschlüsselt beim
+Wiederherstellen wieder (siehe „Verschlüsselt übertragen“). Die Karte zeigt
+nur, ob und seit wann ein Schlüssel hinterlegt ist, nie den Schlüssel selbst.
+
 **Zugang entfernen** sperrt den Client aus. Seine Backups bleiben im Repo
-(und werden nicht mehr aufgeräumt).
+(und werden nicht mehr aufgeräumt), bei Home Assistant auch seine
+Backup-Schlüssel, damit die Backups wiederherstellbar bleiben.
 
 ### Platte
 
@@ -164,9 +186,9 @@ Löschen ohne Inhaltsprüfung zusätzlich angehakt werden.
 **Adresse für Clients**: Hostname oder IP, unter der Clients den Server
 erreichen (z. B. die VPN-Adresse). Leer = erste erkannte Adresse des HA-Hosts.
 
-**Archivnamen**: Schema aus Text und Variablen. Das „i“ neben dem Feld
-zeigt alle Variablen und Datumsformate mit ihrem aktuellen Wert, darunter
-steht eine Vorschau.
+**Archivnamen**: Schema aus Text und Variablen. Das ⓘ rechts am Titel
+erklärt das Schema und zeigt alle Variablen und Datumsformate mit ihrem
+aktuellen Wert; unter dem Feld steht eine Vorschau.
 
 | Variable | Bedeutung |
 |---|---|
@@ -192,24 +214,53 @@ vorhandenen Archive um (laufende Nummern neu in zeitlicher Reihenfolge).
 **Prüfung des Repos**: Wochentag (oder täglich/nie) für `borg check` in
 der Wartung, optional vollständig (`--verify-data`, liest alles).
 
-**Home Assistant auf einem anderen Host**: „Backups aus dem LAN annehmen“
-öffnet den Backup-Speicherort (Container-Port 8775) für Adressen außerhalb
-des internen Netzes von Home Assistant, optional nur für bestimmte IPs oder
-Netze. Zusätzlich in der App-Konfiguration unter „Netzwerk“ einen Host-Port
-für 8775 eintragen (Standard: aus). Der Zugang bleibt durch das Token
-geschützt, läuft aber über HTTP ohne Verschlüsselung: nur im eigenen Netz
-oder über VPN.
+Längere Erklärungen öffnet das ⓘ rechts am Titel des jeweiligen
+Abschnitts.
 
-**MQTT-Broker**: leer = der Broker des Home Assistant auf diesem Host (vom
-Supervisor). Mit eigenem Broker (Host, Port, Benutzer, Passwort, TLS)
-erscheinen die Sensoren in dem Home Assistant, das diesen Broker nutzt. Die
+**Puffer**: Unter der Größe steht eine **Empfehlung mit Grund**: der
+stärkste Tag der letzten 30 Tage (so viel kam an einem Tag aus Clients und
+Home Assistants in den Puffer) plus 25 % Reserve, mindestens 2 GiB.
+„Übernehmen“ setzt sie ins Feld. Ohne gemessene Tage (frisch eingerichtet)
+erscheint keine Empfehlung.
+
+Einen eigenen Schalter für Home Assistants auf anderen Geräten gibt es seit
+0.5.9 nicht mehr: Der Speicherort ist aus dem LAN erreichbar, sobald es
+einen solchen HA-Client gibt, und welche Adressen gelten, steht an jedem
+Client unter „Erlaubt von“. Ein früher eingetragener Adressfilter wird
+beim Update an die HA-Clients ohne eigenen übertragen.
+
+**MQTT-Broker**: eine Tabelle mit einer Zeile je Broker (an/aus, Name,
+Adresse, Verbindung, Daten kurz); **Bearbeiten** klappt die volle
+Einstellung der Zeile auf. „Home Assistant (dieser Host)“ ist der Broker des Home
+Assistant, in dem die App läuft (vom Supervisor, z. B. Mosquitto); er steht
+immer in der Liste. Mit „+ Broker“ kommen weitere dazu (Name, Adresse, Port,
+Benutzer, Passwort, TLS, bis zu 10). Je Broker wählt man, welche Daten
+dorthin gehen:
+
+| Daten | Entitäten |
+| --- | --- |
+| Platte & Speicher | freier Platz, Belegung, Puffer belegt, Platte eingehängt, Plattenproblem |
+| SMART & Temperatur | SMART, Plattentemperatur |
+| Wartung | letzte Wartung, Buttons „Wartung starten“ und „Prüfung starten“ |
+| Clients | je Client ein Gerät „Borg &lt;client&gt;“; alle Clients (auch künftige) oder nur gewählte |
+
+Abgewählte Daten, abgeschaltete und entfernte Broker räumt die App beim
+Speichern auf dem jeweiligen Broker weg, die Entitäten verschwinden dann aus
+dem Home Assistant dort. Neben jedem Broker steht, ob er verbunden ist. Die
 Geräte und Entitäten behalten ihre IDs, ein Umzug der App ändert in Home
-Assistant also nichts. Das Passwort wird nicht wieder angezeigt; leer lassen
+Assistant also nichts. Passwörter werden nicht wieder angezeigt; leer lassen
 heißt unverändert.
+
+Bis 0.5.8 gab es genau einen Broker. Beim Update wird er übernommen: War ein
+eigener Broker eingetragen, steht er mit allen Daten in der Liste und der
+Broker des Home Assistant ist aus (wie bisher); sonst ist der Broker des
+Home Assistant mit allen Daten an.
 
 ## Home Assistant
 
-Mit einem MQTT-Broker (z. B. Mosquitto) legt die App per Discovery Geräte an:
+Mit einem oder mehreren MQTT-Brokern (z. B. Mosquitto) legt die App per
+Discovery Geräte an (je Broker nur die gewählten Daten, siehe
+Einstellungen):
 
 - **Borg Server**: freier Platz, Belegung, **Puffer belegt**, Platte eingehängt, SMART,
   Plattentemperatur, Plattenproblem, letzte Wartung, Buttons „Wartung
@@ -233,7 +284,12 @@ Home Assistant die Integration **Borg Server** aus diesem Repository:
    Geräte & Dienste → „Entdeckt: Borg Server“ → Hinzufügen. Zugangsdaten
    muss man nicht eintippen.
 3. Einstellungen → System → Backups → Backup-Einstellungen: Speicherort
-   **Borg Server** anhaken und für ihn die **Verschlüsselung ausschalten**.
+   **Borg Server** anhaken.
+4. Verschlüsselung (empfohlen): für **Borg Server** an lassen und in der App
+   unter Clients → Dieses Home Assistant → Bearbeiten → Backup-Schlüssel → **Hinterlegen** den
+   Verschlüsselungsschlüssel dieses Home Assistant eintragen (siehe
+   „Verschlüsselt übertragen“). Ohne Schlüssel die Verschlüsselung für Borg
+   Server ausschalten, sonst kann Borg nicht deduplizieren.
 
 So läuft ein Backup:
 
@@ -246,16 +302,58 @@ So läuft ein Backup:
   kostet bei jedem weiteren Backup kaum Platz.
 - Zum Herunterladen oder Wiederherstellen baut die App das Backup wieder
   zusammen (gleiche Einträge, gleiche Dateien, innere Archive neu gepackt).
-- Verschlüsselte HA-Backups lassen sich nicht entpacken; sie werden
-  unverändert gespeichert und kaum dedupliziert.
+- Verschlüsselte HA-Backups entschlüsselt die App mit dem hinterlegten
+  Schlüssel (siehe unten). Ohne passenden Schlüssel werden sie unverändert
+  gespeichert und kaum dedupliziert; die Client-Karte zählt solche Backups.
 
-Wie viele Backups bleiben, regelt Home Assistant. Löscht HA ein Backup,
-entfernt die App das Archiv; den Platz gibt die nächste Wartung frei.
+### Verschlüsselt übertragen
 
-Die Schnittstelle (Port 8775) ist nur im internen Netz von Home Assistant
+Home Assistant kann Backups für jeden Speicherort verschlüsseln (SecureTar,
+mit dem Verschlüsselungsschlüssel aus dem Notfall-Kit). Für Borg Server lohnt
+sich das: Die Verbindung zur App ist HTTP ohne TLS, mit Verschlüsselung geht
+der Inhalt der Backups trotzdem nur verschlüsselt durchs Netz.
+
+- **Schlüssel hinterlegen**: Clients → Home Assistant → **Bearbeiten** →
+  Backup-Schlüssel → **Hinterlegen**. Den Schlüssel findet man in Home
+  Assistant unter Einstellungen → System → Backups → Backup-Einstellungen →
+  Verschlüsselungsschlüssel (auch im Notfall-Kit).
+- **Beim Übernehmen** ins Repo entschlüsselt die App die inneren Archive mit
+  diesem Schlüssel und speichert sie entpackt, Borg dedupliziert wie bei
+  unverschlüsselten Backups. Im Repo liegen die Daten danach so lesbar wie
+  alle anderen (das Repo ist unverschlüsselt, siehe „Grenzen“).
+- **Beim Herunterladen und Wiederherstellen** verschlüsselt die App das
+  Backup wieder mit demselben Schlüssel und derselben SecureTar-Version.
+  Home Assistant bekommt also ein gültiges verschlüsseltes Backup und fragt
+  beim Wiederherstellen wie gewohnt nach dem Schlüssel.
+- **Schlüssel gewechselt**: Den neuen einfach hinterlegen. Der alte bleibt
+  gespeichert, damit ältere Backups weiter zurückgebaut werden können (die
+  Karte zeigt „dazu N ältere“). „Backup-Schlüssel entfernen“ löscht alle
+  Schlüssel des Clients; verschlüsselt angekommene Backups lassen sich dann
+  erst wieder herunterladen, wenn der passende Schlüssel erneut hinterlegt
+  ist.
+- **Kein oder falscher Schlüssel**: Das Backup wird trotzdem angenommen,
+  aber unverändert gespeichert (keine Deduplizierung). Das Log nennt es, und
+  die Client-Karte zählt solche Backups.
+
+Die Schlüssel stehen nur in `/data/ha_backup_keys.json` (Rechte 0600) und mit
+der Identität auf der Platte, nie im Log, in der Oberfläche oder in der API.
+
+### Löschen in Home Assistant
+
+Wie viele Backups bleiben, regelt die **App** über die Aufbewahrung am
+HA-Client (beim eigenen Home Assistant anfangs „Alles behalten“). Home
+Assistant darf nichts löschen: Löscht man dort ein Backup (von Hand oder
+über die automatische Aufbewahrung von HA), **blendet** die App es für
+dieses HA nur aus. Das Archiv bleibt im Repo, bis die Aufbewahrung der App
+es entfernt, und lässt sich unter „Backups“ weiter herunterladen. Lädt HA
+dasselbe Backup erneut hoch, ist es wieder sichtbar.
+
+Die Schnittstelle (Port 8775) ist im internen Netz von Home Assistant (aus dem LAN nur für weitere HA-Clients, siehe unten)
 erreichbar und verlangt ein Token, das die App selbst erzeugt und über die
-Supervisor-Erkennung übergibt. Falls die Erkennung nicht greift: Übersicht →
-Home Assistant → „Von Hand einrichten“ zeigt Host, Port und Token.
+Supervisor-Erkennung übergibt; von Hand muss man dafür nichts eintragen.
+Falls die Erkennung doch einmal versagt: Clients → `homeassistant` →
+„Bearbeiten“ zeigt unter „Verbindung“ Adresse und Port, das Token erst nach
+„Anzeigen“ (oder „Kopieren“), und öffnet die Integration „Borg Server“.
 
 ### Weitere Home-Assistant-Instanzen
 
@@ -264,17 +362,23 @@ Es sichert unter seinem eigenen Namen (`<name>-…` nach dem Namensschema),
 sieht und löscht in Home Assistant **nur seine eigenen** Backups, hat eine
 eigene Überfällig-Grenze und ein eigenes MQTT-Gerät „Borg &lt;name&gt;“.
 
-1. In den Einstellungen „Backups aus dem LAN annehmen“ einschalten und in
-   der App-Konfiguration unter „Netzwerk“ einen Host-Port für 8775 eintragen.
-2. Clients → Client hinzufügen → Art **Home Assistant**, Namen vergeben,
-   speichern. Die App zeigt Host, Port und das Token (nur jetzt).
+1. Clients → Client hinzufügen → **Home Assistant**. Ist noch kein Port für
+   das LAN festgelegt, fragt die App zuerst danach (Standard 8775; frei
+   wählbar von 1024 bis 65535, nicht der SSH-Port) und startet danach neu.
+   Ohne Port lässt sich kein solcher Client anlegen; fehlt der Port später
+   (z. B. in der App-Konfiguration gelöscht), zeigt die Client-Karte eine
+   rote Meldung.
+2. ID, Anzeigename, Aufbewahrung und „Erlaubt von“ wählen, speichern. Die
+   App zeigt Host, Port und das Token (nur jetzt).
 3. Im anderen Home Assistant die Integration **Borg Server** installieren
    (HACS wie oben) und von Hand mit Host, Port und Token einrichten.
 4. Dort unter Einstellungen → System → Backups den Speicherort **Borg
-   Server** wählen und die Verschlüsselung dafür ausschalten.
+   Server** wählen. Verschlüsselung an lassen und den Schlüssel dieses Home
+   Assistant in der App an seiner Client-Karte hinterlegen (siehe
+   „Verschlüsselt übertragen“); jedes HA hat seinen eigenen Schlüssel.
 
-Der Zugang läuft über HTTP ohne Verschlüsselung: nur im eigenen Netz oder
-über VPN. Bis 0.5.7 landeten alle Home Assistants gemeinsam im Client
+Der Zugang läuft über HTTP ohne TLS (Backup-Inhalte nur verschlüsselt, wenn
+die Verschlüsselung an ist): nur im eigenen Netz oder über VPN. Bis 0.5.7 landeten alle Home Assistants gemeinsam im Client
 `homeassistant`; diese Backups bleiben dort.
 
 ## Puffer
@@ -347,7 +451,7 @@ root lesbar). Die App gleicht sie bei jedem Start und jeder Änderung ab.
    Host ist dann `homeassistant`. Die bisherigen Backups des alten HA
    bleiben unter `homeassistant` und sind dort weiter wiederherstellbar
    (Backups → als HA-Backup herunterladen). Für die Sensoren im bisherigen
-   Home Assistant dessen MQTT-Broker unter Einstellungen eintragen.
+   Home Assistant dessen MQTT-Broker unter Einstellungen hinzufügen.
 
 Zurück an den alten Host geht genauso: Seine App erkennt, dass sich die
 Identität auf der Platte inzwischen geändert hat, und übernimmt sie. Wurden
@@ -374,7 +478,8 @@ verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
   im Puffer; im Repo wird es dedupliziert.
 - Gepufferte Archive lassen sich erst nach der Übertragung herunterladen.
 - Wer Zugriff auf die Platte selbst hat, kann alles lesen (unverschlüsselt),
-  auch den privaten SSH-Host-Key und das Token unter `.borgsrv/identity`.
+  auch den privaten SSH-Host-Key, das Token und die HA-Backup-Schlüssel unter
+  `.borgsrv/identity`.
 - Der Wächter arbeitet mit Borg 1.4 und unverschlüsselten Repos. Die App ist
   auf diese Reihe festgelegt: Liefert Alpine eine andere Borg-Fassung, baut
   das Image nicht, statt mit einem unpassenden Wächter zu starten. Welche

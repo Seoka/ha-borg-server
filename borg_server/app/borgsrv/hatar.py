@@ -6,7 +6,12 @@ Repo werden äußeres und innere tars zu einem Dateibaum ``flatten``; der Aufbau
 (``layout``: Namen, Rechte, welche Einträge innere tars waren) steht mit den
 Metadaten im Archiv-Kommentar. ``rebuild_into`` baut daraus wieder ein
 gleichwertiges HA-Backup (gleiche Dateinamen, innere Archive neu gepackt).
-Verschlüsselte innere Archive lassen sich nicht öffnen und bleiben Dateien.
+
+Verschlüsselte innere Archive (SecureTar) öffnet ``layout``/``flatten`` mit dem
+passenden Schlüssel aus dem ``KeyRing`` des HA-Clients; der Aufbau merkt sich
+SecureTar-Version und Fingerabdruck des Schlüssels (``secure``), und
+``rebuild_into`` verschlüsselt sie damit wieder. Ohne passenden Schlüssel
+bleiben sie unverändert als Dateien (``encrypted``), dann ohne Deduplizierung.
 """
 
 import base64
@@ -14,6 +19,10 @@ import copy
 import json
 import os
 import tarfile
+
+from securetar import SecureTarError
+
+from . import hacrypt
 
 COMMENT_PREFIX = "ha1:"
 TAR_EXTS = (".tar.gz", ".tgz", ".tar")
@@ -51,13 +60,38 @@ def _split(name):
     return base, ""
 
 
-def _open_inner(outer, member):
-    """Inneres tar als Stream öffnen; (None, None), wenn es keins ist (z. B. verschlüsselt)."""
+def _open_inner(outer, member, keyring=None, secure=None):
+    """Inneres tar als Stream öffnen (verschlüsselt mit ``secure`` aus dem Aufbau); (None, None), wenn es keins ist."""
     try:
-        t = tarfile.open(fileobj=outer.extractfile(member), mode="r|*")
+        fileobj = outer.extractfile(member)
+        if secure:
+            fileobj = keyring.decrypted(secure["key"], fileobj, member.size)
+        t = tarfile.open(fileobj=fileobj, mode="r|*")
         return t, t.next()
-    except (tarfile.TarError, OSError, EOFError, ValueError):
+    except (tarfile.TarError, OSError, EOFError, ValueError, SecureTarError):
         return None, None
+
+
+def _secure(outer, member, keyring):
+    """(SecureTar-Angaben, verschlüsselt?) eines inneren Archivs; Angaben None, wenn kein Schlüssel passt."""
+    version = hacrypt.version_of(outer.extractfile(member))
+    if not version:
+        return None, False
+    key = keyring.find(lambda: outer.extractfile(member), member.size) if keyring else None
+    return ({"version": version, "key": key} if key else None), True
+
+
+def _inner_layout(outer, member, stem, ext, keyring):
+    secure, encrypted = _secure(outer, member, keyring)
+    inner, first = (None, None) if encrypted and not secure else _open_inner(outer, member, keyring, secure)
+    if inner is None:
+        return {"kind": "file", "path": f"_raw/{stem}{ext}", **({"encrypted": True} if encrypted else {})}
+    inner.close()
+    entry = {"kind": "tar", "dir": stem, "gzip": ext != ".tar",
+             "dot": bool(first and (first.name == "." or first.name.startswith("./")))}
+    if secure:
+        entry["secure"] = secure
+    return entry
 
 
 def _tar(src):
@@ -68,8 +102,8 @@ def _tar(src):
     return tarfile.open(fileobj=src, mode="r:")
 
 
-def layout(src):
-    """Aufbau des HA-Backups: äußere Einträge, welche davon entpackbare tars sind."""
+def layout(src, keyring=None):
+    """Aufbau des HA-Backups: äußere Einträge, welche davon entpackbare tars sind (verschlüsselte mit ``keyring``)."""
     out = []
     with _tar(src) as outer:
         for m in outer:
@@ -79,13 +113,7 @@ def layout(src):
             if m.isdir():
                 e["kind"] = "dir"
             elif m.isfile() and ext:
-                inner, first = _open_inner(outer, m)
-                if inner is not None:
-                    e.update(kind="tar", dir=stem, gzip=ext != ".tar",
-                             dot=bool(first and (first.name == "." or first.name.startswith("./"))))
-                    inner.close()
-                else:
-                    e.update(kind="file", path=f"_raw/{stem}{ext}")
+                e.update(_inner_layout(outer, m, stem, ext, keyring))
             elif m.isfile():
                 e.update(kind="file", path=stem)
             else:
@@ -94,8 +122,8 @@ def layout(src):
     return out
 
 
-def flatten(src, lay, out):
-    """Äußeres und innere tars als einen Dateibaum in das tar ``out`` schreiben."""
+def flatten(src, lay, out, keyring=None):
+    """Äußeres und innere tars als einen Dateibaum in das tar ``out`` schreiben (verschlüsselte mit ``keyring``)."""
     by_name = {e["name"]: e for e in lay}
     with _tar(src) as outer:
         for m in outer:
@@ -107,7 +135,7 @@ def flatten(src, lay, out):
                 n.name = e["path"]
                 out.addfile(n, outer.extractfile(m))
                 continue
-            inner, im = _open_inner(outer, m)
+            inner, im = _open_inner(outer, m, keyring, e.get("secure"))
             if inner is None:
                 raise RuntimeError(f"{m.name} lässt sich nicht mehr öffnen.")
             prefix = e["dir"] + "/"
@@ -123,14 +151,25 @@ def flatten(src, lay, out):
             inner.close()
 
 
-def rebuild_into(layout_entries, exported_tar, out, inner_path):
+def key_fingerprints(layout_entries):
+    """Fingerabdrücke der Schlüssel, die der Rückbau zum Wiederverschlüsseln braucht."""
+    return {e["secure"]["key"] for e in layout_entries if e.get("secure")}
+
+
+def stored_encrypted(layout_entries):
+    """Liegen innere Archive verschlüsselt im Repo (kein passender Schlüssel beim Übernehmen)?"""
+    return any(e.get("encrypted") for e in layout_entries)
+
+
+def rebuild_into(layout_entries, exported_tar, out, inner_path, keyring=None):
     """HA-Backup nach ``layout_entries`` in das tar ``out`` schreiben; Einträge kommen aus ``exported_tar``.
 
-    ``inner_path`` ist eine Arbeitsdatei für die neu gepackten inneren tars.
+    ``inner_path`` ist eine Arbeitsdatei für die neu gepackten inneren tars; ``keyring``
+    verschlüsselt sie wieder, wenn sie verschlüsselt angekommen waren.
     """
     members = _ExportedMembers(exported_tar)
     for entry in layout_entries:
-        _rebuild_entry(entry, members, out, inner_path)
+        _rebuild_entry(entry, members, out, inner_path, keyring)
 
 
 class _ExportedMembers:
@@ -157,7 +196,7 @@ def _outer_tarinfo(entry):
     return info
 
 
-def _rebuild_entry(entry, members, out, inner_path):
+def _rebuild_entry(entry, members, out, inner_path, keyring):
     info = _outer_tarinfo(entry)
     if entry["kind"] == "dir":
         info.type = tarfile.DIRTYPE
@@ -166,10 +205,26 @@ def _rebuild_entry(entry, members, out, inner_path):
         _rebuild_plain_file(entry, info, members, out)
     else:
         _rebuild_inner_tar(entry, members, inner_path)
-        info.size = os.path.getsize(inner_path)
-        with open(inner_path, "rb") as f:
-            out.addfile(info, f)
+        if entry.get("secure"):
+            _add_encrypted(info, inner_path, entry["secure"], keyring, out)
+        else:
+            _add_plain(info, inner_path, out)
         os.unlink(inner_path)
+
+
+def _add_plain(info, inner_path, out):
+    info.size = os.path.getsize(inner_path)
+    with open(inner_path, "rb") as f:
+        out.addfile(info, f)
+
+
+def _add_encrypted(info, inner_path, secure, keyring, out):
+    if keyring is None:
+        raise hacrypt.MissingKey("Für dieses Backup ist kein HA-Backup-Schlüssel hinterlegt.")
+    with open(inner_path, "rb") as plain, keyring.encrypted(secure["key"], secure["version"], plain,
+                                                            os.path.getsize(inner_path)) as encrypted:
+        info.size = encrypted.ciphertext_size
+        out.addfile(info, encrypted)
 
 
 def _rebuild_plain_file(entry, info, members, out):

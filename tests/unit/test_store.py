@@ -2,7 +2,7 @@
 import os
 
 import pytest
-from borgsrv import naming, store
+from borgsrv import mqttbrokers, naming, store, util
 
 
 @pytest.fixture
@@ -31,7 +31,12 @@ def test_validate_defaults_and_cleanup(ssh_key):
     ({"name": "ok", "retention": "custom"}, "mindestens eine Regel"),
     ({"name": "ok", "overdue_hours": "x"}, "Stunden"),
     ({"name": "ok", "overdue_hours": 99999}, "2160"),
-    ({"name": "ok", "allowed_from": "evil\"host"}, "Adressen"),
+    ({"name": "ok", "allowed_from": "evil\"host"}, "Feste Adresse"),
+    ({"name": "ok", "allowed_mode": "range", "allowed_from": "evil\"host"}, "Adressbereich"),
+    ({"name": "ok", "allowed_mode": "range"}, "Adressbereich"),
+    ({"name": "ok", "allowed_mode": "detected"}, "Erlaubt von"),
+    ({"name": "ok", "allowed_mode": "irgendwo"}, "Erlaubt von"),
+    ({"name": "ok", "title": "x" * 41}, "Anzeigename"),
 ])
 def test_validate_rejects(ssh_key, data, msg):
     data = {"public_key": ssh_key, **data}
@@ -74,8 +79,26 @@ def test_crud(st, ssh_key):
         st.delete("seoka")
 
 
+def test_replace_key(st, ssh_key, other_ssh_key):
+    st.upsert({"name": "handy", "public_key": ssh_key, "overdue_hours": 48, "retention": "lang"})
+    client, old_fingerprint = st.replace_key("handy", "  " + other_ssh_key + "\n")
+    assert old_fingerprint == store.fingerprint(ssh_key)
+    assert client["public_key"] == other_ssh_key and st.get("handy")["public_key"] == other_ssh_key
+    assert st.get("handy")["overdue_hours"] == 48 and st.get("handy")["retention"] == "lang"
+    with pytest.raises(store.ValidationError, match="bisherige"):
+        st.replace_key("handy", other_ssh_key.replace(" test", " neuer-kommentar"))
+    with pytest.raises(store.ValidationError, match="kein gültiger"):
+        st.replace_key("handy", "ssh-ed25519 kaputt")
+    st.upsert({"name": "laptop", "public_key": ssh_key})
+    with pytest.raises(store.ValidationError, match="gehört schon zu „laptop“"):
+        st.replace_key("handy", ssh_key)
+    with pytest.raises(store.ValidationError, match="Token"):
+        st.replace_key("homeassistant", other_ssh_key)
+    with pytest.raises(store.ValidationError, match="gibt es nicht"):
+        st.replace_key("fehlt", other_ssh_key)
+
+
 def test_old_records_are_cleaned_on_read(st, ssh_key):
-    from borgsrv import util
     util.write_json(store.CLIENTS_FILE, [{"name": "a", "public_key": ssh_key, "retention": "client",
                                           "passphrase": "alt"}])
     assert st.clients()[1:] == [{"name": "a", "public_key": ssh_key, "retention": "alle"}]
@@ -95,30 +118,129 @@ def test_settings(st):
                      ({"buffer_gib": 0}, "1 bis")):
         with pytest.raises(store.ValidationError, match=msg):
             st.set_settings(bad)
-    from borgsrv import util
     util.write_json(store.SETTINGS_FILE, {"archive_template": naming.OLD_DEFAULT})
     assert st.settings()["archive_template"] == naming.DEFAULT_TEMPLATE
 
 
-def test_network_settings(st):
-    s = st.set_settings({"ha_lan": 1, "ha_lan_from": "192.168.178.97, 10.0.0.0/8", "mqtt_host": "mq.lan",
-                         "mqtt_port": "1884", "mqtt_user": "u", "mqtt_password": "p", "mqtt_tls": 1})
-    assert s["ha_lan"] is True and s["ha_lan_from"] == "192.168.178.97,10.0.0.0/8"
-    assert [str(n) for n in store.lan_networks(s["ha_lan_from"])] == ["192.168.178.97/32", "10.0.0.0/8"]
-    assert store.mqtt_config(s) == {"host": "mq.lan", "port": 1884, "username": "u", "password": "p", "ssl": True}
-    s = st.set_settings({"mqtt_password": ""})
-    assert s["mqtt_password"] == "p", "leeres Passwort lässt das alte stehen"
-    v = store.public_settings(s)
-    assert "mqtt_password" not in v and v["mqtt_password_set"] is True
-    s = st.set_settings({"mqtt_user": ""})
-    assert s["mqtt_password"] == "", "ohne Benutzer kein Passwort"
-    assert store.public_settings(s)["mqtt_password_set"] is False
-    s = st.set_settings({"mqtt_host": ""})
-    assert store.mqtt_config(s) is None
-    for bad, msg in (({"ha_lan_from": "192.168.1.300"}, "LAN"), ({"mqtt_host": "a b"}, "Broker"),
-                     ({"mqtt_port": "x"}, "Zahl"), ({"mqtt_port": 70000}, "65535")):
-        with pytest.raises(store.ValidationError, match=msg):
-            st.set_settings(bad)
+def test_lan_settings_from_0_5_9_move_to_ha_clients(st):
+    st.upsert({"name": "pi", "kind": "ha"})
+    st.upsert({"name": "garten", "kind": "ha", "allowed_mode": "static", "allowed_from": "10.0.0.9"})
+    util.write_json(store.SETTINGS_FILE, {"ha_lan": True, "ha_lan_from": "192.168.178.97, 10.0.0.0/8", "check": "mon"})
+    assert st.migrate_lan_settings() == ["pi"]
+    assert st.get("pi")["allowed_from"] == "192.168.178.97,10.0.0.0/8" and st.get("pi")["allowed_mode"] == "range"
+    assert st.get("garten")["allowed_from"] == "10.0.0.9", "eigener Filter bleibt"
+    assert util.read_json(store.SETTINGS_FILE, {}) == {"check": "mon"}
+    assert st.migrate_lan_settings() == [], "nur einmal"
+    assert [str(n) for n in store.lan_networks("192.168.178.97,10.0.0.0/8")] == ["192.168.178.97/32", "10.0.0.0/8"]
+
+
+def test_lan_settings_without_filter_are_just_dropped(st):
+    util.write_json(store.SETTINGS_FILE, {"ha_lan": False})
+    assert st.migrate_lan_settings() == []
+    assert "ha_lan" not in util.read_json(store.SETTINGS_FILE, {})
+
+
+def test_allowed_modes(st, ssh_key):
+    assert store.allowed_mode({}) == "any"
+    assert store.allowed_mode({"allowed_from": "10.0.0.1"}) == "static"
+    assert store.allowed_mode({"allowed_from": "10.0.0.0/8"}) == "range"
+    ssh = st.upsert({"name": "laptop", "public_key": ssh_key, "allowed_mode": "range", "allowed_from": "10.8.0.*"})
+    assert ssh["allowed_from"] == "10.8.0.*", "SSH darf Muster wie in authorized_keys"
+    st.upsert({"name": "pi", "kind": "ha", "allowed_mode": "detected", "allowed_from": "1.2.3.4"})
+    assert st.get("pi")["allowed_from"] == "", "erkannt wird erst beim ersten Kontakt"
+    assert st.remember_address("pi", "192.168.1.20") is True
+    assert st.remember_address("pi", "192.168.1.99") is False, "danach fest"
+    assert st.upsert({"overdue_hours": 5}, original_name="pi")["allowed_from"] == "192.168.1.20"
+    assert st.upsert({"redetect": True}, original_name="pi")["allowed_from"] == ""
+    assert "redetect" not in st.get("pi")
+    assert st.remember_address("laptop", "1.1.1.1") is False
+    assert st.upsert({"allowed_mode": "any", "allowed_from": "9.9.9.9"}, original_name="pi")["allowed_from"] == ""
+    assert st.upsert({"allowed_mode": "static", "allowed_from": " 10.0.0.5 "}, original_name="pi")["allowed_from"] == "10.0.0.5"
+
+
+def test_display_name(st, ssh_key):
+    assert store.display_name(st.get("homeassistant")) == "Dieses Home Assistant"
+    c = st.upsert({"name": "laptop", "public_key": ssh_key, "title": "  Martins   Laptop "})
+    assert c["title"] == "Martins Laptop" and store.public_view(c)["display_name"] == "Martins Laptop"
+    assert store.display_name(st.upsert({"title": ""}, original_name="laptop")) == "laptop"
+    assert [c["name"] for c in st.remote_ha_clients()] == []
+
+
+def test_mqtt_brokers_default_is_supervisor_with_everything(st):
+    brokers = st.settings()["mqtt_brokers"]
+    assert brokers == [mqttbrokers.supervisor_broker()]
+    assert brokers[0]["data"] == ["disk", "smart", "maintenance", "clients"] and brokers[0]["clients"] is None
+
+
+def test_mqtt_migration_of_own_broker_from_0_5_8(st):
+    util.write_json(store.SETTINGS_FILE, {"mqtt_host": "mq.lan", "mqtt_port": 8883, "mqtt_user": "u",
+                                          "mqtt_password": "p", "mqtt_tls": True, "buffer_gib": 7})
+    s = st.settings()
+    assert not any(k.startswith("mqtt_") and k != "mqtt_brokers" for k in s)
+    sup, own = s["mqtt_brokers"]
+    assert sup["id"] == "homeassistant" and sup["enabled"] is False
+    assert own == {"id": "broker1", "source": "own", "name": "mq.lan", "enabled": True, "host": "mq.lan",
+                   "port": 8883, "user": "u", "password": "p", "tls": True,
+                   "data": ["disk", "smart", "maintenance", "clients"], "clients": None}
+    assert st.settings() == s, "Migration ist bis zum Speichern stabil"
+    saved = st.set_settings({"buffer_gib": 8})
+    assert "mqtt_host" not in util.read_json(store.SETTINGS_FILE, {}) and saved["mqtt_brokers"] == s["mqtt_brokers"]
+
+
+def test_mqtt_migration_without_own_broker_keeps_supervisor(st):
+    util.write_json(store.SETTINGS_FILE, {"mqtt_host": "", "mqtt_port": 1883, "mqtt_user": "", "mqtt_password": ""})
+    assert st.settings()["mqtt_brokers"] == [mqttbrokers.supervisor_broker()]
+
+
+def test_mqtt_supervisor_broker_cannot_be_removed(st):
+    util.write_json(store.SETTINGS_FILE, {"mqtt_brokers": [{**mqttbrokers.supervisor_broker(), "id": "x"}]})
+    assert st.settings()["mqtt_brokers"][0]["id"] == "homeassistant"
+    s = st.set_settings({"mqtt_brokers": []})
+    assert [b["id"] for b in s["mqtt_brokers"]] == ["homeassistant"]
+
+
+def test_mqtt_several_brokers_with_selection(st):
+    s = st.set_settings({"mqtt_brokers": [
+        {"id": "homeassistant", "enabled": False, "data": ["clients"], "clients": ["seoka", "seoka", "dev"]},
+        {"name": "Haupt-HA", "host": "mq.lan", "port": "1884", "user": "u", "password": "p", "tls": 1,
+         "data": ["smart", "disk"]},
+        {"host": "10.0.0.2", "data": []},
+    ]})
+    sup, main_ha, other = s["mqtt_brokers"]
+    assert sup["enabled"] is False and sup["data"] == ["clients"] and sup["clients"] == ["dev", "seoka"]
+    assert sup["name"] == "Home Assistant (dieser Host)"
+    assert main_ha["data"] == ["disk", "smart"] and main_ha["port"] == 1884 and main_ha["tls"] is True
+    assert main_ha["password"] == "p" and main_ha["clients"] is None and main_ha["enabled"] is True
+    assert other["name"] == "10.0.0.2" and other["data"] == [] and other["id"] != main_ha["id"]
+    view = store.public_settings(s)["mqtt_brokers"]
+    assert all("password" not in b for b in view) and view[1]["password_set"] is True
+    assert view[2]["password_set"] is False
+    s = st.set_settings({"mqtt_brokers": [{**view[1], "password": ""}, {**view[2], "user": "x", "password": ""}]})
+    assert s["mqtt_brokers"][1]["password"] == "p", "leeres Passwort lässt das alte stehen"
+    assert s["mqtt_brokers"][2]["password"] == "" and s["mqtt_brokers"][2]["user"] == "x"
+    s = st.set_settings({"mqtt_brokers": [{**view[1], "user": ""}]})
+    assert s["mqtt_brokers"][1]["password"] == "", "ohne Benutzer kein Passwort"
+    assert st.set_settings({"buffer_gib": 3})["mqtt_brokers"] == s["mqtt_brokers"], "ohne Liste bleibt alles"
+
+
+@pytest.mark.parametrize("brokers, msg", [
+    ("x", "Liste"),
+    (["x"], "ungültig"),
+    ([{"host": ""}], "Adresse"),
+    ([{"host": "a b"}], "Hostname"),
+    ([{"host": "mq", "port": "x"}], "Zahl"),
+    ([{"host": "mq", "port": 70000}], "65535"),
+    ([{"host": "mq", "name": "n" * 41}], "40"),
+    ([{"host": "mq", "data": ["alles"]}], "Datengruppe"),
+    ([{"host": "mq", "data": "disk"}], "Datengruppe"),
+    ([{"host": "mq", "clients": "seoka"}], "Liste von Namen"),
+    ([{"host": "mq", "clients": ["Gross"]}], "Liste von Namen"),
+    ([{"host": "MQ"}, {"host": "mq", "port": 1883}], "doppelt"),
+    ([{"host": f"mq{i}"} for i in range(11)], "höchstens"),
+])
+def test_mqtt_broker_validation(st, brokers, msg):
+    with pytest.raises(store.ValidationError, match=msg):
+        st.set_settings({"mqtt_brokers": brokers})
 
 
 def test_authorized_keys(st, ssh_key):
@@ -132,7 +254,6 @@ def test_authorized_keys(st, ssh_key):
 
 
 def test_ha_clients(st, ssh_key):
-    from borgsrv import util
     local = st.clients()[0]
     assert local["name"] == "homeassistant" and store.is_ha(local) and local["overdue_hours"] == 0
     assert st.ha_client_names() == ["homeassistant"] and st.ssh_clients() == []
@@ -140,13 +261,15 @@ def test_ha_clients(st, ssh_key):
         st.upsert({"name": "homeassistant", "kind": "ha"})
     with pytest.raises(store.ValidationError, match="Art"):
         st.upsert({"name": "x", "kind": "ftp"})
-    with pytest.raises(store.ValidationError, match="Adressen"):
+    with pytest.raises(store.ValidationError, match="Adressbereich"):
         st.upsert({"name": "pi", "kind": "ha", "allowed_from": "*.lan"})
 
     pi = st.upsert({"name": "pi", "kind": "ha", "public_key": "egal", "retention": "standard", "token_hash": "x",
                     "allowed_from": "192.168.1.0/24"})
-    assert pi["kind"] == "ha" and pi["retention"] == "alle" and "public_key" not in pi and "token_hash" not in pi
-    assert store.keep_rules(pi) == {}
+    assert pi["kind"] == "ha" and "public_key" not in pi and "token_hash" not in pi
+    assert store.keep_rules(pi) == {"daily": 7, "weekly": 4, "monthly": 12}, "die App regelt die Aufbewahrung"
+    assert store.keep_rules(st.get("homeassistant")) == {}, "eigenes HA behält anfangs alles"
+    assert [c["name"] for c in st.remote_ha_clients()] == ["pi"]
     token = st.new_ha_token("pi")
     assert st.ha_client_for_token(token)["name"] == "pi"
     assert st.ha_client_for_token("falsch") is None and st.ha_client_for_token("") is None
@@ -171,7 +294,7 @@ def test_ha_clients(st, ssh_key):
     assert store.public_view(st.get("seoka"))["kind"] == "ssh"
     store.write_authorized_keys(st.clients(), True)
     keys = open(store.AUTH_FILE).read()
-    assert "--client seoka" in keys and "pi" not in keys and "homeassistant" not in keys
+    assert "--client seoka" in keys and "--client pi" not in keys and "--client homeassistant" not in keys
 
 
 def test_retention_text():
@@ -184,6 +307,24 @@ def test_retention_text():
     assert store.retention_text({"retention": "alle"}) == "Alles behalten"
     assert store.retention_text({"retention": "alle", "keep_within": "3m"}) == "alles der letzten 3 Monate", "prune löscht dann Älteres"
     assert store.retention_text({"retention": "custom", "keep": {}}) == "Eigene Regeln"
-    assert store.retention_text({"kind": "ha"}) == "regelt Home Assistant"
+    assert store.retention_text({"kind": "ha", "retention": "alle"}) == "Alles behalten"
     assert store.public_view({**custom, "name": "x", "public_key": "ssh-ed25519 AAAA"})["retention_text"] == \
         "7 Tage, 52 Wochen, 4 Jahre"
+
+
+def test_key_since_follows_key_changes(st, ssh_key, other_ssh_key, monkeypatch):
+    ticks = iter(range(1000))
+    monkeypatch.setattr(store.util, "iso", lambda _t: f"t{next(ticks):04d}")
+    st.upsert({"name": "handy", "public_key": ssh_key})
+    first = st.get("handy")["key_since"]
+    st.upsert({"name": "handy", "public_key": ssh_key + " anderer-kommentar", "overdue_hours": 12}, original_name="handy")
+    assert st.get("handy")["key_since"] == first
+    st.replace_key("handy", other_ssh_key)
+    replaced = st.get("handy")["key_since"]
+    assert replaced != first
+    assert store.public_view(st.get("handy"))["key_since"] == replaced
+
+
+def test_key_since_falls_back_to_created_at(ssh_key):
+    old = {"name": "alt", "public_key": ssh_key, "created_at": "2025-05-05T05:05:05+02:00"}
+    assert store.public_view(old)["key_since"] == old["created_at"]
