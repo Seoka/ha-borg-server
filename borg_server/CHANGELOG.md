@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.5.9
 
 - **Anzeigename je Client**: Neben der festen technischen ID (Archivnamen,
   Repo-Zugang, MQTT) hat jeder Client einen frei wählbaren Anzeigenamen mit
@@ -47,12 +47,8 @@
   Integration „Borg Server“ in diesem Home Assistant öffnet. Bei weiteren
   Home Assistants: Links zur Integration in HACS und zum Hinzufügen der
   Integration (my.home-assistant.io) und „Neues Token“.
-- **Client hinzufügen** zeigt die Anbindungsmöglichkeiten nebeneinander,
-  „Borg über SSH“ und „Home Assistant“, jeweils mit kurzer Erklärung und
-  eigenem Knopf „Hinzufügen“, der das Formular mit dieser Art öffnet.
 - **Einstellungen aufgeräumt**: weniger Text, Erklärungen in eingeklappten
-  Infoboxen unter dem jeweiligen Feld. „Prüfung
-  des Repos“ hat zwei gleich große Auswahlfelder, „Wann“ und „Umfang“
+  Infoboxen. „Prüfung des Repos“ hat zwei gleich große Auswahlfelder, „Wann“ und „Umfang“
   (Normal oder Vollständig). Felder in einer Zeile stehen bündig, auch
   wenn eine Beschriftung umbricht.
 - **HA-Backups verschlüsselt übertragen**: In Home Assistant darf die
@@ -65,7 +61,6 @@
   ältere Backups bleiben wiederherstellbar. Ohne passenden Schlüssel wird das
   Backup unverändert gespeichert und auf der Karte gezählt. Neu im Image:
   securetar (Apache-2.0) mit cryptography und PyNaCl.
-
 - **Mehrere MQTT-Broker mit Datenauswahl**: In den Einstellungen stehen
   beliebig viele Broker (bis zu 10 eigene plus den des Home Assistant), jeder
   einzeln an- und abschaltbar und mit Verbindungsanzeige. Je Broker wählt
@@ -73,7 +68,7 @@
   Buttons) und Clients (alle oder nur gewählte). Abgewähltes und entfernte
   Broker werden dort wieder aufgeräumt. Die bisherige Einstellung wird beim
   Update ohne Zutun übernommen.
-- **Schlüssel ersetzen**: Neuer Knopf an jedem SSH-Client. Für ein neues
+- **Schlüssel ersetzen**: unter „Bearbeiten“ jedes SSH-Clients. Für ein neues
   Gerät (z. B. Handy-Wechsel) den neuen Public-Key einfügen; Name, Archive
   und Einstellungen bleiben, der alte Schlüssel gilt nicht mehr, und das
   neue Gerät kommt per `borg extract` an alle bisherigen Archive. Das Log
