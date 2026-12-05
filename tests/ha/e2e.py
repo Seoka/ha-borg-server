@@ -136,7 +136,9 @@ async def after_restore(s):
                 break
             await asyncio.sleep(1)
         else:
-            die("Backup nach dem Wiederherstellen nicht im Speicherort gelistet")
+            agents_info = await call({"type": "backup/agents/info"})
+            die(f"Backup nach dem Wiederherstellen nicht im Speicherort gelistet: backups={info['backups']} "
+                f"agent_errors={info.get('agent_errors')} agents={agents_info}")
         await call({"type": "backup/delete", "backup_id": st["bid"]})
         info = await call({"type": "backup/info"})
         if any(b["backup_id"] == st["bid"] for b in info["backups"]):
