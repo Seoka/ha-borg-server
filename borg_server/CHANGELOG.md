@@ -4,9 +4,8 @@
 
 - **Erster Start verliert keine Schlüssel mehr**: Wurde beim allerersten
   Start (noch keine Clients) in der ersten Sekunde etwas geändert, etwa ein
-  HA-Backup-Schlüssel hinterlegt oder die Oberfläche geöffnet, hielt die
-  App das noch für eine frische Installation und übernahm den älteren Stand
-  von der Platte. Dabei gingen der Schlüssel und der gerade erzeugte
+  HA-Backup-Schlüssel hinterlegt, hielt die App das noch für eine frische
+  Installation und übernahm den älteren Stand von der Platte. Dabei gingen der Schlüssel und der gerade erzeugte
   RSA-Host-Key verloren. Frisch ist /data jetzt nur, solange es noch nie mit
   der Platte abgeglichen wurde.
 
