@@ -1,5 +1,22 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Erster Start verliert keine Schlüssel mehr**: Wurde beim allerersten
+  Start (noch keine Clients) in der ersten Sekunde etwas geändert, etwa ein
+  HA-Backup-Schlüssel hinterlegt, hielt die App das noch für eine frische
+  Installation und übernahm den älteren Stand von der Platte. Dabei gingen der Schlüssel und der gerade erzeugte
+  RSA-Host-Key verloren. Frisch ist /data jetzt nur, solange es noch nie mit
+  der Platte abgeglichen wurde.
+
+- **E2E-Test „Wiederherstellen“ stabil**: Der Test legte das HA-Backup an,
+  bevor Home Assistant den neuen Eintrag „Borg Server“ gespeichert hatte (HA
+  speichert eine Sekunde verzögert). Nach dem Wiederherstellen fehlte dann
+  der Eintrag und damit der Speicherort (etwa jeder siebte Lauf). Der Test
+  wartet jetzt, bis der Eintrag gespeichert ist, und gibt bei einem Fehler
+  Liste, Speicherorte und Zustand des Eintrags aus. Die App ist nicht
+  betroffen.
+
 ## 0.5.9
 
 - **Anzeigename je Client**: Neben der festen technischen ID (Archivnamen,

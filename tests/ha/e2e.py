@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tarfile
+import time
 
 import aiohttp
 
@@ -75,6 +76,18 @@ async def encrypt_only_for_borg(call, agent):
                 "agents": {agent: {"protected": True}, "backup.local": {"protected": False}}})
 
 
+async def wait_until_entry_saved(entry_id):
+    """HA speichert neue Einträge erst nach einer Sekunde; ein Backup davor enthält den Eintrag nicht."""
+    for _ in range(30):
+        try:
+            if entry_id in open("/config/.storage/core.config_entries").read():
+                return
+        except FileNotFoundError:
+            pass
+        await asyncio.sleep(1)
+    die("Eintrag nicht in .storage/core.config_entries gespeichert")
+
+
 async def wait_ha(s):
     for _ in range(180):
         try:
@@ -129,14 +142,22 @@ async def after_restore(s):
                         die(f"{msg['type']}: {m['error']}")
                     return m["result"]
 
+        started = time.monotonic()
+        entry_states = []
         seconds_until_location_lists_backup_after_start = 90
         for _ in range(seconds_until_location_lists_backup_after_start):
+            entries = await call({"type": "config_entries/get", "domain": "borg_server"})
+            entry_states.append((round(time.monotonic() - started), [e["state"] for e in entries]))
             info = await call({"type": "backup/info"})
             if any(b["backup_id"] == st["bid"] and st["agent"] in b.get("agents", {}) for b in info["backups"]):
                 break
             await asyncio.sleep(1)
         else:
-            die("Backup nach dem Wiederherstellen nicht im Speicherort gelistet")
+            agents_info = await call({"type": "backup/agents/info"})
+            die(f"Backup nach dem Wiederherstellen nicht im Speicherort gelistet: backups={info['backups']} "
+                f"agent_errors={info.get('agent_errors')} agents={agents_info} entries={entry_states}")
+        ok(f"nach dem Wiederherstellen gelistet nach {time.monotonic() - started:.0f} s "
+           f"(Eintrag: {entry_states[0]} … {entry_states[-1]})")
         await call({"type": "backup/delete", "backup_id": st["bid"]})
         info = await call({"type": "backup/info"})
         if any(b["backup_id"] == st["bid"] for b in info["backups"]):
@@ -246,6 +267,7 @@ async def main():
             else:
                 die(f"Speicherort fehlt: {agents}")
             ok(f"Speicherort in HA: {agent}")
+            await wait_until_entry_saved(entry_id)
 
             if BACKUP_KEY:
                 await encrypt_only_for_borg(call, agent)

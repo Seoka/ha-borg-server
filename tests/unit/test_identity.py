@@ -88,6 +88,16 @@ def _return_to_host(host_data):
     shutil.rmtree(host_data)
 
 
+def test_changes_during_first_start_are_not_undone(mounted):
+    first_start_without_clients_or_settings = os.path.join(util.DATA_DIR, "ha_agent_token")
+    util.write_json(first_start_without_clients_or_settings, {"token": "t"})
+    assert identity.sync() == "saved"
+    util.write_json(os.path.join(util.DATA_DIR, "ha_backup_keys.json"), {"homeassistant": [{"key": "k"}]})
+    assert identity.sync() == "saved"
+    assert util.read_json(os.path.join(util.DATA_DIR, "ha_backup_keys.json"), None)
+    assert util.read_json(os.path.join(identity.disk_dir(), "ha_backup_keys.json"), None)
+
+
 def test_disk_stale_is_updated(mounted):
     _install("alt")
     identity.sync()
