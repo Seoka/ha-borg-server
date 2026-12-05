@@ -2,6 +2,14 @@
 
 ## Unveröffentlicht
 
+- **Erster Start verliert keine Schlüssel mehr**: Wurde beim allerersten
+  Start (noch keine Clients) in der ersten Sekunde etwas geändert, etwa ein
+  HA-Backup-Schlüssel hinterlegt oder die Oberfläche geöffnet, hielt die
+  App das noch für eine frische Installation und übernahm den älteren Stand
+  von der Platte. Dabei gingen der Schlüssel und der gerade erzeugte
+  RSA-Host-Key verloren. Frisch ist /data jetzt nur, solange es noch nie mit
+  der Platte abgeglichen wurde.
+
 - **E2E-Test „Wiederherstellen“ stabil**: Der Test legte das HA-Backup an,
   bevor Home Assistant den neuen Eintrag „Borg Server“ gespeichert hatte (HA
   speichert eine Sekunde verzögert). Nach dem Wiederherstellen fehlte dann

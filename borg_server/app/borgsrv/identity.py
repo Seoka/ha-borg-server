@@ -13,7 +13,7 @@ zuletzt auf der Platte lag (``state/identity.json``):
 
 * Platte ohne Identität           -> /data auf die Platte schreiben
 * beide gleich                    -> nichts tun
-* /data frisch (keine Clients, keine Einstellungen) -> von der Platte übernehmen
+* /data frisch (nie abgeglichen, keine Clients, keine Einstellungen) -> von der Platte übernehmen
 * Platte unverändert seit dem letzten Abgleich -> Platte aktualisieren
 * /data unverändert, Platte neuer (war an einem anderen Host) -> übernehmen
 * beide geändert                  -> Konflikt; die Oberfläche fragt, nichts wird überschrieben
@@ -129,7 +129,8 @@ def has_disk_copy():
 
 
 def _is_fresh_install():
-    return not any(os.path.exists(os.path.join(util.DATA_DIR, f)) for f in FRESH_MARKERS)
+    never_synced = _last_synced() is None
+    return never_synced and not any(os.path.exists(os.path.join(util.DATA_DIR, f)) for f in FRESH_MARKERS)
 
 
 def save(force=False):
