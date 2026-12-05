@@ -29,6 +29,7 @@ from . import (
     sshd,
     store,
     supervisor,
+    syncthing,
     transfer,
     util,
 )
@@ -54,8 +55,38 @@ def _public_client(c):
 
 def _client_view(app, c, token=None):
     v = _public_client(c)
-    v["setup"] = ha_setup_info(app, c, token) if store.is_ha(c) else setup_info(app, c)
+    if store.is_ha(c):
+        v["setup"] = ha_setup_info(app, c, token)
+    elif store.is_sync(c):
+        v["setup"] = sync_setup_info(app, c)
+    else:
+        v["setup"] = setup_info(app, c)
     return v
+
+
+def sync_address(app):
+    """Adresse, die ein Gerät in Syncthing für diesen Server einträgt (tcp://host:port), oder None ohne Port."""
+    port = supervisor.lan_port(syncthing.CONTAINER_PORT)
+    if not port:
+        return None
+    host = app.store.settings().get("client_host") or (supervisor.host_addresses() or ["<ha-adresse>"])[0]
+    return f"tcp://{host}:{port}"
+
+
+def sync_setup_info(app, c):
+    """Einrichtung eines Syncthing-Geräts: Geräte-ID und Adresse dieses Servers, Schritte auf dem Gerät."""
+    server_id = app.inbox.syncthing.device_id()
+    address = sync_address(app)
+    lines = [
+        "Auf dem Gerät in Syncthing:",
+        "1. Gerät hinzufügen: Geräte-ID dieses Servers (QR-Code scannen oder eintragen)",
+        f"   {server_id or '<erscheint, sobald Syncthing läuft>'}",
+        f"   Adresse: {address or '<erst den Port festlegen>'}",
+        "2. Hier in der App das Gerät übernehmen, sobald es sich meldet.",
+        "3. Ordner (z. B. Kamera, Dokumente) als „Nur senden“ mit diesem Server teilen.",
+        "   Die App nimmt geteilte Ordner selbst an und sichert sie nach dem Abgleich als Archiv.",
+    ]
+    return {"script": "\n".join(lines), "server_id": server_id, "address": address}
 
 
 def ha_setup_info(app, c, token=None):
@@ -161,6 +192,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(403, "Fehlender Anfrage-Header.")
                 result = route(self.app, method, path[4:], self._body() if method != "GET" else {},
                                parse_qs(urlparse(self.path).query))
+                if isinstance(result, RawResponse):
+                    return self._send(200, result.body, result.content_type)
                 return self._send(200, result)
             if method != "GET":
                 raise ApiError(405, "Nicht erlaubt.")
@@ -224,6 +257,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 Request = namedtuple("Request", "body query params")
+RawResponse = namedtuple("RawResponse", "body content_type")
 
 
 def _state(app, request):
@@ -236,6 +270,8 @@ def _state(app, request):
         "host_key": sshd.host_key_fingerprint(),
         "port": supervisor.ssh_port(),
         "lan_port": supervisor.lan_port(haapi.PORT),
+        "sync_port": supervisor.lan_port(syncthing.CONTAINER_PORT),
+        "sync": app.inbox.view(),
         "disk_value": app.disk_value,
         "maintenance_time": app.opts.get("maintenance_time") or "05:00",
         "ha_backups": {**(app.ha_status or {}), "receiving": haagent.receiving()},
@@ -300,15 +336,25 @@ def _ha_agent(app, request):
 
 
 def _set_lan_port(app, request):
+    return _set_port(haapi.PORT, request.body.get("port"), "HA-Backups aus dem LAN", syncthing.CONTAINER_PORT)
+
+
+def _set_sync_port(app, request):
+    return _set_port(syncthing.CONTAINER_PORT, request.body.get("port"), "Syncthing-Geräte", haapi.PORT)
+
+
+def _set_port(container_port, value, purpose, other_container_port):
     try:
-        port = int(request.body.get("port"))
+        port = int(value)
     except (TypeError, ValueError) as e:
         raise ApiError(400, "Port: Zahl von 1024 bis 65535.") from e
     if not 1024 <= port <= 65535 or port == supervisor.ssh_port():
         raise ApiError(400, "Port: 1024 bis 65535, nicht der SSH-Port.")
-    if not supervisor.set_lan_port(haapi.PORT, port):
+    if port == supervisor.lan_port(other_container_port):
+        raise ApiError(400, "Diesen Port nutzt die App schon für etwas anderes.")
+    if not supervisor.set_lan_port(container_port, port):
         raise ApiError(502, "Der Supervisor hat den Port nicht übernommen.")
-    util.log.info(f"Port für HA-Backups aus dem LAN: {port}. Die App startet neu.")
+    util.log.info(f"Port für {purpose}: {port}. Die App startet neu.")
     threading.Timer(2, supervisor.restart_self).start()
     return {"port": port, "restart": True}
 
@@ -354,18 +400,23 @@ def _save_settings(app, request):
 
 def _after_client_change(app):
     app.apply_clients()
+    app.inbox.wake.set()
     app.refresh_status()
 
 
 def _create_client(app, request):
     if request.body.get("kind") == store.KIND_HA and not supervisor.lan_port(haapi.PORT):
         raise ApiError(400, "Für ein weiteres Home Assistant erst den Port festlegen (Client hinzufügen → Home Assistant).")
+    if request.body.get("kind") == store.KIND_SYNC and not supervisor.lan_port(syncthing.CONTAINER_PORT):
+        raise ApiError(400, "Für Syncthing-Geräte erst den Port festlegen (Client hinzufügen → Syncthing).")
     client = app.store.upsert(request.body)
     token = None
     if store.is_ha(client):
         token = app.store.new_ha_token(client["name"])
         client = app.store.get(client["name"])
         util.log.info(f"Home-Assistant-Client '{client['name']}' angelegt.")
+    elif store.is_sync(client):
+        util.log.info(f"Syncthing-Client '{client['name']}' angelegt.")
     else:
         util.log.info(f"Client '{client['name']}' angelegt ({store.fingerprint(client['public_key'])}).")
     _after_client_change(app)
@@ -397,7 +448,7 @@ def _update_client(app, request):
     client = app.store.upsert({**request.body, "name": name}, original_name=name)
     _after_client_change(app)
     util.log.info(f"Client '{client['name']}' geändert.")
-    if not store.is_ha(client) and before.get("public_key") != client["public_key"]:
+    if store.is_ssh(client) and before.get("public_key") != client["public_key"]:
         _log_key_replaced(name, store.fingerprint(before["public_key"]), client)
     return _client_view(app, client)
 
@@ -441,11 +492,36 @@ def _log_key_replaced(name, old_fingerprint, client):
 
 def _delete_client(app, request):
     name = request.params[0]
-    _existing_client(app, name)
+    client = _existing_client(app, name)
     app.store.delete(name)
     _after_client_change(app)
     util.log.info(f"Zugang für Client '{name}' entfernt (seine Archive bleiben im Repo).")
+    if store.is_sync(client) and util.is_mounted() and syncthing.remove_inbox(name):
+        util.log.info(f"[{name}] Syncthing-Eingang gelöscht.")
     return {"ok": True}
+
+
+def _pair_device(app, request):
+    name = request.params[0]
+    raw = request.body.get("device_id") or ""
+    try:
+        device_id = syncthing.normalized_device_id(raw) if raw else ""
+    except ValueError as e:
+        raise ApiError(400, str(e)) from e
+    client = app.store.pair_device(name, device_id)
+    _after_client_change(app)
+    util.log.info(f"[{name}] Syncthing-Gerät {'zugeordnet: ' + device_id if device_id else 'entfernt'}.")
+    return _client_view(app, client)
+
+
+def _sync_qr(app, request):
+    server_id = app.inbox.syncthing.device_id()
+    if not server_id:
+        raise ApiError(503, "Syncthing läuft noch nicht.")
+    try:
+        return RawResponse(app.inbox.syncthing.qr_png(server_id), "image/png")
+    except syncthing.SyncthingError as e:
+        raise ApiError(502, str(e)) from e
 
 
 def _run(app, request):
@@ -480,6 +556,8 @@ ROUTES = (
     ("POST", ("identity",), _resolve_identity),
     ("POST", ("refresh",), _refresh),
     ("POST", ("ha-port",), _set_lan_port),
+    ("POST", ("sync-port",), _set_sync_port),
+    ("GET", ("sync", "qr"), _sync_qr),
     ("GET", ("disks",), _disks),
     ("GET", ("settings",), _settings),
     ("POST", ("settings",), _save_settings),
@@ -491,6 +569,7 @@ ROUTES = (
     ("POST", ("clients", ANY, "key"), _replace_client_key),
     ("POST", ("clients", ANY, "backup-key"), _set_backup_key),
     ("DELETE", ("clients", ANY, "backup-key"), _remove_backup_keys),
+    ("POST", ("clients", ANY, "device"), _pair_device),
     ("POST", ("run",), _run),
     ("POST", ("format",), _start_format),
 )

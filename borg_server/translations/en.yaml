@@ -11,3 +11,4 @@ configuration:
 network:
   22/tcp: SSH for borg serve
   8775/tcp: Backup location for a Home Assistant on another host (enable "HA on the LAN" in the app)
+  22000/tcp: Syncthing for phones and other devices that send their files to the inbox (set the port in the app)

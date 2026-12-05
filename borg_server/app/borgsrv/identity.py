@@ -2,7 +2,8 @@
 """Identität der App auf der Platte spiegeln, damit die Platte selbsttragend ist.
 
 Zur Identität gehören die SSH-Host-Keys, die Clients, die Einstellungen, das
-Token des HA-Speicherorts und die HA-Backup-Schlüssel. Sie liegen in /data und
+Token des HA-Speicherorts, die HA-Backup-Schlüssel sowie Schlüssel und
+Zertifikat von Syncthing (die Geräte-ID). Sie liegen in /data und
 zusätzlich auf der Platte unter ``.borgsrv/identity``. Steckt die Platte an einem
 anderen Host (neue Installation der App), übernimmt die App beim Start alles von
 der Platte: die Clients behalten Host-Key, Zugang und Einstellungen, nur die
@@ -36,9 +37,11 @@ FILES = (
     "settings.json",
     "ha_agent_token",
     "ha_backup_keys.json",
+    "syncthing/cert.pem",
+    "syncthing/key.pem",
 )
 SECRET = ("ssh/ssh_host_ed25519_key", "ssh/ssh_host_rsa_key", "ha_agent_token", "settings.json",
-          "ha_backup_keys.json")
+          "ha_backup_keys.json", "syncthing/key.pem")
 FRESH_MARKERS = ("clients.json", "settings.json")
 META = "meta.json"
 MISSING_FILE_MARK = b"-"
@@ -99,7 +102,7 @@ def _summary_for_ui(base):
 
 
 def _copy_identity_files(src_base, dst_base):
-    os.makedirs(os.path.join(dst_base, "ssh"), mode=0o700, exist_ok=True)
+    os.makedirs(dst_base, mode=0o700, exist_ok=True)
     os.chmod(dst_base, 0o700)
     for rel in FILES:
         src, dst = os.path.join(src_base, rel), os.path.join(dst_base, rel)
@@ -107,6 +110,7 @@ def _copy_identity_files(src_base, dst_base):
             if os.path.exists(dst):
                 os.unlink(dst)
             continue
+        os.makedirs(os.path.dirname(dst), mode=0o700, exist_ok=True)
         tmp = dst + ".tmp"
         shutil.copyfile(src, tmp)
         os.chmod(tmp, 0o600 if rel in SECRET else 0o644)
