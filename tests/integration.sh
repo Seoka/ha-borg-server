@@ -588,6 +588,7 @@ sync_pending() { api GET state | jq -r '.sync.pending[].device_id'; }
 handy_archives() { api GET archives | jq -r '.archives[].name | select(startswith("handy-"))'; }
 
 phone_backs_up_via_syncthing() {
+    chmod 700 "$work/data"
     start_srv "$(jq -n --arg d "$loop" '{disk: $d, hdd_idle_minutes: 0, maintenance_time: "05:00"}')" \
         --network "$net" --privileged -v /dev:/dev -e LAN_PORT_22000=22000 \
         -e INBOX_QUIET_SECONDS=0 -e INBOX_MIN_INTERVAL_SECONDS=0 -e INBOX_TICK_SECONDS=2

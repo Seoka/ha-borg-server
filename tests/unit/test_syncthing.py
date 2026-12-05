@@ -194,11 +194,13 @@ def worker(borg_repo, monkeypatch):
 
 
 def test_phone_pairs_shares_a_folder_and_the_inbox_becomes_an_archive(worker, tmp_path):
+    os.chmod(util.DATA_DIR, 0o700)
     worker.tick()
     assert not worker.syncthing.running, "ohne Syncthing-Client läuft kein Syncthing"
     worker.store.upsert({"name": "handy", "kind": "sync"})
     worker.tick()
     assert worker.syncthing.running and worker.syncthing.device_id()
+    assert os.stat(util.DATA_DIR).st_mode & 0o777 == 0o710, "borg kommt nur hindurch, liest /data nicht"
     options = worker.syncthing.api("GET", "rest/config/options")
     assert not options["globalAnnounceEnabled"] and not options["relaysEnabled"] and not options["natEnabled"]
     assert options["urAccepted"] == -1 and options["listenAddresses"] == ["tcp://0.0.0.0:22000"]

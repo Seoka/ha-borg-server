@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -116,6 +117,11 @@ def folder_dir_name(label, folder_id, taken):
     return name
 
 
+def _let_borg_pass_through(path):
+    util.run(["chgrp", util.BORG_USER, path])
+    os.chmod(path, os.stat(path).st_mode | stat.S_IXGRP)
+
+
 def _networks(client):
     parts = (client.get("allowed_from") or "").split(",")
     return [str(ipaddress.ip_network(p.strip(), strict=False)) for p in parts if p.strip()]
@@ -172,6 +178,7 @@ class Syncthing:
         for path in (CONFIG_DIR, data_dir(), inbox_root()):
             util.run(["chown", "-R", f"{util.BORG_USER}:{util.BORG_USER}", path])
         os.chmod(CONFIG_DIR, 0o700)
+        _let_borg_pass_through(util.DATA_DIR)
 
     def _command(self):
         return ["su-exec", util.BORG_USER, BINARY, "serve", f"--config={CONFIG_DIR}", f"--data={data_dir()}",
