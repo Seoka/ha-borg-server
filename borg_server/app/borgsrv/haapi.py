@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """HTTP-API des HA-Backup-Speicherorts (Port 8775) für die Integration ``custom_components/borg_server``.
 
-Erreichbar nur im internen Netz von Home Assistant (oder mit Freigabe „HA im LAN“).
+Erreichbar im internen Netz von Home Assistant; aus dem LAN nur, solange es HA-Clients auf anderen Geräten gibt.
 Das Token bestimmt den HA-Client: das Token der Supervisor-Erkennung gehört zu
 ``homeassistant``, jeder weitere HA-Client hat ein eigenes Token.
 """
@@ -24,23 +24,22 @@ INTERNAL_NET = ipaddress.ip_network("172.30.32.0/23")
 CHUNK = 1024 * 1024
 MAX_META = 256 * 1024
 
-_lan = {"allowed": lambda: (False, [])}
-_clients = {"for_token": lambda token: None}
+_lan = {"allowed": lambda: False}
+_clients = {"for_token": lambda token: None, "remember": lambda name, address: False}
 
 
-def configure(lan_fn, client_for_token=None):
-    """Rückrufe: Freigabe „HA im LAN“ (eingeschaltet, erlaubte Netze) und HA-Client zu einem Token (oder None)."""
+def configure(lan_fn, client_for_token=None, remember_address=None):
+    """Rückrufe: LAN offen?, HA-Client zu einem Token (oder None), erkannte Adresse eines Clients festhalten."""
     _lan["allowed"] = lan_fn
     _clients["for_token"] = client_for_token or (lambda token: None)
+    _clients["remember"] = remember_address or (lambda name, address: False)
 
 
 def address_allowed(addr):
-    """Internes Netz von Home Assistant immer; sonst nur mit Freigabe „HA im LAN“ (optional nur aus Netzen)."""
-    ip = ipaddress.ip_address(addr)
-    if ip in INTERNAL_NET:
+    """Internes Netz von Home Assistant immer; aus dem LAN nur, solange es HA-Clients auf anderen Geräten gibt."""
+    if ipaddress.ip_address(addr) in INTERNAL_NET:
         return True
-    enabled, nets = _lan["allowed"]()
-    return bool(enabled) and (not nets or any(ip in n for n in nets))
+    return bool(_lan["allowed"]())
 
 
 def _in_networks(addr, allowed_from):
@@ -92,17 +91,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def _auth(self):
         if not util.TEST_MODE:
-            self._check_address(address_allowed, "Nur im internen Netz von Home Assistant (oder mit Freigabe „HA im LAN“).")
+            self._check_address(address_allowed, "Nur im internen Netz von Home Assistant oder für eingerichtete HA-Clients.")
         got = self.headers.get("Authorization", "")
         if hmac.compare_digest(got.encode(), f"Bearer {token()}".encode()):
             return haagent.CLIENT
         client = _clients["for_token"](got.removeprefix("Bearer ")) if got.startswith("Bearer ") else None
         if not client:
             raise haagent.AgentError(401, "Token fehlt oder ist falsch.")
-        if client.get("allowed_from") and not util.TEST_MODE:
+        if not util.TEST_MODE:
+            self._check_client_address(client)
+        return client["name"]
+
+    def _check_client_address(self, client):
+        if client.get("allowed_mode") == "detected" and not client.get("allowed_from"):
+            if _clients["remember"](client["name"], self.client_address[0]):
+                util.log.info(f"[{client['name']}] Adresse erkannt und festgehalten: {self.client_address[0]}")
+            return
+        if client.get("allowed_from"):
             self._check_address(lambda addr: _in_networks(addr, client["allowed_from"]),
                                 f"Client „{client['name']}“ ist nur von seinen erlaubten Adressen erreichbar.")
-        return client["name"]
 
     def _check_address(self, allowed, message):
         try:

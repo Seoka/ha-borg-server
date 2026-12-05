@@ -455,14 +455,13 @@ PY
 
     [[ "$(hc -o /dev/null -w '%{http_code}' -X DELETE "$H/backups/abc123")" == "200" ]] || fail "HA-Backup löschen"
     [[ "$(hc "$H/backups" | jq -r '[.backups[].backup_id] | join(",")')" == "def456" ]] || fail "nach dem Löschen"
-    for _ in $(seq 1 30); do [[ "$(arch)" != *homeassistant-2026-11-29* ]] && break; sleep 1; done
-    [[ "$(arch)" != *homeassistant-2026-11-29* ]] || fail "HA-Archiv nicht gelöscht"
+    [[ "$(arch)" == *homeassistant-2026-11-29* ]] || fail "Löschen in HA hat das Archiv entfernt (darf nur ausblenden)"
     target="homeassistant-2026-11-30-03-00-00"
     download_target_as ha
     [[ "$(tar tf "$work/dl.ha")" == *homeassistant.tar.gz* ]] || fail "Download als HA-Backup"
     api POST refresh '{}' >/dev/null
-    [[ "$(api GET state | jq -r .ha_backups.backups)" == "1" ]] || fail "Übersicht zählt HA-Backups falsch"
-    pass "HA-Speicherort: Löschen, Download als HA-Backup über die Oberfläche, Übersicht"
+    [[ "$(api GET state | jq -r .ha_backups.backups)" == "2" ]] || fail "Übersicht zählt HA-Backups im Repo falsch"
+    pass "HA-Speicherort: Löschen blendet nur aus, Download als HA-Backup über die Oberfläche, Übersicht"
     upload_ha_backup jkl012 /tmp/ha2.tar 2026-12-01T05:00:00.000000+01:00 --limit-rate 2M >/dev/null &
     upid=$!
     rx=""
@@ -613,45 +612,52 @@ ui_access_protection() {
 }
 ui_access_protection
 
-ha_location_from_lan() {
+restart_srv() {
     docker rm -f "$srv" >/dev/null
-    jq '.ha_lan = true | .ha_lan_from = ""' "$work/data/settings.json" >"$work/s.json" && mv "$work/s.json" "$work/data/settings.json"
     docker run -d --name "$srv" --network "$net" -v "$work/data:/data" "$TAG" >/dev/null
     sleep 3
-    out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer falsch" "http://$srv:8775/api/ha/info")"
-    [[ "$out" == "401" ]] || fail "HA im LAN: falsches Token nicht abgelehnt ($out)"
-    out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $tok" "http://$srv:8775/api/ha/info")"
-    [[ "$out" == "200" ]] || fail "HA im LAN: nicht erreichbar ($out)"
-    jq '.ha_lan_from = "10.255.255.0/24"' "$work/data/settings.json" >"$work/s.json" && mv "$work/s.json" "$work/data/settings.json"
-    out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $tok" "http://$srv:8775/api/ha/info")"
-    [[ "$out" == "403" ]] || fail "HA im LAN: Adressfilter greift nicht ($out)"
-    pass "HA-Speicherort im LAN: nur mit Freigabe, Token und passender Adresse"
 }
-ha_location_from_lan
 
-second_home_assistant_is_its_own_client() {
-    docker rm -f "$srv" >/dev/null
-    local pi_tok="zweites-home-assistant-token-fuer-den-test" pi_hash info
+pi_tok="zweites-home-assistant-token-fuer-den-test"
+pi_code() {
+    docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer ${1:-$pi_tok}" "http://$srv:8775/api/ha/info"
+}
+
+set_pi() {
+    jq "(.[] | select(.name == \"pi\")) |= (. + $1)" "$work/data/clients.json" >"$work/c.json" && mv "$work/c.json" "$work/data/clients.json"
+}
+
+second_home_assistant_opens_lan_with_its_own_token() {
+    local pi_hash info
     pi_hash="$(printf '%s' "$pi_tok" | sha256sum | cut -d' ' -f1)"
-    jq '.ha_lan_from = ""' "$work/data/settings.json" >"$work/s.json" && mv "$work/s.json" "$work/data/settings.json"
-    jq --arg h "$pi_hash" '. + [{name:"pi", kind:"ha", retention:"alle", keep:{}, keep_within:"", overdue_hours:26,
-        allowed_from:"", token_hash:$h}]' "$work/data/clients.json" >"$work/c.json" && mv "$work/c.json" "$work/data/clients.json"
-    docker run -d --name "$srv" --network "$net" -v "$work/data:/data" "$TAG" >/dev/null
-    sleep 3
+    jq --arg h "$pi_hash" '. + [{name:"pi", title:"Pi im Garten", kind:"ha", retention:"standard", keep:{daily:7},
+        keep_within:"", overdue_hours:26, allowed_mode:"any", allowed_from:"", token_hash:$h}]' \
+        "$work/data/clients.json" >"$work/c.json" && mv "$work/c.json" "$work/data/clients.json"
+    restart_srv
+    [[ "$(pi_code falsch)" == "401" ]] || fail "HA im LAN: falsches Token nicht abgelehnt"
     info="$(docker exec "$cli" curl -s -H "Authorization: Bearer $pi_tok" "http://$srv:8775/api/ha/info")"
     [[ "$(jq -r .client <<<"$info")" == "pi" ]] || fail "zweites HA nicht als eigener Client erkannt: $info"
-    info="$(docker exec "$cli" curl -s -H "Authorization: Bearer $tok" "http://$srv:8775/api/ha/info")"
-    [[ "$(jq -r .client <<<"$info")" == "homeassistant" ]] || fail "eigenes HA nicht mehr homeassistant: $info"
     grep -q "$pi_tok" "$work/data/clients.json" && fail "Token im Klartext gespeichert"
-    docker rm -f "$srv" >/dev/null
-    jq '(.[] | select(.name == "pi") | .allowed_from) = "10.255.255.0/24"' "$work/data/clients.json" >"$work/c.json" \
-        && mv "$work/c.json" "$work/data/clients.json"
-    docker run -d --name "$srv" --network "$net" -v "$work/data:/data" "$TAG" >/dev/null
-    sleep 3
-    out="$(docker exec "$cli" curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $pi_tok" "http://$srv:8775/api/ha/info")"
-    [[ "$out" == "403" ]] || fail "erlaubte Adressen des HA-Clients greifen nicht ($out)"
-    pass "Weiteres Home Assistant: eigener Client mit eigenem Token und eigenen erlaubten Adressen"
+    pass "Weiteres Home Assistant öffnet das LAN: eigener Client mit eigenem Token"
 }
-second_home_assistant_is_its_own_client
+second_home_assistant_opens_lan_with_its_own_token
+
+ha_client_address_modes() {
+    set_pi '{allowed_mode:"range", allowed_from:"10.255.255.0/24"}'
+    restart_srv
+    [[ "$(pi_code)" == "403" ]] || fail "Adressbereich des HA-Clients greift nicht"
+    set_pi '{allowed_mode:"detected", allowed_from:""}'
+    restart_srv
+    [[ "$(pi_code)" == "200" ]] || fail "erkannt: erster Kontakt abgelehnt"
+    local seen
+    seen="$(jq -r '.[] | select(.name == "pi") | .allowed_from' "$work/data/clients.json")"
+    [[ "$seen" =~ ^[0-9.]+$ ]] || fail "erkannte Adresse nicht festgehalten ($seen)"
+    [[ "$(pi_code)" == "200" ]] || fail "erkannt: zweiter Kontakt abgelehnt"
+    set_pi '{allowed_from:"10.255.255.1"}'
+    restart_srv
+    [[ "$(pi_code)" == "403" ]] || fail "erkannt: andere Adresse nicht abgelehnt"
+    pass "HA-Client: Adressbereich und erkannte Adresse greifen"
+}
+ha_client_address_modes
 
 echo "Alle Tests bestanden."

@@ -143,7 +143,7 @@ async def after_restore(s):
             die("nach dem Löschen noch da")
         if info.get("agent_errors"):
             die(f"Fehler der Speicherorte: {info['agent_errors']}")
-        ok("Löschen über HA entfernt das Archiv")
+        ok("Löschen über HA blendet das Backup dort aus")
 
 
 async def after_restart(s):

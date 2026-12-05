@@ -10,9 +10,11 @@ Die Integration custom_components/borg_server spricht diese API an. Ablauf:
    ``borg import-tar`` gespeichert (dedupliziert), Name nach Schema mit dem
    Namen des HA-Clients (das eigene HA heißt ``homeassistant``, weitere HAs
    haben eigene Clients mit eigenem Token). Metadaten und Aufbau stehen im
-   Archiv-Kommentar. Jedes HA sieht und löscht nur seine eigenen Backups.
+   Archiv-Kommentar. Jedes HA sieht nur seine eigenen Backups.
 3. Zum Herunterladen/Wiederherstellen baut die App das Backup wieder
    zusammen (gleiche Dateinamen, innere Archive neu gepackt).
+4. Löschen aus Home Assistant blendet ein Backup dort nur aus; gelöscht wird
+   ausschließlich nach der Aufbewahrung, die in der App am HA-Client steht.
 
 Verschlüsselte HA-Backups (in HA ist die Verschlüsselung für den Speicherort an)
 entschlüsselt die App mit dem beim HA-Client hinterlegten Schlüssel (``hakeys``),
@@ -32,7 +34,7 @@ import tarfile
 import threading
 import time
 
-from . import buffer, hacrypt, hatar, naming, repo, transfer, util
+from . import buffer, hacrypt, hatar, inflow, naming, repo, transfer, util
 
 CLIENT = "homeassistant"
 COMPRESSION = "auto,zstd,10"
@@ -186,6 +188,23 @@ def _mark_for_deletion(archive_name):
     _set_deletions(_deletions() + [archive_name])
 
 
+def _hidden_file():
+    return os.path.join(repo.workdir(), "ha-hidden.json")
+
+
+def _hidden():
+    return {tuple(k) for k in util.read_json(_hidden_file(), [])}
+
+
+def _hide(client, backup_id):
+    util.write_json(_hidden_file(), sorted(_hidden() | {(client, backup_id)}))
+
+
+def _unhide(client, backup_id):
+    if (client, backup_id) in _hidden():
+        util.write_json(_hidden_file(), sorted(_hidden() - {(client, backup_id)}))
+
+
 def _remove_legacy_spool_files(backup_id):
     removed = False
     for ext in ("tar", "json"):
@@ -216,11 +235,12 @@ def _archived(client=CLIENT):
 
 
 def list_backups(client=CLIENT):
-    """Backups eines HA-Clients (im Repo und noch gepuffert), älteste zuerst."""
+    """Backups eines HA-Clients (im Repo und noch gepuffert), älteste zuerst; in HA gelöschte fehlen."""
     _need_disk()
     items = {bid: info["meta"] for bid, (_, info) in _archived(client).items()}
     items.update(_spooled(client))
-    return sorted(items.values(), key=lambda m: m.get("date") or "")
+    hidden = {bid for owner, bid in _hidden() if owner == client}
+    return sorted((m for bid, m in items.items() if bid not in hidden), key=lambda m: m.get("date") or "")
 
 
 def get_backup(backup_id, client=CLIENT):
@@ -233,23 +253,15 @@ def get_backup(backup_id, client=CLIENT):
 
 
 def delete_backup(backup_id, client=CLIENT):
-    """Backup dieses HA-Clients löschen (gepuffert sofort, im Repo vorgemerkt)."""
+    """Backup in Home Assistant ausblenden; im Repo bleibt es, bis die Aufbewahrung der App es löscht."""
     check_id(backup_id)
     _need_disk()
     with _state_lock:
-        found = client == CLIENT and _remove_legacy_spool_files(backup_id)
-        blob = _blobs(client).get(backup_id)
-        if blob:
-            transfer.get().remove_unit(blob["uid"])
-            found = True
-        archived = _archived(client).get(backup_id)
-        if archived:
-            _mark_for_deletion(archived[0])
-            found = True
-    if not found:
-        raise AgentError(404, "Backup nicht gefunden.")
-    util.log.info(f"[{client}] HA-Backup {backup_id} gelöscht (im Repo zum Löschen vorgemerkt).")
-    _wake.set()
+        if not any(m.get("backup_id") == backup_id for m in list_backups(client)):
+            raise AgentError(404, "Backup nicht gefunden.")
+        _hide(client, backup_id)
+    util.log.info(f"[{client}] HA-Backup {backup_id} in Home Assistant gelöscht: ausgeblendet, "
+                  "im Repo bleibt es bis zur Aufbewahrung der App.")
 
 
 def upload(backup_id, meta, read, length, client=CLIENT):
@@ -268,6 +280,7 @@ def upload(backup_id, meta, read, length, client=CLIENT):
     received = _receive_into(writer, key, read, length)
     with _state_lock:
         _replace_earlier_version(buf, key, uid, writer, meta)
+        _unhide(client, backup_id)
     buf.close()
     _uploads.pop(key, None)
     util.log.info(f"[{client}] HA-Backup {backup_id} angenommen ({received / 2**20:.0f} MiB, im Puffer), Übernahme ins Repo folgt.")
@@ -460,6 +473,7 @@ def _import_queued(backup_id, client=CLIENT):
     finally:
         _busy["importing"] = None
     repo.invalidate()
+    inflow.record(source.size)
     with _state_lock:
         _settle_after_import(backup_id, client, source, name)
     util.log.info(f"[{client}] HA-Backup {backup_id} entpackt im Repo gesichert: {name}")

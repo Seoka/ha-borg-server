@@ -41,6 +41,25 @@ def ssh_port():
     return net.get("22/tcp") or int(os.environ.get("SSH_PORT", "2222"))
 
 
+def lan_port(container_port):
+    """Host-Port, auf den ein Container-Port gelegt ist (None = nicht freigegeben); im Test per Umgebung."""
+    port = (self_info().get("network") or {}).get(f"{container_port}/tcp")
+    from_env = os.environ.get(f"LAN_PORT_{container_port}")
+    return port or (int(from_env) if from_env else None)
+
+
+def set_lan_port(container_port, host_port):
+    """Host-Port eines Container-Ports in der App-Konfiguration setzen (wirkt nach einem Neustart der App)."""
+    network = dict(self_info().get("network") or {})
+    network[f"{container_port}/tcp"] = host_port
+    return api("/addons/self/options", method="POST", body={"network": network}) is not None
+
+
+def restart_self():
+    """App über den Supervisor neu starten."""
+    return api("/addons/self/restart", method="POST", timeout=30) is not None
+
+
 def host_addresses():
     """IPv4-Adressen des HA-Hosts (für den Kopierblock der Clients)."""
     info = api("/network/info") or {}

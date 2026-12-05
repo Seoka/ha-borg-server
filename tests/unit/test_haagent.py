@@ -154,8 +154,12 @@ def test_full_cycle(agent):
     assert len(repo.archives(force=True)) == 1
     assert call(port, "DELETE", "/api/ha/backups/abc123") == (200, {"ok": True})
     assert call(port, "GET", "/api/ha/backups")[1] == {"backups": []}
+    assert call(port, "DELETE", "/api/ha/backups/abc123")[0] == 404, "schon ausgeblendet"
     haagent._process_queue({})
-    assert repo.archives(force=True) == []
+    assert len(repo.archives(force=True)) == 1, "HA darf nicht löschen, nur ausblenden"
+    assert upload(port, "abc123", blob)[0] == 200
+    assert [b["backup_id"] for b in call(port, "GET", "/api/ha/backups")[1]["backups"]] == ["abc123"], \
+        "erneut hochgeladen ist es wieder sichtbar"
     assert changes
 
 
@@ -202,7 +206,7 @@ def test_errors(agent, monkeypatch):
     assert call(port, "GET", "/api/ha/backups")[0] == 500
     monkeypatch.setattr(util, "TEST_MODE", False)
     assert call(port, "GET", "/api/ha/info")[0] == 403, "127.0.0.1 ist nicht das HA-Netz"
-    monkeypatch.setitem(haapi._lan, "allowed", lambda: (True, []))
+    monkeypatch.setitem(haapi._lan, "allowed", lambda: True)
     assert call(port, "GET", "/api/ha/info")[0] != 403
 
 
@@ -246,11 +250,7 @@ def test_legacy_spool_and_failures(agent, monkeypatch):
     assert not os.path.exists(haagent._spool("old1", "tar"))
     assert len(repo.archives(force=True)) == 1
     haagent.delete_backup("old1")
-    with open(haagent._spool("x", "tar"), "wb") as f:
-        f.write(b"x")
-    open(haagent._spool("x", "json"), "w").write("{}")
-    haagent.delete_backup("x")
-    assert not os.path.exists(haagent._spool("x", "tar"))
+    assert haagent.list_backups() == [] and len(repo.archives(force=True)) == 1
 
 
 def test_import_failure_cleans_up(agent, monkeypatch):
@@ -301,13 +301,27 @@ def test_status_and_announce(agent, monkeypatch):
 
 
 def test_address_allowed(monkeypatch):
-    import ipaddress
-    monkeypatch.setitem(haapi._lan, "allowed", lambda: (False, []))
+    monkeypatch.setitem(haapi._lan, "allowed", lambda: False)
     assert haapi.address_allowed("172.30.32.1") and not haapi.address_allowed("192.168.178.97")
-    monkeypatch.setitem(haapi._lan, "allowed", lambda: (True, [ipaddress.ip_network("192.168.178.0/24")]))
-    assert haapi.address_allowed("192.168.178.97") and not haapi.address_allowed("10.0.0.1")
-    haapi.configure(lambda: (False, []))
-    assert haapi._lan["allowed"]()[0] is False
+    monkeypatch.setitem(haapi._lan, "allowed", lambda: True)
+    assert haapi.address_allowed("192.168.178.97")
+    haapi.configure(lambda: False)
+    assert haapi._lan["allowed"]() is False and haapi._clients["remember"]("pi", "10.0.0.1") is False
+
+
+def test_client_address_modes(agent, monkeypatch):
+    port, _ = agent
+    remembered = []
+    monkeypatch.setattr(util, "TEST_MODE", False)
+    monkeypatch.setitem(haapi._lan, "allowed", lambda: True)
+    monkeypatch.setitem(haapi._clients, "remember", lambda name, addr: remembered.append((name, addr)) or True)
+    pi = {"name": "pi", "allowed_mode": "detected"}
+    monkeypatch.setitem(haapi._clients, "for_token", lambda t: pi if t == "pi-token" else None)
+    assert as_pi(port, "GET", "/api/ha/info")[0] == 200 and remembered == [("pi", "127.0.0.1")]
+    pi["allowed_from"] = "10.0.0.1"
+    assert as_pi(port, "GET", "/api/ha/info")[0] == 403, "erkannte Adresse gilt danach fest"
+    pi.update(allowed_mode="range", allowed_from="127.0.0.0/8")
+    assert as_pi(port, "GET", "/api/ha/info")[0] == 200 and len(remembered) == 1
 
 
 def upload_as(port, token, bid, blob):
@@ -330,7 +344,7 @@ def as_pi(port, method, path):
     return call(port, method, path, headers={"Authorization": "Bearer pi-token"}, token=False)
 
 
-def test_each_ha_client_sees_and_deletes_only_its_own_backups(second_ha):
+def test_each_ha_client_sees_and_hides_only_its_own_backups(second_ha):
     port = second_ha
     own_blob, _ = make_ha_backup("haus1")
     pi_blob, _ = make_ha_backup("pi1")
@@ -357,10 +371,11 @@ def test_each_ha_client_sees_and_deletes_only_its_own_backups(second_ha):
     assert haagent.is_ha_client("pi") and not haagent.is_ha_client("seoka")
 
     assert as_pi(port, "DELETE", "/api/ha/backups/pi1")[0] == 200
+    assert as_pi(port, "GET", "/api/ha/backups")[1] == {"backups": []}
+    assert [b["backup_id"] for b in call(port, "GET", "/api/ha/backups")[1]["backups"]] == ["haus1"]
     haagent._process_queue({})
     repo.invalidate()
-    assert {a["client"] for a in haagent._archives()} == {"homeassistant"}
-    assert haagent.status()["per_client"]["pi"]["backups"] == 0
+    assert {a["client"] for a in haagent._archives()} == {"homeassistant", "pi"}, "bleibt bis zur Aufbewahrung"
 
 
 def test_ha_client_address_rule():
