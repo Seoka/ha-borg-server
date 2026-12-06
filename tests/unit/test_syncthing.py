@@ -35,6 +35,8 @@ def test_folder_dir_names_are_readable_and_unique():
     assert syncthing.folder_dir_name("../WhatsApp/Media", "x", set()) == "_WhatsApp_Media"
     assert syncthing.folder_dir_name("", "sm-s918b_photos", set()) == "sm-s918b_photos"
     assert syncthing.folder_dir_name("...", "id/with/slash", set()) == "id_with_slash"
+    assert syncthing.folder_dir_name("Borg: Handy", "x", set()) == "Borg_Handy"
+    assert syncthing.folder_dir_name("Fotos Übersicht", "x", set()) == "Fotos Übersicht"
 
 
 def test_wanted_device_maps_allowed_addresses():
