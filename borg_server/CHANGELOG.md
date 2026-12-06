@@ -1,5 +1,19 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Alte App-Optionen werden übernommen und entfernt**: Aus Versionen vor
+  0.4.4 standen in der gespeicherten Konfiguration noch `clients`,
+  `filesystem`, `label`, `format_erase`, `format_confirm` (und ggf.
+  `mount_options`). Home Assistant meldete sie alle 15 Minuten als
+  unbekannt. Beim Start übernimmt die App alte Clients als SSH-Clients
+  (Name, Schlüssel, „Erlaubt von“, Aufbewahrung), sofern Name und Schlüssel
+  noch frei sind, und entfernt danach die alten Einträge. Die
+  Formatier-Optionen haben kein Gegenstück mehr: Dateisystem und Label
+  trägt die Platte selbst, der Dialog „Formatieren“ fragt sie jedes Mal ab.
+  Lässt sich ein alter Client nicht übernehmen, bleibt `clients` stehen und
+  das Log nennt den Grund.
+
 ## 0.5.10
 
 - **Handys und Windows-Rechner über Syncthing**: Neue Client-Art

@@ -585,3 +585,23 @@ def test_removing_a_sync_client_removes_its_inbox(app, monkeypatch):
     os.makedirs(os.path.join(inbox_dir, "Kamera"))
     assert api(app, "DELETE", "/api/clients/handy")[0] == 200
     assert not os.path.exists(inbox_dir)
+
+
+def test_legacy_options_are_migrated_at_start_and_logged(app, ssh_key, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="borg")
+    stored = {"maintenance_time": "04:30", "label": "borgbackup", "format_erase": False,
+              "clients": [{"name": "alt", "public_key": ssh_key, "prune": False},
+                          {"name": "kaputt", "public_key": "x", "prune": False}]}
+    monkeypatch.setattr(main.legacyoptions.supervisor, "stored_options", lambda: stored)
+    monkeypatch.setattr(main.legacyoptions.supervisor, "replace_options", lambda options: False)
+    app._migrate_legacy_options()
+    assert app.store.get("alt")["retention"] == "alle"
+    assert "Clients aus der alten App-Konfiguration übernommen: alt." in caplog.text
+    assert "Client „kaputt“ aus der alten App-Konfiguration nicht übernommen" in caplog.text
+    assert "Alte App-Optionen ließen sich nicht entfernen: label, format_erase." in caplog.text
+    caplog.clear()
+    stored["clients"] = [{"name": "alt", "public_key": ssh_key}]
+    monkeypatch.setattr(main.legacyoptions.supervisor, "replace_options", lambda options: True)
+    app._migrate_legacy_options()
+    assert "Clients aus der alten App-Konfiguration gibt es schon: alt." in caplog.text
+    assert "Alte App-Optionen entfernt: clients, label, format_erase." in caplog.text
