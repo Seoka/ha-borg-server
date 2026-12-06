@@ -2,7 +2,9 @@
 
 Macht eine am Home-Assistant-Host angeschlossene Festplatte zum
 BorgBackup-Ziel. Andere Rechner (z. B. ein Server) sichern per SSH mit
-`borg` dorthin, Home Assistant selbst über die Integration „Borg Server“.
+`borg` dorthin, Home Assistant selbst über die Integration „Borg Server“,
+Handys und Windows-Rechner über Syncthing (siehe
+[Handys und Geräte mit Syncthing](#handys-und-geräte-mit-syncthing)).
 Alle Backups liegen in **einem gemeinsamen Repo** (`/borg` auf der Platte,
 unverschlüsselt) und werden über alle Clients hinweg dedupliziert.
 
@@ -111,6 +113,10 @@ wählen (mit kurzer Erklärung darunter) und „Hinzufügen“ drücken. Die
   Host und Port (siehe „Weitere Home-Assistant-Instanzen“). Gespeichert wird
   nur sein Hash; „Neues Token“ erzeugt ein neues, das alte gilt dann nicht
   mehr.
+- **Handy/Gerät (Syncthing)** (Android-Handy, Windows-Rechner, Mac ohne
+  borg): Name, Aufbewahrung, „Überfällig nach“ und erlaubte Adressen. Danach
+  zeigt die App die Geräte-ID dieses Servers als QR-Code, die Adresse und
+  eine Anleitung je Gerät (siehe „Handys und Geräte mit Syncthing“).
 
 Jeder Client hat eine **technische ID** (Kleinbuchstaben, Ziffern, `-`/`_`;
 eindeutig, steckt in jedem Archivnamen, im Repo-Zugang und in den
@@ -129,7 +135,7 @@ und Token stehen unter **Bearbeiten**.
 |---|---|
 | Aufbewahrung | **Standard** (7 Tage, 4 Wochen, 12 Monate), **Lang** (14 Tage, 8 Wochen, 24 Monate, 5 Jahre), **Alles behalten** oder **Eigene Regeln**. Die App räumt nur Archive dieses Clients auf, auch bei Home Assistants (siehe „Löschen in Home Assistant“). |
 | Überfällig nach | Nach so vielen Stunden ohne neues Archiv meldet die App „überfällig“ (0 = nie). Beim Client `homeassistant` steht es anfangs auf 0. |
-| Erlaubt von | **Überall**, **Feste Adresse** (eine IP), **Adressbereich** (IPs oder Netze, durch Komma getrennt; bei SSH auch Muster wie in `authorized_keys` `from=`) oder, nur bei Home Assistant, **Erkannt (erster Kontakt)**: Die App merkt sich die Adresse, von der sich das HA zum ersten Mal meldet, und lässt danach nur sie zu. „Neu erkennen“ im Bearbeiten vergisst sie wieder. |
+| Erlaubt von | **Überall**, **Feste Adresse** (eine IP), **Adressbereich** (IPs oder Netze, durch Komma getrennt; bei SSH auch Muster wie in `authorized_keys` `from=`) oder, nur bei Home Assistant, **Erkannt (erster Kontakt)**: Die App merkt sich die Adresse, von der sich das HA zum ersten Mal meldet, und lässt danach nur sie zu. „Neu erkennen“ im Bearbeiten vergisst sie wieder. Bei Syncthing-Geräten gilt es für die Verbindung des Geräts. |
 
 Wiederherstellen auf dem Client: `borg list` und `borg extract ::<archiv>`
 (nur eigene Archive), oder über „Backups“ herunterladen.
@@ -161,7 +167,8 @@ nur, ob und seit wann ein Schlüssel hinterlegt ist, nie den Schlüssel selbst.
 
 **Zugang entfernen** sperrt den Client aus. Seine Backups bleiben im Repo
 (und werden nicht mehr aufgeräumt), bei Home Assistant auch seine
-Backup-Schlüssel, damit die Backups wiederherstellbar bleiben.
+Backup-Schlüssel, damit die Backups wiederherstellbar bleiben. Bei einem
+Syncthing-Gerät löscht die App seinen Eingang (die Archive bleiben).
 
 ### Platte
 
@@ -381,6 +388,59 @@ Der Zugang läuft über HTTP ohne TLS (Backup-Inhalte nur verschlüsselt, wenn
 die Verschlüsselung an ist): nur im eigenen Netz oder über VPN. Bis 0.5.7 landeten alle Home Assistants gemeinsam im Client
 `homeassistant`; diese Backups bleiben dort.
 
+## Handys und Geräte mit Syncthing
+
+Auf Android-Handys und Windows-Rechnern läuft borg nicht bequem. Solche
+Geräte schicken ihre Ordner deshalb mit **Syncthing** in einen **Eingang**
+auf der Backup-Platte (`eingang/<client>/<ordner>`), und die App sichert den
+Eingang als Archiv ins gemeinsame Repo, dedupliziert mit allem anderen.
+
+So läuft es:
+
+- Syncthing läuft in der App nur, solange die Platte eingehängt ist und es
+  mindestens einen Syncthing-Client gibt. Es meldet sich **nicht im
+  Internet** an (keine Erkennung, keine Relays, kein NAT): Geräte verbinden
+  sich direkt über den Port im LAN oder über ein VPN.
+- Jeder Syncthing-Client ist **genau ein Gerät**. Fremde Geräte, die sich
+  melden, zeigt die App nur an; verbinden dürfen sie sich erst, wenn sie
+  einem Client zugeordnet sind.
+- Ordner, die ein gekoppeltes Gerät teilt, nimmt die App selbst an, als
+  **Nur empfangen**. Was auf dem Gerät gelöscht wird, verschwindet auch im
+  Eingang; in den Archiven bleibt es nach der Aufbewahrung.
+- **Archiv**: sobald nach einer Änderung alle Ordner abgeglichen sind und 5
+  Minuten Ruhe ist, höchstens einmal pro Stunde. Ohne Änderung einmal am
+  Tag, wenn das Gerät da war. „Überfällig“ heißt also: das Gerät war zu
+  lange nicht verbunden.
+- Der Eingang ist eine **zusätzliche Kopie** der Dateien auf der Platte
+  (die Archive selbst sind dedupliziert). Ein Handy mit 50 GB Fotos braucht
+  also gut 50 GB für den Eingang plus das, was die Archive neu belegen.
+
+Einrichten:
+
+1. Clients → Client hinzufügen → **Handy/Gerät (Syncthing)**. Ist noch kein
+   Port festgelegt, fragt die App zuerst danach (üblich 22000) und startet
+   neu.
+2. Name, Anzeigename, Aufbewahrung und „Erlaubt von“ wählen, speichern. Die
+   App zeigt die Geräte-ID dieses Servers als QR-Code, die Adresse
+   (`tcp://<host>:<port>`) und die Schritte je Gerät.
+3. Auf dem Gerät Syncthing installieren: **Android** „Syncthing-Fork“ (F-Droid
+   oder GitHub), **Windows** z. B. „SyncTrayzor“, **macOS** „Syncthing for
+   macOS“, **Linux** das Paket `syncthing`. Dort den Server als Gerät
+   hinzufügen (QR-Code scannen oder ID eintragen) und bei der Adresse statt
+   `dynamic` die Adresse aus der App eintragen.
+4. In der App unter **Einrichtung** das gemeldete Gerät **übernehmen** (Name
+   und ID mit dem Gerät vergleichen). Alternativ die Geräte-ID unter
+   **Bearbeiten** von Hand eintragen.
+5. Auf dem Gerät die Ordner (z. B. `DCIM/Camera`, Dokumente) mit dem Server
+   teilen, Ordnertyp **Nur senden**. Die Übersicht zeigt je Ordner Dateien,
+   Größe und was noch fehlt.
+
+Wiederherstellen: unter „Backups“ ein Archiv des Geräts herunterladen
+(zip, 7z oder tar.gz) und die Dateien zurück aufs Gerät kopieren.
+
+Neues Handy: unter **Bearbeiten** „Gerät lösen“ und das neue Gerät
+übernehmen. Name, Archive und Aufbewahrung bleiben.
+
 ## Puffer
 
 Auf der Platte reserviert die App einmalig eine Datei fester Größe am Stück
@@ -428,8 +488,10 @@ Client gibt es nicht mehr.
 Die Platte trägt alles, was die App braucht: Repo, Puffer, Belegung und
 seit 0.5.7 auch die **Identität** der App unter `.borgsrv/identity`
 (SSH-Host-Keys, Clients mit ihren Public-Keys und Einschränkungen,
-Einstellungen samt Namensschema, Token des HA-Speicherorts; Ordner nur für
-root lesbar). Die App gleicht sie bei jedem Start und jeder Änderung ab.
+Einstellungen samt Namensschema, Token des HA-Speicherorts, seit 0.5.10
+auch Schlüssel und Zertifikat von Syncthing, also die Geräte-ID; Ordner nur
+für root lesbar). Gekoppelte Syncthing-Geräte verbinden sich nach dem
+Umzug wieder, sobald bei ihnen die neue Adresse eingetragen ist. Die App gleicht sie bei jedem Start und jeder Änderung ab.
 
 1. Auf dem neuen Host Home Assistant OS installieren, dieses Repository
    unter den App-Repositories eintragen und **Borg Server** installieren
@@ -461,9 +523,10 @@ welche Identität gelten soll.
 
 ## Netzwerk
 
-Der SSH-Port (Standard 2222) gehört nicht ins Internet. Externe Clients
-verbinden sich über ein VPN (z. B. WireGuard der FritzBox) und werden über
-„Erlaubte Adressen“ auf ihre VPN-Adresse beschränkt.
+Der SSH-Port (Standard 2222) gehört nicht ins Internet, ebenso wenig der
+Port für Syncthing. Externe Clients verbinden sich über ein VPN (z. B.
+WireGuard der FritzBox) und werden über „Erlaubte Adressen“ auf ihre
+VPN-Adresse beschränkt.
 
 ## Grenzen
 

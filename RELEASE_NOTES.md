@@ -1,5 +1,48 @@
 # Release Notes
 
+## 0.5.10 – Handys und Windows-Rechner über Syncthing
+
+### Neu
+
+- **Handys und Windows-Rechner sichern, ohne borg auf dem Gerät.** Neue
+  Client-Art „Handy/Gerät (Syncthing)“. Das Gerät schickt seine Ordner mit
+  Syncthing in einen Eingang auf der Platte (Android: Syncthing-Fork aus
+  F-Droid, Windows: z. B. SyncTrayzor). Nach jedem vollständigen Abgleich
+  und 5 Minuten Ruhe (höchstens stündlich) sichert die App den Eingang als
+  Archiv ins gemeinsame Repo. Hat sich nichts geändert, war das Gerät aber
+  da, entsteht ein täglicher Stand. Name, Aufbewahrung und „Überfällig“
+  wie bei allen Clients.
+- **Koppeln per QR-Code.** Die Einrichtung zeigt QR-Code, Geräte-ID und
+  Adresse des Servers. Meldet sich das Gerät, übernimmt man es mit einem
+  Klick; geteilte Ordner nimmt die App selbst an (nur empfangen).
+- **Nur im eigenen Netz.** Syncthing läuft nur, solange es einen solchen
+  Client gibt, ohne Anmeldung im Internet (keine Erkennung, keine Relays,
+  kein NAT). Der Port (Standard 22000) ist anfangs aus und wird in der App
+  festgelegt.
+- Die Geräte-ID des Servers gehört zur Identität und wandert mit der Platte.
+
+### Behoben
+
+- **Erster Start verliert keine Schlüssel mehr.** Wurde beim allerersten
+  Start in der ersten Sekunde etwas geändert, etwa ein HA-Backup-Schlüssel
+  hinterlegt, übernahm die App den älteren Stand von der Platte; der
+  Schlüssel und der neue RSA-Host-Key gingen verloren.
+- E2E-Test „Wiederherstellen“ wartet, bis Home Assistant den Eintrag
+  gespeichert hat (betraf nur den Test).
+
+### Update von 0.5.9
+
+Nichts zu tun. Die App startet neu. Wer ein Handy über Syncthing anbinden
+will: Client hinzufügen → „Handy/Gerät (Syncthing)“, Port festlegen (die
+App startet dafür einmal neu), dann der Einrichtung folgen.
+
+### Gut zu wissen
+
+- Der Eingang ist eine zusätzliche Kopie der Dateien auf der Platte
+  (`eingang/<client>/`); ohne ihn könnte Syncthing nicht abgleichen.
+- Löscht man auf dem Handy etwas, verschwindet es auch im Eingang, bleibt
+  aber in den Archiven, bis die Aufbewahrung sie entfernt.
+
 ## 0.5.9 – Übersichtlichere Oberfläche, HA-Backups verschlüsselt
 
 ### Neu

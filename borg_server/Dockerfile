@@ -1,5 +1,6 @@
 # Bewusst ohne HA-Base-Image: schlankes Alpine. Dienst in Python (Standardbibliothek, paho-mqtt,
-# securetar für verschlüsselte HA-Backups, borg selbst für den Serve-Wächter), Platten-Schritte in scripts/disk.sh.
+# securetar für verschlüsselte HA-Backups, borg selbst für den Serve-Wächter), Platten-Schritte in scripts/disk.sh,
+# Syncthing für den Eingang von Handys und Windows-Rechnern.
 FROM alpine:3.24.4
 
 # apk upgrade: Basispakete auf den Stand des Zweigs (Sicherheitsupdates; passt dann zu tools/source-bundle.py)
@@ -25,6 +26,7 @@ RUN apk upgrade --no-cache \
         sgdisk \
         smartmontools \
         su-exec \
+        syncthing \
         tzdata \
         util-linux \
         xfsprogs \

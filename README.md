@@ -7,7 +7,8 @@ Home-Assistant-App-Repository mit einer App und der passenden Integration:
   alle Clients mit Deduplizierung, ein Wächter vor `borg serve` (jeder
   Client sieht nur seine Backups und kann nur neue schreiben), festes
   Namensschema, Downloads als tar.gz/zip/7z, Wartung, Oberfläche in der
-  Seitenleiste, MQTT-Geräte und Backup-Speicherort von Home Assistant.
+  Seitenleiste, MQTT-Geräte, Backup-Speicherort von Home Assistant und
+  ein Syncthing-Eingang für Handys und Windows-Rechner.
 - **[Borg Server](custom_components/borg_server/)** (Integration, HACS):
   meldet die Platte in Home Assistant als Speicherort für Backups an.
 

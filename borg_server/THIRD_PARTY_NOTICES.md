@@ -18,6 +18,7 @@ Diese Lizenzen gelten für die jeweilige Software unverändert weiter.
 | Python 3.14 | Laufzeit | PSF-2.0 | https://www.python.org |
 | msgpack (über borg) | Datenformat von borg | Apache-2.0 | https://github.com/msgpack/msgpack-python |
 | OpenSSH | SSH-Zugang der Clients | SSH-OpenSSH (BSD-artig) | https://www.openssh.com |
+| Syncthing 2.1 | Eingang für Handys und Windows-Rechner (läuft als eigener Prozess, gesteuert über seine REST-API) | MPL-2.0 | https://github.com/syncthing/syncthing |
 | 7-Zip (7zz) | Downloads als zip/7z | LGPL (Alpine: LGPL-2.0-only), Teile BSD-3-Clause, unRAR-Einschränkung | https://www.7-zip.org |
 
 ## Im Image enthaltene Systempakete

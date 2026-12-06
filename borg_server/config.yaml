@@ -1,5 +1,5 @@
 name: Borg Server
-version: "0.5.9"
+version: "0.5.10"
 slug: borg_server
 description: BorgBackup-Server (borg serve über SSH) auf einer lokal angeschlossenen Festplatte
 url: https://github.com/Seoka/ha-borg-server
@@ -11,13 +11,15 @@ startup: services
 boot: auto
 stage: experimental
 
-# Netzwerk: nur SSH für borg serve. Der Host-Port ist in der UI änderbar.
+# Netzwerk: SSH für borg serve; HA-Backups aus dem LAN und Syncthing nur, wenn in der UI ein Port festgelegt ist.
 ports:
   22/tcp: 2222
   8775/tcp: null
+  22000/tcp: null
 ports_description:
   22/tcp: SSH für borg serve (nur Public-Key, nur borg)
   8775/tcp: Backup-Speicherort für ein Home Assistant auf einem anderen Host (nur mit Freigabe „HA im LAN“ und Token)
+  22000/tcp: Syncthing für Geräte, die ihre Dateien in den Eingang schicken (nur gekoppelte Geräte)
 
 # Zugriff auf die USB-Platte: Blockgerät und Partitionen lesen,
 # Dateisystem anlegen und einhängen, optional Spindown per hdparm.

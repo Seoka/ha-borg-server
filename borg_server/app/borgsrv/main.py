@@ -15,6 +15,7 @@ from . import (
     haagent,
     haapi,
     identity,
+    inbox,
     jobs,
     maintenance,
     mqtt,
@@ -61,6 +62,8 @@ class App:
         self.wake = threading.Event()
         self.smart = {"state": "unbekannt"}
         self.ha_status = {}
+        self.inbox = inbox.Inbox(self.store, self.template, self.client_names, self.refresh_status, self.repo_turn,
+                                 self.disk_lock)
 
     def _ha_status_per_client(self):
         return {**(self.ha_status or {}), "receiving": haagent.receiving()}
@@ -100,6 +103,8 @@ class App:
             identity.restore()
             util.log.info("Identität von der Platte übernommen (aus der Oberfläche).")
             self._restart_sshd_with_new_host_key()
+            self.inbox.stop()
+            self.inbox.wake.set()
             haapi.announce()
             self.apply_mqtt()
         elif keep == "data":
@@ -167,6 +172,7 @@ class App:
         with self.disk_lock:
             util.log.info("Formatieren angefordert, stoppe sshd und hänge die Platte aus.")
             self.sshd.stop()
+            self.inbox.stop()
             store.write_authorized_keys([], False)
             self._stop_borg()
             usage.tracker.close(pause=True)
@@ -485,6 +491,7 @@ class App:
                          name="usage").start()
         threading.Thread(target=transfer.worker, args=(self.publish, self.stopping), daemon=True,
                          name="transfer").start()
+        self.inbox.start(self.stopping)
         self.stopping.wait()
         self.shutdown()
 
@@ -532,6 +539,7 @@ class App:
         """sshd, borg, Belegung und MQTT beenden, Platte aushängen."""
         util.log.info("Stoppe ...")
         self.sshd.stop()
+        self.inbox.stop()
         self._stop_borg()
         usage.tracker.close(pause=True)
         self.mqtt.stop()

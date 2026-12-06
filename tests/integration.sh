@@ -5,14 +5,14 @@
 set -euo pipefail
 work="$(mktemp -d)"
 net="borgtest-$$"
-srv="srv-$$"; cli="cli-$$"; mq="mq-$$"
+srv="srv-$$"; cli="cli-$$"; mq="mq-$$"; phone="phone-$$"
 loop=""
 # shellcheck source=lib.sh
 source "$(dirname "$0")/lib.sh"
 
 cleanup() {
     [[ -n "${KEEP:-}" ]] && return 0
-    docker rm -f "$srv" "$cli" "$mq" >/dev/null 2>&1 || true
+    docker rm -f "$srv" "$cli" "$mq" "$phone" >/dev/null 2>&1 || true
     docker network rm "$net" >/dev/null 2>&1 || true
     [[ -n "$loop" ]] && losetup -d "$loop" 2>/dev/null || true
     rm -rf "$work"
@@ -567,6 +567,64 @@ clients_survive_restart() {
     pass "Neustart: Clients und Zugang bleiben erhalten"
 }
 clients_survive_restart
+
+phone_api() {   # phone_api METHOD PFAD [JSON]
+    docker exec "$phone" curl -sf -X "$1" -H "X-API-Key: phone-key" -H 'Content-Type: application/json' \
+        ${3:+--data "$3"} "http://127.0.0.1:8384/$2"
+}
+
+wait_for() {   # wait_for SEKUNDEN BEFEHL… (bis der Befehl Text ausgibt)
+    local n="$1" out; shift
+    for _ in $(seq 1 "$n"); do
+        out="$("$@" 2>/dev/null || true)"
+        [[ -n "$out" ]] && { printf '%s' "$out"; return 0; }
+        sleep 1
+    done
+    return 1
+}
+
+sync_server_id() { api GET state | jq -r '.sync.device_id // empty'; }
+sync_pending() { api GET state | jq -r '.sync.pending[].device_id'; }
+handy_archives() { api GET archives | jq -r '.archives[].name | select(startswith("handy-"))'; }
+
+phone_backs_up_via_syncthing() {
+    chmod 700 "$work/data"
+    start_srv "$(jq -n --arg d "$loop" '{disk: $d, hdd_idle_minutes: 0, maintenance_time: "05:00"}')" \
+        --network "$net" --privileged -v /dev:/dev -e LAN_PORT_22000=22000 \
+        -e INBOX_QUIET_SECONDS=0 -e INBOX_MIN_INTERVAL_SECONDS=0 -e INBOX_TICK_SECONDS=2
+    api POST clients '{"name":"handy","kind":"sync","title":"Handy"}' >/dev/null
+    [[ "$(http_status)" == "200" ]] || fail "Syncthing-Client anlegen"
+    local server_id phone_id
+    server_id="$(wait_for 60 sync_server_id)" || fail "Syncthing startet nicht in der App"
+    docker exec "$srv" pgrep -u borg -x syncthing >/dev/null || fail "Syncthing läuft nicht als borg"
+
+    docker run -d --name "$phone" --network "$net" -e STGUIAPIKEY=phone-key -e STNODEFAULTFOLDER=1 \
+        --entrypoint sh "$TAG" -c 'mkdir -p /fotos && echo eins > /fotos/a.jpg && head -c 300000 /dev/urandom > /fotos/b.jpg \
+            && exec syncthing serve --config /p/c --data /p/d --no-browser --no-upgrade --gui-address=http://127.0.0.1:8384' >/dev/null
+    phone_id="$(wait_for 60 phone_api GET rest/system/status | jq -r .myID)" || fail "Handy-Syncthing startet nicht"
+    phone_api PATCH rest/config/options '{"globalAnnounceEnabled":false,"localAnnounceEnabled":false,"relaysEnabled":false}' >/dev/null
+    phone_api PUT "rest/config/devices/$server_id" "$(jq -n --arg id "$server_id" --arg a "tcp://$srv:22000" \
+        '{deviceID:$id, name:"Borg Server", addresses:[$a]}')" >/dev/null || fail "Handy: Server eintragen"
+    phone_api PUT rest/config/folders/kamera "$(jq -n --arg id "$server_id" \
+        '{id:"kamera", label:"Kamera", path:"/fotos", type:"sendonly", devices:[{deviceID:$id}]}')" >/dev/null \
+        || fail "Handy: Ordner teilen"
+    [[ "$(wait_for 60 sync_pending)" == "$phone_id" ]] || fail "Handy meldet sich nicht beim Server"
+    api POST clients/handy/device "$(jq -n --arg id "$phone_id" '{device_id:$id}')" >/dev/null
+    [[ "$(http_status)" == "200" ]] || fail "Gerät übernehmen"
+    wait_for 120 handy_archives >/dev/null || fail "Eingang des Handys nicht gesichert"
+    [[ "$(docker exec "$srv" ls /backup-disk/eingang/handy/Kamera | tr '\n' ' ')" == "a.jpg b.jpg " ]] || fail "Eingang: falscher Inhalt"
+    docker exec "$srv" test -f /backup-disk/.borgsrv/identity/syncthing/key.pem || fail "Syncthing-Schlüssel nicht auf der Platte"
+    [[ "$(srvlog)" == *"Syncthing-Eingang gesichert"* ]] || fail "Archiv nicht im Log"
+    pass "Handy per Syncthing: koppeln, Ordner angenommen, Eingang als Archiv gesichert"
+
+    api DELETE clients/handy >/dev/null
+    docker exec "$srv" test ! -e /backup-disk/eingang/handy || fail "Eingang nach dem Entfernen noch da"
+    wait_for 30 sh -c "docker exec $srv pgrep -x syncthing >/dev/null || echo aus" >/dev/null || fail "Syncthing läuft ohne Client weiter"
+    [[ -n "$(handy_archives)" ]] || fail "Archive des entfernten Clients weg"
+    docker rm -f "$phone" >/dev/null
+    pass "Syncthing-Client entfernt: Eingang gelöscht, Archive bleiben, Syncthing aus"
+}
+phone_backs_up_via_syncthing
 
 identity_moves_with_disk_to_new_host() {
     hk_before="$(api GET state | jq -r .host_key)"
