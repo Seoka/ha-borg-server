@@ -533,3 +533,55 @@ def test_backup_key_via_ui(app, ssh_key, caplog, monkeypatch):
     assert api(app, "POST", "/api/clients/fehlt/backup-key", {"key": secret})[0] == 404
     st, c, _ = api(app, "DELETE", "/api/clients/pi/backup-key")
     assert st == 200 and c["backup_key"]["set"] is False
+
+
+DEVICE = "FUE5QDC-VTPMQ4W-EKHCJNW-655HK5X-UY6LRXV-UNKT23F-B4VYRWC-PUEV3A2"
+
+
+def test_sync_client_needs_its_own_port(app, monkeypatch):
+    st, err, _ = api(app, "POST", "/api/clients", {"name": "handy", "kind": "sync"})
+    assert st == 400 and "Syncthing" in err["error"]
+    monkeypatch.setattr(web.supervisor, "set_lan_port", lambda c, h: True)
+    monkeypatch.setattr(web.threading, "Timer", lambda delay, fn: type("T", (), {"start": lambda self: None})())
+    monkeypatch.setenv("LAN_PORT_8775", "8775")
+    assert api(app, "POST", "/api/sync-port", {"port": 8775})[0] == 400, "Port schon für HA vergeben"
+    assert api(app, "POST", "/api/sync-port", {"port": 22000})[1] == {"port": 22000, "restart": True}
+
+
+def test_sync_client_via_ui(app, monkeypatch):
+    monkeypatch.setenv("LAN_PORT_22000", "22000")
+    st, c, _ = api(app, "POST", "/api/clients", {"name": "handy", "kind": "sync", "title": "Handy"})
+    assert st == 200 and c["kind"] == "sync" and c["device_id"] == ""
+    assert c["setup"]["address"] == "tcp://192.168.1.5:22000" and c["setup"]["server_id"] is None
+    assert "tcp://192.168.1.5:22000" in c["setup"]["script"]
+    state = api(app, "GET", "/api/state")[1]
+    assert state["sync_port"] == 22000 and state["sync"]["clients"] == {} and state["sync"]["device_id"] is None
+    assert api(app, "POST", "/api/clients/handy/device", {"device_id": "kaputt"})[0] == 400
+    assert api(app, "POST", "/api/clients/nix/device", {"device_id": DEVICE})[0] == 400
+    st, c, _ = api(app, "POST", "/api/clients/handy/device", {"device_id": DEVICE.lower().replace("-", "")})
+    assert st == 200 and c["device_id"] == DEVICE
+    st, c, _ = api(app, "POST", "/api/clients/handy", {"title": "Mein Handy", "retention": "standard"})
+    assert st == 200 and c["device_id"] == DEVICE and c["display_name"] == "Mein Handy"
+    assert api(app, "POST", "/api/clients/handy/device", {"device_id": ""})[1]["device_id"] == ""
+
+
+def test_sync_qr_comes_from_syncthing(app, monkeypatch):
+    assert api(app, "GET", "/api/sync/qr", raw=True)[0] == 503
+    monkeypatch.setattr(app.inbox.syncthing, "device_id", lambda: DEVICE)
+    monkeypatch.setattr(app.inbox.syncthing, "qr_png", lambda text: b"\x89PNG-" + text.encode())
+    st, body, r = api(app, "GET", "/api/sync/qr", raw=True)
+    assert st == 200 and body == b"\x89PNG-" + DEVICE.encode() and r.getheader("Content-Type") == "image/png"
+
+    def broken(text):
+        raise web.syncthing.SyncthingError("weg")
+    monkeypatch.setattr(app.inbox.syncthing, "qr_png", broken)
+    assert api(app, "GET", "/api/sync/qr", raw=True)[0] == 502
+
+
+def test_removing_a_sync_client_removes_its_inbox(app, monkeypatch):
+    monkeypatch.setenv("LAN_PORT_22000", "22000")
+    api(app, "POST", "/api/clients", {"name": "handy", "kind": "sync"})
+    inbox_dir = web.syncthing.inbox("handy")
+    os.makedirs(os.path.join(inbox_dir, "Kamera"))
+    assert api(app, "DELETE", "/api/clients/handy")[0] == 200
+    assert not os.path.exists(inbox_dir)

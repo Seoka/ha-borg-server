@@ -3,8 +3,10 @@
 
 /data gehört der App und ist in ihren Home-Assistant-Backups enthalten.
 
-Es gibt zwei Arten von Clients: ``ssh`` (Borg über SSH mit Public-Key) und
-``ha`` (eine Home-Assistant-Instanz über den Backup-Speicherort, mit Token).
+Es gibt drei Arten von Clients: ``ssh`` (Borg über SSH mit Public-Key),
+``ha`` (eine Home-Assistant-Instanz über den Backup-Speicherort, mit Token) und
+``sync`` (ein Gerät, das seine Dateien per Syncthing in den Eingang schickt, mit
+seiner Geräte-ID; siehe ``syncthing`` und ``inbox``).
 Den HA-Client ``homeassistant`` (das HA, in dem die App läuft) gibt es immer;
 sein Token kommt über die Supervisor-Erkennung. Von den Tokens weiterer
 HA-Clients steht nur der SHA-256-Hash in ``clients.json``.
@@ -62,11 +64,13 @@ FIELDS_REMOVED_IN_0_4_7 = ("append_only", "storage_quota", "passphrase", "prune_
 RETENTION_BEFORE_0_4_7 = "client"
 KIND_SSH = "ssh"
 KIND_HA = "ha"
-KINDS = (KIND_SSH, KIND_HA)
+KIND_SYNC = "sync"
+KINDS = (KIND_SSH, KIND_HA, KIND_SYNC)
 LOCAL_HA = "homeassistant"
 RESERVED = (LOCAL_HA,)
 HA_ONLY_FIELDS = ("token_hash",)
 SSH_ONLY_FIELDS = ("public_key",)
+SYNC_DEVICE_ID_RE = re.compile(r"^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$")
 ALLOWED_ANY, ALLOWED_STATIC, ALLOWED_RANGE, ALLOWED_DETECTED = "any", "static", "range", "detected"
 ALLOWED_MODES = (ALLOWED_ANY, ALLOWED_STATIC, ALLOWED_RANGE, ALLOWED_DETECTED)
 TITLE_MAX = 40
@@ -110,6 +114,16 @@ def fingerprint(key):
 def is_ha(client):
     """Ist der Client eine Home-Assistant-Instanz (statt Borg über SSH)?"""
     return client.get("kind") == KIND_HA
+
+
+def is_sync(client):
+    """Schickt der Client seine Dateien per Syncthing in den Eingang?"""
+    return client.get("kind") == KIND_SYNC
+
+
+def is_ssh(client):
+    """Sichert der Client selbst mit borg über SSH?"""
+    return (client.get("kind") or KIND_SSH) == KIND_SSH
 
 
 def local_ha_client():
@@ -246,7 +260,7 @@ def _validated_single_address(allowed):
 def _validated_range(allowed, client):
     if not allowed:
         raise ValidationError("Adressbereich: z. B. 192.168.1.0/24 (mehrere mit Komma).")
-    if not is_ha(client) and FROM_RE.match(allowed):
+    if is_ssh(client) and FROM_RE.match(allowed):
         return allowed
     try:
         lan_networks(allowed)
@@ -289,6 +303,23 @@ def _validate_ha(client, existing):
     return client
 
 
+def _validate_sync(client, existing):
+    client = {k: v for k, v in client.items() if k not in SSH_ONLY_FIELDS}
+    client["name"] = _validated_name(client, existing)
+    client["kind"] = KIND_SYNC
+    client["device_id"] = _validated_device_id(client.get("device_id"))
+    _apply_common(client, existing)
+    client.setdefault("created_at", util.iso(util.now()))
+    return client
+
+
+def _validated_device_id(value):
+    device_id = str(value or "").strip()
+    if device_id and not SYNC_DEVICE_ID_RE.match(device_id):
+        raise ValidationError("Geräte-ID: wie in Syncthing angezeigt (8 Gruppen zu je 7 Zeichen).")
+    return device_id
+
+
 def _apply_common(client, existing):
     if client.get("retention") not in PRESETS:
         raise ValidationError("Unbekannte Aufbewahrung.")
@@ -312,6 +343,8 @@ def validate(data, existing=None):
     client = _without_old_fields(client)
     if kind == KIND_HA:
         return _validate_ha(client, existing)
+    if kind == KIND_SYNC:
+        return _validate_sync(client, existing)
     client.pop("kind", None)
 
     client["name"] = _validated_name(client, existing)
@@ -335,6 +368,8 @@ def public_view(c):
     if is_ha(c):
         v["local"] = c["name"] == LOCAL_HA
         v["has_token"] = v["local"] or bool(c.get("token_hash"))
+    elif is_sync(c):
+        v["device_id"] = c.get("device_id") or ""
     else:
         v["fingerprint"] = fingerprint(c["public_key"])
         v["key_since"] = c.get("key_since") or c.get("created_at")
@@ -459,7 +494,7 @@ class Store:
 
     def ssh_clients(self):
         """Clients, die per SSH sichern (für authorized_keys)."""
-        return [c for c in self.clients() if not is_ha(c)]
+        return [c for c in self.clients() if is_ssh(c)]
 
     def ha_client_names(self):
         """Namen aller HA-Clients (samt ``homeassistant``)."""
@@ -507,8 +542,10 @@ class Store:
             client = validate(data, existing)
             if original_name and client["name"] != original_name:
                 raise ValidationError("Der Name lässt sich nachträglich nicht ändern (er steckt in den Archivnamen).")
-            if not is_ha(client):
+            if is_ssh(client):
                 self._ensure_key_unused(clients, client)
+            if is_sync(client):
+                self._ensure_device_unused(clients, client)
             self._save([x for x in clients if x["name"] != client["name"]] + [client])
             return client
 
@@ -536,6 +573,8 @@ class Store:
                 raise ValidationError(f"Client '{name}' gibt es nicht.")
             if is_ha(existing):
                 raise ValidationError("Ein Home-Assistant-Client hat keinen Schlüssel, sondern ein Token („Neues Token“).")
+            if is_sync(existing):
+                raise ValidationError("Ein Syncthing-Client hat keinen SSH-Schlüssel, sondern eine Geräte-ID.")
             new_key = _validated_public_key({"public_key": public_key})
             if _key_body(new_key) == _key_body(existing["public_key"]):
                 raise ValidationError("Das ist der bisherige Schlüssel, nichts geändert.")
@@ -547,10 +586,29 @@ class Store:
     @staticmethod
     def _ensure_key_unused(clients, client):
         key_body = _key_body(client["public_key"])
-        owner = next((x["name"] for x in clients if x["name"] != client["name"] and not is_ha(x)
+        owner = next((x["name"] for x in clients if x["name"] != client["name"] and is_ssh(x)
                       and _key_body(x["public_key"]) == key_body), None)
         if owner:
             raise ValidationError(f"Dieser Public-Key gehört schon zu „{owner}“. Jeder Client braucht einen eigenen Schlüssel.")
+
+    @staticmethod
+    def _ensure_device_unused(clients, client):
+        owner = next((x["name"] for x in clients if x["name"] != client["name"] and is_sync(x)
+                      and client["device_id"] and x.get("device_id") == client["device_id"]), None)
+        if owner:
+            raise ValidationError(f"Dieses Gerät gehört schon zu „{owner}“.")
+
+    def sync_clients(self):
+        """Clients, die per Syncthing in den Eingang schicken."""
+        return [c for c in self.clients() if is_sync(c)]
+
+    def pair_device(self, name, device_id):
+        """Gerät (Syncthing-Geräte-ID, leer = keins) einem Syncthing-Client zuordnen; liefert den Client."""
+        with self.lock:
+            client = self.get(name)
+            if not client or not is_sync(client):
+                raise ValidationError(f"„{name}“ ist kein Syncthing-Client.")
+            return self.upsert({**client, "device_id": device_id}, original_name=name)
 
     def delete(self, name):
         """Client entfernen (seine Archive bleiben im Repo)."""
@@ -596,7 +654,7 @@ def authorized_keys_line(c):
 def write_authorized_keys(clients, mounted):
     """authorized_keys neu schreiben. Ohne eingehängte Platte: leer, damit
     nie in den Container statt auf die Platte geschrieben wird."""
-    lines = [authorized_keys_line(c) for c in clients if not is_ha(c)] if mounted else []
+    lines = [authorized_keys_line(c) for c in clients if is_ssh(c)] if mounted else []
     os.makedirs(os.path.dirname(AUTH_FILE), exist_ok=True)
     tmp = AUTH_FILE + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:

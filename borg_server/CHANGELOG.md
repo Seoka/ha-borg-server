@@ -2,12 +2,23 @@
 
 ## Unveröffentlicht
 
+- **Handys und Windows-Rechner über Syncthing**: Neue Client-Art
+  „Handy/Gerät (Syncthing)“. Das Gerät schickt seine Ordner mit Syncthing
+  (Android: Syncthing-Fork, Windows: z. B. SyncTrayzor) in einen Eingang
+  auf der Platte; die App sichert den Eingang nach jedem Abgleich als
+  Archiv ins gemeinsame Repo, mit Aufbewahrung wie bei allen Clients.
+  Koppeln per QR-Code, gemeldete Geräte übernehmen, geteilte Ordner nimmt
+  die App selbst an (nur empfangen). Syncthing läuft nur bei Bedarf, ohne
+  Anmeldung im Internet (keine Erkennung, keine Relays), mit eigenem Port
+  im LAN (in der App festlegen). Die Geräte-ID wandert mit der Identität
+  auf die Platte. Der Eingang ist eine zusätzliche Kopie der Dateien.
+
 - **Erster Start verliert keine Schlüssel mehr**: Wurde beim allerersten
   Start (noch keine Clients) in der ersten Sekunde etwas geändert, etwa ein
   HA-Backup-Schlüssel hinterlegt, hielt die App das noch für eine frische
-  Installation und übernahm den älteren Stand von der Platte. Dabei gingen der Schlüssel und der gerade erzeugte
-  RSA-Host-Key verloren. Frisch ist /data jetzt nur, solange es noch nie mit
-  der Platte abgeglichen wurde.
+  Installation und übernahm den älteren Stand von der Platte. Dabei gingen
+  der Schlüssel und der gerade erzeugte RSA-Host-Key verloren. Frisch ist
+  /data jetzt nur, solange es noch nie mit der Platte abgeglichen wurde.
 
 - **E2E-Test „Wiederherstellen“ stabil**: Der Test legte das HA-Backup an,
   bevor Home Assistant den neuen Eintrag „Borg Server“ gespeichert hatte (HA

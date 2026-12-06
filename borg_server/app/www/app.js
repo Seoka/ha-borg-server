@@ -159,19 +159,26 @@ function renderRepos() {
     const buf = r.buffered;
     const waitText = { client: "wartet (Sitzung läuft)", puffer: "wartet (Puffer voll)", repo: "wartet auf Repo" };
     const ha = c.kind === "ha";
-    if (act.state === "sichert") st = badge("sichert", "run");
+    const sync = c.kind === "sync";
+    const sv = syncView(c.name);
+    const syncing = sync && (sv.folders || []).some((f) => f.state !== "idle" || f.need_bytes);
+    const archiving = sync && ((state.sync || {}).archiving || {}).client === c.name;
+    if (archiving) st = badge("sichert", "run");
+    else if (sync && !c.device_id) st = badge("Gerät nicht gekoppelt", "warn");
+    else if (syncing) st = badge("gleicht ab", "run");
+    else if (act.state === "sichert") st = badge("sichert", "run");
     else if (act.state === "wartet") st = badge(waitText[act.reason] || "wartet", "info");
     else if (act.state === "verbunden") st = badge("verbunden", "info");
     else if (r.transferring) st = badge("überträgt", "run");
     else if (buf) st = badge("gepuffert", "info");
-    else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : ha ? "noch kein Backup" : "wartet auf erstes Backup", "warn");
+    else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : ha ? "noch kein Backup" : sync && !(sv.folders || []).length ? "wartet auf Ordner" : "wartet auf erstes Backup", "warn");
     else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
     else if (r.overdue) st = badge("überfällig", "bad");
     else st = badge("ok", "ok");
-    const haError = ha ? (state.ha_backups || {}).error : "";
+    const haError = ha ? (state.ha_backups || {}).error : sync ? (state.sync || {}).error : "";
     const err = r.error || (m.state === "fehler" ? m.message : "") || haError;
     return `<div class="card">
-      <div class="row"><h2>${esc(clientTitle(c))} ${ha ? badge(KIND_LABEL.ha, "info") : ""}</h2><span>${st}</span></div>
+      <div class="row"><h2>${esc(clientTitle(c))} ${ha ? badge(KIND_LABEL.ha, "info") : sync ? badge("Syncthing", "info") : ""}</h2><span>${st}</span></div>
       <div class="kv">
         <div><span>Letztes Backup</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
         <div><span>Archive</span><b>${r.archives ?? 0}${r.checkpoints ? ` + ${r.checkpoints} unvollst.` : ""}${buf && buf.archives ? ` + ${buf.archives} gepuffert` : ""}</b></div>
@@ -182,6 +189,7 @@ function renderRepos() {
       </div>
       ${act.state === "sichert" ? (ha ? `<small>Home Assistant lädt hoch seit ${when(act.since)}: ${size(act.bytes)}${act.size ? " von " + size(act.size) : ""}</small>` : `<small>Läuft seit ${when(act.since)}, ${size(act.bytes)} neu übertragen${act.mode === "puffer" ? " (in den Puffer)" : ""}</small>`) : ""}
       ${buf && !act.state ? `<small>${r.transferring ? "Wird ins Repo übertragen" : "Im Puffer, Übertragung ins Repo folgt"}${ha ? "" : ": " + size(buf.bytes)}</small>` : ""}
+      ${sync ? syncSummary(c, sv) : ""}
       ${r.last_archive ? `<small>Letztes Archiv: <code>${esc(r.last_archive)}</code></small>` : ""}
       ${err ? `<div class="error">${esc(err)}</div>` : ""}
       <div class="actions">
@@ -212,7 +220,17 @@ $("#btn-check").addEventListener("click", () => run("check"));
 // Clients --------------------------------------------------------------
 let editing = null;
 
-const KIND_LABEL = { ssh: "Rechner/Server (SSH)", ha: "Home Assistant" };
+const KIND_LABEL = { ssh: "Rechner/Server (SSH)", ha: "Home Assistant", sync: "Handy/Gerät (Syncthing)" };
+
+function syncView(name) { return ((state.sync || {}).clients || {})[name] || {}; }
+
+function syncSummary(c, sv) {
+  if (!c.device_id) return `<small>Noch kein Gerät gekoppelt: unter „Clients“ → „Einrichtung“.</small>`;
+  const device = sv.connected ? `verbunden (${esc(sv.address)})` : `zuletzt da ${ago(sv.last_seen)}`;
+  const folders = (sv.folders || []).map((f) => `${esc(f.label)}: ${f.global_files} Dateien, ${size(f.global_bytes)}` +
+    (f.need_bytes ? `, fehlt noch ${size(f.need_bytes)}` : "") + (f.error ? ` (${esc(f.error)})` : "")).join(" · ");
+  return `<small>Gerät ${device}. ${folders ? "Ordner: " + folders : "Noch kein Ordner geteilt."}</small>`;
+}
 
 function clientTitle(c) { return c.display_name || c.name; }
 
@@ -222,11 +240,12 @@ function allowedText(c) {
   return c.allowed_from;
 }
 
-function portMissing(c) { return c.kind === "ha" && !c.local && !state.lan_port; }
+function portMissing(c) { return (c.kind === "ha" && !c.local && !state.lan_port) || (c.kind === "sync" && !state.sync_port); }
 
 function renderClients() {
   $("#client-list").innerHTML = state.clients.map((c) => {
     const ha = c.kind === "ha";
+    const sync = c.kind === "sync";
     return `
     <div class="card">
       <div class="row"><h2>${esc(clientTitle(c))}</h2><span>${badge(KIND_LABEL[c.kind] || c.kind, "info")}</span></div>
@@ -236,10 +255,11 @@ function renderClients() {
         <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
         ${ha ? `<div><span>Zugang</span><b>${c.local ? "automatisch" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
              <div><span>Backup-Schlüssel</span><b>${keySinceText(c.backup_key && c.backup_key.set && c.backup_key.since)}</b></div>`
+             : sync ? `<div><span>Gerät</span><b title="${esc(c.device_id)}">${c.device_id ? "gekoppelt: " + esc(c.device_id.slice(0, 7)) : "noch keins"}</b></div>`
              : `<div><span>Key</span><b>${keySinceText(c.key_since)}</b></div>`}
       </div>
       ${ha ? storedEncryptedWarning(c.name) : ""}
-      ${portMissing(c) ? `<div class="error">Kein Port im LAN festgelegt: dieses Home Assistant erreicht die App nicht. Unter „Bearbeiten“ → Verbindung festlegen.</div>` : ""}
+      ${portMissing(c) ? `<div class="error">${sync ? "Kein Port für Syncthing festgelegt: das Gerät erreicht die App nicht. Unter „Client hinzufügen“ → Handy/Gerät festlegen." : "Kein Port im LAN festgelegt: dieses Home Assistant erreicht die App nicht. Unter „Bearbeiten“ → Verbindung festlegen."}</div>` : ""}
       <div class="actions">
         ${c.local ? "" : `<button class="small" data-setup="${esc(c.name)}">Einrichtung</button>`}
         <button class="small ghost" data-edit="${esc(c.name)}">Bearbeiten</button>
@@ -345,27 +365,35 @@ function showRemoteConnection(client, agent) {
   $("#ha-conn-hint").textContent = "Im anderen Home Assistant: Integration über HACS installieren, dann mit Adresse, Port und Token einrichten.";
 }
 
-function renderPortField(box, port) {
-  box.innerHTML = `<span class="port-field"><input type="number" min="1024" max="65535" value="${esc(port || "")}" placeholder="z. B. 8775">
+const PORTS = {
+  ha: { path: "ha-port", example: 8775, question: "für Backups anderer Home Assistants", after: "In bereits eingerichteten Home Assistants den Port in der Integration anpassen." },
+  sync: { path: "sync-port", example: 22000, question: "für Syncthing-Geräte", after: "In bereits gekoppelten Geräten die Adresse dieses Servers anpassen." },
+};
+
+function renderPortField(box, port, kind = "ha") {
+  box.innerHTML = `<span class="port-field"><input type="number" min="1024" max="65535" value="${esc(port || "")}" placeholder="z. B. ${PORTS[kind].example}">
     <button type="button" class="small ghost">${port ? "Ändern" : "Festlegen"}</button></span>`;
-  box.querySelector("button").addEventListener("click", () => setLanPort(box.querySelector("input").value));
+  box.querySelector("button").addEventListener("click", () => setLanPort(box.querySelector("input").value, kind));
 }
 
-async function setLanPort(value) {
+async function setLanPort(value, kind = "ha") {
   const port = Number(value);
   if (!port) return;
-  if (!confirm(`Port ${port} für Backups anderer Home Assistants festlegen?\n\nDie App startet dafür neu (etwa eine Minute). In bereits eingerichteten Home Assistants den Port in der Integration anpassen.`)) return;
+  const p = PORTS[kind];
+  if (!confirm(`Port ${port} ${p.question} festlegen?\n\nDie App startet dafür neu (etwa eine Minute). ${p.after}`)) return;
   try {
-    await api("ha-port", "POST", { port });
+    await api(p.path, "POST", { port });
     alert("Port gespeichert. Die App startet jetzt neu; danach die Seite neu laden.");
   } catch (e) { alert(e.message); }
 }
 
 function updateKind() {
   const ha = form.kind.value === "ha";
+  const sync = form.kind.value === "sync";
   $("#ha-fields").classList.toggle("hidden", !ha || !!editing);
-  $("#ssh-fields").classList.toggle("hidden", ha);
-  form.public_key.required = !ha;
+  $("#sync-fields").classList.toggle("hidden", !sync || !!editing);
+  $("#ssh-fields").classList.toggle("hidden", ha || sync);
+  form.public_key.required = !ha && !sync;
   form.allowed_mode.querySelector('[value="detected"]').hidden = !ha;
   if (!ha && form.allowed_mode.value === "detected") form.allowed_mode.value = "any";
   updateAllowed();
@@ -417,6 +445,7 @@ function openClientForm(name, kind) {
   updateKind();
   renderHaConnection(edited);
   renderBackupKey(edited);
+  renderSyncDevice(edited);
   $("#client-form-card").classList.remove("hidden");
   $("#add-client-card").classList.add("hidden");
   $("#client-form-card").scrollIntoView({ behavior: "smooth" });
@@ -436,14 +465,20 @@ form.allowed_mode.addEventListener("change", updateAllowed);
 const ADD_KIND_TEXT = {
   ssh: "Rechner, Server oder NAS sichern mit borg über einen SSH-Key. Die Aufbewahrung regelt die App.",
   ha: "Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit eigenem Token. Die Aufbewahrung regelt die App.",
+  sync: "Handy (Android), Windows-Rechner oder Mac ohne borg: Das Gerät schickt Ordner mit Syncthing hierher, die App sichert sie als Archiv. Die Aufbewahrung regelt die App.",
+};
+const ADD_PORT_NOTE = {
+  ha: "Dafür braucht die App einen Port im LAN, über den das andere Home Assistant sie erreicht.",
+  sync: "Dafür braucht die App einen Port im LAN, über den sich die Geräte mit Syncthing verbinden (üblich: 22000).",
 };
 function updateAddKind() {
   const kind = $("#add-kind").value;
-  const needsPort = kind === "ha" && state && !state.lan_port;
+  const needsPort = state && ((kind === "ha" && !state.lan_port) || (kind === "sync" && !state.sync_port));
   $("#add-kind-text").textContent = ADD_KIND_TEXT[kind] || "";
-  $("#btn-add-client").classList.toggle("hidden", needsPort);
+  $("#add-port-note").textContent = ADD_PORT_NOTE[kind] || "";
+  $("#btn-add-client").classList.toggle("hidden", !!needsPort);
   $("#add-port").classList.toggle("hidden", !needsPort);
-  if (needsPort) renderPortField($("#add-port-field"), null);
+  if (needsPort) renderPortField($("#add-port-field"), null, kind);
 }
 $("#add-kind").addEventListener("change", updateAddKind);
 $("#btn-add-client").addEventListener("click", () => openClientForm(null, $("#add-kind").value));
@@ -459,7 +494,7 @@ form.addEventListener("submit", async (ev) => {
     overdue_hours: +f.overdue_hours.value || 0, allowed_mode: f.allowed_mode.value, allowed_from: f.allowed_from.value.trim(),
     redetect: !!(f.redetect && f.redetect.checked),
     retention: f.retention.value, keep, keep_within: f.keep_within.value.trim() };
-  const body = f.kind.value === "ha" ? common : { ...common, public_key: f.public_key.value.trim() };
+  const body = f.kind.value === "ssh" ? { ...common, public_key: f.public_key.value.trim() } : common;
   try {
     const c = editing ? await api("clients/" + encodeURIComponent(editing), "POST", body) : await api("clients", "POST", body);
     closeClientForm();
@@ -478,14 +513,76 @@ async function showSetup(name, setup, kind) {
     kind = c.kind;
   }
   $("#setup-name").textContent = `„${name}“`;
-  $("#setup-hint-ssh").classList.toggle("hidden", kind === "ha");
+  $("#setup-hint-ssh").classList.toggle("hidden", kind !== "ssh");
   $("#setup-hint-ha").classList.toggle("hidden", kind !== "ha");
+  $("#setup-hint-sync").classList.toggle("hidden", kind !== "sync");
+  $("#setup-sync").classList.toggle("hidden", kind !== "sync");
+  $("#setup-script").classList.toggle("hidden", kind === "sync");
+  $("#btn-copy-setup").classList.toggle("hidden", kind === "sync");
+  if (kind === "sync") renderSyncSetup(name, setup);
   $("#setup-token-note").classList.toggle("hidden", !setup.token);
   $("#setup-script").textContent = setup.script;
   $("#setup-card").classList.remove("hidden");
   $("#setup-card").scrollIntoView({ behavior: "smooth" });
 }
 $("#btn-copy-setup").addEventListener("click", (e) => copyText($("#setup-script").textContent, e.target));
+$("#btn-copy-sync-id").addEventListener("click", (e) => copyText($("#sync-server-id").textContent, e.target));
+$("#btn-copy-sync-address").addEventListener("click", (e) => copyText($("#sync-address").textContent, e.target));
+
+function renderSyncSetup(name, setup) {
+  $("#sync-server-id").textContent = setup.server_id || "erscheint, sobald Syncthing läuft (einige Sekunden)";
+  $("#sync-address").textContent = setup.address || "erst den Port festlegen";
+  $("#sync-qr").classList.toggle("hidden", !setup.server_id);
+  if (setup.server_id) $("#sync-qr").src = "api/sync/qr?t=" + Date.now();
+  renderPending($("#sync-pending"), name);
+}
+
+function pendingHtml(name) {
+  const c = state.clients.find((x) => x.name === name) || {};
+  if (c.device_id) return `<p class="note">Gekoppelt mit <code>${esc(c.device_id)}</code>. Jetzt auf dem Gerät Ordner als „Nur senden“ mit diesem Server teilen.</p>`;
+  const pending = (state.sync || {}).pending || [];
+  if (!pending.length) return `<p class="note">Noch kein Gerät gemeldet. Nach dem Hinzufügen auf dem Gerät hier „Aktualisieren“ drücken.
+    <button type="button" class="small ghost" data-refresh-pending>Aktualisieren</button></p>`;
+  return `<p class="note">Diese Geräte haben sich gemeldet. Nur das eigene übernehmen (Name und ID mit dem Gerät vergleichen):</p>` +
+    pending.map((p) => `<div class="pending"><span><b>${esc(p.name || "ohne Namen")}</b> · ${esc(p.address)}<br><code>${esc(p.device_id)}</code></span>
+      <button type="button" class="small" data-pair="${esc(p.device_id)}">Übernehmen</button></div>`).join("");
+}
+
+function renderPending(box, name) {
+  box.innerHTML = pendingHtml(name);
+  box.querySelectorAll("[data-pair]").forEach((b) => b.addEventListener("click", () => pairDevice(name, b.dataset.pair, box)));
+  box.querySelectorAll("[data-refresh-pending]").forEach((b) => b.addEventListener("click", async () => { await load(); renderPending(box, name); }));
+}
+
+async function pairDevice(name, deviceId, box) {
+  try {
+    await api("clients/" + encodeURIComponent(name) + "/device", "POST", { device_id: deviceId });
+    await load();
+    if (box) renderPending(box, name);
+    renderSyncDevice(state.clients.find((x) => x.name === name && editing === name));
+  } catch (e) { alert(e.message); }
+}
+
+function renderSyncDevice(client) {
+  const box = $("#sync-device");
+  box.classList.toggle("hidden", !client || client.kind !== "sync");
+  if (box.classList.contains("hidden")) return;
+  const body = $("#sync-device-body");
+  if (client.device_id) {
+    body.innerHTML = `<p><code>${esc(client.device_id)}</code></p>
+      <div class="actions"><button type="button" class="small ghost" id="sync-unpair">Gerät lösen</button></div>
+      <small>Gelöst: das Gerät verbindet sich nicht mehr; Eingang und Archive bleiben.</small>`;
+    $("#sync-unpair").addEventListener("click", () => {
+      if (confirm("Gerät von diesem Client lösen? Danach lässt sich ein anderes (oder dasselbe) Gerät neu übernehmen.")) pairDevice(client.name, "");
+    });
+    return;
+  }
+  body.innerHTML = `<div id="sync-device-pending"></div>
+    <label>Oder Geräte-ID von Hand<input id="sync-device-id" placeholder="XXXXXXX-XXXXXXX-…"></label>
+    <div class="actions"><button type="button" class="small ghost" id="sync-pair-manual">Zuordnen</button></div>`;
+  renderPending($("#sync-device-pending"), client.name);
+  $("#sync-pair-manual").addEventListener("click", () => pairDevice(client.name, $("#sync-device-id").value.trim()));
+}
 $("#btn-close-setup").addEventListener("click", () => $("#setup-card").classList.add("hidden"));
 
 

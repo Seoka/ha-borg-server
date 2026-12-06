@@ -85,13 +85,14 @@
       <div class="add-kind">
         <select id="add-kind" aria-label="Art des Clients">
           <option value="ssh">Rechner/Server (SSH)</option>
+          <option value="sync">Handy/Gerät (Syncthing)</option>
           <option value="ha">Home Assistant</option>
         </select>
         <button class="small" id="btn-add-client">Hinzufügen</button>
       </div>
       <small id="add-kind-text"></small>
       <div id="add-port" class="hidden">
-        <p class="note">Dafür braucht die App einen Port im LAN, über den das andere Home Assistant sie erreicht.</p>
+        <p class="note" id="add-port-note"></p>
         <label>Port im LAN <span id="add-port-field"></span></label>
       </div>
     </div>
@@ -102,6 +103,7 @@
         <label id="kind-label">Art des Clients
           <select name="kind">
             <option value="ssh">Rechner/Server (SSH)</option>
+            <option value="sync">Handy/Gerät (Syncthing: Android, Windows, macOS, Linux)</option>
             <option value="ha">Home Assistant (weitere Instanz als Backup-Speicherort)</option>
           </select>
           <small>Lässt sich später nicht ändern.</small>
@@ -138,6 +140,17 @@
           <h3>Backup-Schlüssel</h3>
           <small id="ha-bk-text"></small>
           <div class="actions" id="ha-bk-actions"></div>
+        </div>
+
+        <div id="sync-fields" class="hidden">
+          <p class="note">Das Gerät schickt seine Ordner mit Syncthing in einen Eingang auf der Backup-Platte. Nach jedem
+            Abgleich sichert die App den Eingang als Archiv; was auf dem Gerät gelöscht wird, bleibt in den Archiven nach
+            der Aufbewahrung hier. Der Eingang ist eine zusätzliche Kopie der Dateien auf der Platte.</p>
+        </div>
+
+        <div id="sync-device" class="hidden">
+          <h3>Gerät</h3>
+          <div id="sync-device-body"></div>
         </div>
 
         <div id="ssh-fields">
@@ -197,8 +210,48 @@ cat ~/.ssh/borg_ha.pub</pre>
     <div class="card hidden" id="setup-card">
       <h2>Einrichtung auf dem Client <span id="setup-name"></span></h2>
       <p id="setup-hint-ssh">Diese Befehle auf dem Client ausführen. Der Schlüssel <code>~/.ssh/borg_ha</code> ist der von oben.</p>
+      <p id="setup-hint-sync" class="hidden">So koppelst du das Gerät mit diesem Server.</p>
       <p id="setup-hint-ha" class="hidden">So verbindest du das andere Home Assistant.
         <b id="setup-token-note" class="hidden">Das Token ist nur jetzt sichtbar. Gespeichert wird nur sein Hash.</b></p>
+      <div id="setup-sync" class="hidden">
+        <div class="sync-pair">
+          <img id="sync-qr" alt="QR-Code mit der Geräte-ID dieses Servers" width="180" height="180">
+          <div>
+            <div class="kv">
+              <div><span>Geräte-ID dieses Servers</span><b><code id="sync-server-id">…</code></b></div>
+              <div><span>Adresse (statt „dynamic“ eintragen)</span><b><code id="sync-address">…</code></b></div>
+            </div>
+            <div class="actions">
+              <button type="button" class="small ghost" id="btn-copy-sync-id">ID kopieren</button>
+              <button type="button" class="small ghost" id="btn-copy-sync-address">Adresse kopieren</button>
+            </div>
+          </div>
+        </div>
+        <div id="sync-pending"></div>
+        <details open><summary>Android</summary>
+          <ol>
+            <li>„Syncthing-Fork“ installieren (F-Droid oder GitHub-Seite des Projekts).</li>
+            <li>Geräte → <b>+</b> → QR-Code oben scannen. Bei „Adresse“ statt <code>dynamic</code> die Adresse oben eintragen. Speichern.</li>
+            <li>Hier „Übernehmen“ drücken, sobald das Gerät unten erscheint.</li>
+            <li>Ordner → <b>+</b> → Ordner wählen (z. B. <code>DCIM/Camera</code>), Ordnertyp <b>Nur senden</b>, bei Geräten diesen Server einschalten. Speichern.</li>
+            <li>In den Einstellungen von Syncthing-Fork festlegen, wann es laufen darf (z. B. nur im WLAN, beim Laden).</li>
+          </ol>
+        </details>
+        <details><summary>Windows</summary>
+          <ol>
+            <li>Syncthing installieren, am bequemsten mit „SyncTrayzor“ (Fenster und Symbol in der Taskleiste).</li>
+            <li>„Entferntes Gerät hinzufügen“: Geräte-ID oben eintragen, Reiter „Erweitert“: Adressen = Adresse oben. Speichern.</li>
+            <li>Hier „Übernehmen“ drücken, sobald das Gerät unten erscheint.</li>
+            <li>„Ordner hinzufügen“: Pfad wählen (z. B. <code>C:\Users\…\Documents</code>), Reiter „Erweitert“: Ordnertyp <b>Nur senden</b>, Reiter „Teilen“: diesen Server anhaken. Speichern.</li>
+          </ol>
+        </details>
+        <details><summary>macOS und Linux</summary>
+          <ol>
+            <li>Syncthing installieren (macOS: App „Syncthing for macOS“, Linux: Paket <code>syncthing</code>) und die Weboberfläche öffnen.</li>
+            <li>Weiter wie bei Windows ab Schritt 2. Rechner, auf denen borg läuft, sichern besser direkt per SSH.</li>
+          </ol>
+        </details>
+      </div>
       <pre class="snippet" id="setup-script"></pre>
       <div class="actions">
         <button id="btn-copy-setup">Kopieren</button>
