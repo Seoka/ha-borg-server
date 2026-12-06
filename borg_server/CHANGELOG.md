@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.5.10
 
 - **Handys und Windows-Rechner über Syncthing**: Neue Client-Art
   „Handy/Gerät (Syncthing)“. Das Gerät schickt seine Ordner mit Syncthing
