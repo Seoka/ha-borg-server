@@ -492,6 +492,15 @@ class Store:
             util.write_json(SETTINGS_FILE, {k: v for k, v in stored.items() if k not in LEGACY_LAN_SETTINGS})
             return moved
 
+    def has_name_or_key(self, name, public_key):
+        """Gibt es schon einen Client mit diesem Namen oder einen SSH-Client mit diesem Public-Key?"""
+        if self.get(name):
+            return True
+        key = " ".join(str(public_key or "").split())
+        if not _is_valid_public_key(key):
+            return False
+        return any(_key_body(c["public_key"]) == _key_body(key) for c in self.ssh_clients())
+
     def ssh_clients(self):
         """Clients, die per SSH sichern (für authorized_keys)."""
         return [c for c in self.clients() if is_ssh(c)]

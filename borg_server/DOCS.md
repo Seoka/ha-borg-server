@@ -39,6 +39,11 @@ App-Konfiguration stehen nur drei Dinge.
 | `hdd_idle_minutes` | Spindown nach x Minuten (0 = aus). Viele USB-Adapter ignorieren das. |
 | `maintenance_time` | Uhrzeit der täglichen Wartung (`HH:MM`). |
 
+Einträge älterer Versionen (`clients`, `filesystem`, `label`,
+`mount_options`, `format_erase`, `format_confirm`) übernimmt die App beim
+Start, soweit sie heute noch etwas bedeuten (alte Clients werden zu
+SSH-Clients), und entfernt sie danach aus der Konfiguration.
+
 Der **Schutzmodus** kann an bleiben.
 
 ## Oberfläche

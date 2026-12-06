@@ -55,6 +55,16 @@ def set_lan_port(container_port, host_port):
     return api("/addons/self/options", method="POST", body={"network": network}) is not None
 
 
+def stored_options():
+    """App-Optionen, wie der Supervisor sie gespeichert hat (samt Einträgen, die das Schema nicht mehr kennt)."""
+    return self_info().get("options") or {}
+
+
+def replace_options(options):
+    """Gespeicherte App-Optionen vollständig ersetzen; was fehlt, ist danach weg (wirkt ohne Neustart)."""
+    return api("/addons/self/options", method="POST", body={"options": options}) is not None
+
+
 def restart_self():
     """App über den Supervisor neu starten."""
     return api("/addons/self/restart", method="POST", timeout=30) is not None
