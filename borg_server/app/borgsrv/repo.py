@@ -180,13 +180,17 @@ def clear_stale_locks():
     Nach einem harten Stopp (Neustart des Supervisors, Absturz) bleibt die Sperre der
     letzten Sitzung im Repo liegen. Der neue Container hat eine andere Host-ID, also
     hält borg sie nicht für verwaist, und jeder Client würde bis zur Wartezeit (12 h)
-    hängen. Gibt die Inhaber der aufgehobenen Sperre zurück, sonst None.
+    hängen. Dasselbe gilt für die Sperre im Cache von borg, die ein beim Stoppen
+    abgebrochenes ``borg create`` der App liegen lassen kann. Gibt die Inhaber der
+    aufgehobenen Sperren zurück, sonst None.
     """
-    exclusive = os.path.join(REPO, "lock.exclusive")
-    roster = os.path.join(REPO, "lock.roster")
-    if not (os.path.exists(exclusive) or os.path.exists(roster)):
+    lock_dirs = [REPO, *glob.glob(os.path.join(util.borg_env()["BORG_CACHE_DIR"], "*"))]
+    found = [d for d in lock_dirs if os.path.exists(os.path.join(d, "lock.exclusive"))
+             or os.path.exists(os.path.join(d, "lock.roster"))]
+    if not found:
         return None
-    holders = sorted(os.listdir(exclusive)) if os.path.isdir(exclusive) else []
+    holders = sorted({h for d in found if os.path.isdir(os.path.join(d, "lock.exclusive"))
+                      for h in os.listdir(os.path.join(d, "lock.exclusive"))})
     r = util.borg(["break-lock", REPO], timeout=120)
     if r.returncode != 0:
         raise RepoError(f"Verwaiste Sperre ließ sich nicht aufheben: {short_error(r)}")

@@ -15,6 +15,11 @@
   Einstellungen, übernommen wird nur per Klick. Das volle Backup enthält
   WLAN-Passwörter und Zugangsdaten der Shelly (Repo unverschlüsselt, siehe
   Doku).
+- **Verwaiste Sperre im borg-Cache**: Wurde ein `borg create` der App beim
+  Stoppen abgebrochen, konnte seine Sperre im Cache liegen bleiben. Nach dem
+  Neustart wartete dann jedes weitere Schreiben der App bis zu 12 Stunden.
+  Die App hebt beim Start jetzt auch diese Sperre auf (wie schon die im
+  Repo). Beim Stoppen beginnt die Shelly-Sicherung kein Archiv mehr.
 
 - **Alte App-Optionen werden übernommen und entfernt**: Aus Versionen vor
   0.4.4 standen in der gespeicherten Konfiguration noch `clients`,
