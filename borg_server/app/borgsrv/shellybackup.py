@@ -1,38 +1,44 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Shellys ins gemeinsame Repo sichern, eine nach der anderen, nie mehrere gleichzeitig.
 
-* Stufe 1, jeden Tag ab der Uhrzeit aus den Einstellungen, ohne Neustart: Einstellungen, Skripte,
-  Zeitpläne, Webhooks und KVS als JSON-Dateien (``shelly.configuration``).
-* Stufe 2, nur im Nachtfenster (``NIGHT_HOURS`` ab dieser Uhrzeit), nur bei Shellys mit Backup-Funktion
+* Stufe 1, jeden Tag ab dem Beginn des Zeitfensters des Shellys (``store.shelly_window``), ohne Neustart:
+  Einstellungen, Skripte, Zeitpläne, Webhooks und KVS als JSON-Dateien (``shelly.configuration``).
+* Stufe 2, nur in diesem Zeitfenster, nur bei Shellys mit Backup-Funktion
   und nur, wenn sich ``cfg_rev`` seit der letzten Vollsicherung geändert hat: Backup anfordern, neu
-  starten, warten, ``backup.zip`` holen. Neu gestartet wird nur, wenn der Client es erlaubt und an der
-  Shelly nichts läuft (``shelly.busy_reason``), höchstens ``MAX_REBOOTS_PER_NIGHT``-mal je Nacht;
-  sonst später im Fenster oder in der nächsten Nacht, nie tagsüber.
+  starten, warten, ``backup.zip`` (AES, Schlüssel nur in der App) holen, entpackt unter ``backup/`` ablegen
+  und den Shelly noch einmal neu starten, damit er die ZIP nicht mehr anbietet. Neu gestartet wird nur,
+  wenn der Client es erlaubt und seine Bedingungen passen (``shelly.busy_reason``), höchstens
+  ``MAX_REBOOTS_PER_NIGHT`` Versuche je Nacht; sonst später im Fenster oder in der nächsten Nacht, nie tagsüber.
 
-Jedes Archiv enthält die JSON-Dateien und die zuletzt geholte ZIP (dedupliziert, kostet also keinen
-Platz), so lässt sich jeder Stand vollständig zurückspielen. Was gesichert ist und wo Stufe 2 gerade
-steht, liegt auf der Platte (``.borgsrv/shelly.json``); nach einem Neustart der App geht es dort weiter.
+Jedes Archiv enthält die JSON-Dateien und das zuletzt geholte volle Backup entpackt (so dedupliziert
+borg besser), so lässt sich jeder Stand vollständig zurückspielen; ``pack_backup`` baut daraus wieder
+die ZIP für den Shelly. Was gesichert ist und wo Stufe 2 gerade steht, liegt auf der Platte (``.borgsrv/shelly.json``); nach einem Neustart der App geht es dort weiter.
 Nicht erreichbare Shellys werden übersprungen, als Fehler gezeigt und alle ``RETRY_MINUTES`` erneut versucht.
 """
 
 import datetime as dt
+import io
 import json
 import os
 import shutil
 import subprocess
 import threading
+import zipfile
 
 from . import repo, shelly, store, util
 
-DEFAULT_TIME = "03:30"
-NIGHT_HOURS = 3
 MAX_REBOOTS_PER_NIGHT = 2
 RETRY_MINUTES = int(os.environ.get("SHELLY_RETRY_MINUTES", "30"))
 TICK_SECONDS = int(os.environ.get("SHELLY_TICK_SECONDS", "60"))
 REBOOT_TIMEOUT_SECONDS = int(os.environ.get("SHELLY_REBOOT_TIMEOUT_SECONDS", "300"))
 POLL_SECONDS = float(os.environ.get("SHELLY_POLL_SECONDS", "5"))
+RESTART_TOLERANCE_SECONDS = 2
 COMPRESSION = "auto,zstd,3"
-ARCHIVE_PARTS = ("json", "backup.zip", "backup-info.json")
+ARCHIVE_PARTS = ("json", "backup", "backup-info.json")
+BACKUP_DIR = "backup"
+MAX_BACKUP_BYTES = 64 * 2**20
+AES_METHOD = 99
+MANIFEST = "manifest.json"
 
 
 def state_file():
@@ -54,16 +60,26 @@ def remove_work_dir(client_name):
     return True
 
 
-def window_start(now, at):
-    """Letzter Beginn des Nachtfensters (Uhrzeit ``at`` „HH:MM“) bis ``now``."""
-    hour, minute = (int(x) for x in at.split(":"))
+def _minutes(clock):
+    hour, minute = (int(x) for x in clock.split(":"))
+    return hour * 60 + minute
+
+
+def window_start(now, window):
+    """Letzter Beginn des Zeitfensters ``window`` (von, bis als „HH:MM“) bis ``now``."""
+    hour, minute = divmod(_minutes(window[0]), 60)
     start = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     return start if start <= now else start - dt.timedelta(days=1)
 
 
-def in_night(now, at):
-    """Liegt ``now`` im Nachtfenster, in dem neu gestartet werden darf?"""
-    return now - window_start(now, at) < dt.timedelta(hours=NIGHT_HOURS)
+def window_length(window):
+    """Dauer des Zeitfensters; „bis“ vor „von“ heißt: über Mitternacht."""
+    return dt.timedelta(minutes=(_minutes(window[1]) - _minutes(window[0])) % (24 * 60))
+
+
+def in_night(now, window):
+    """Liegt ``now`` im Zeitfenster, in dem neu gestartet werden darf?"""
+    return now - window_start(now, window) < window_length(window)
 
 
 def _minutes_since(iso_time, now):
@@ -76,27 +92,36 @@ def _before(iso_time, moment):
     return parsed is None or parsed < moment
 
 
-def reason_to_run(memory, now, at, just_started=False):
+def reason_to_run(memory, now, window, just_started=False):
     """Grund für einen Durchlauf dieser Shelly jetzt, oder None (siehe Modulbeschreibung).
 
     ``just_started``: erster Durchlauf nach dem Start der App; eine unterbrochene Vollsicherung geht dann sofort weiter.
     """
     since_attempt = _minutes_since(memory.get("attempt_at"), now)
     retry_allowed = since_attempt is None or since_attempt >= RETRY_MINUTES
-    night = in_night(now, at)
+    night = in_night(now, window)
     if memory.get("pending") and night and (retry_allowed or just_started):
         return "Vollsicherung fortsetzen"
     if memory.get("zip_not_archived") and (retry_allowed or just_started):
         return "volles Backup noch nicht archiviert"
     if memory.get("error") and not retry_allowed:
         return None
-    if _before(memory.get("archived_at"), window_start(now, at)):
+    if _before(memory.get("archived_at"), window_start(now, window)):
         return "täglicher Stand"
     if memory.get("error"):
         return "erneuter Versuch"
+    if night and memory.get("clear_device") and retry_allowed:
+        return "Backup vom Shelly entfernen"
     if night and memory.get("try_again") and retry_allowed:
         return "Vollsicherung nachholen"
     return None
+
+
+def _restarted(status, uptime_before, asked_at):
+    if uptime_before is None or asked_at is None:
+        return False
+    expected = uptime_before + (util.now() - asked_at).total_seconds()
+    return (status.get("uptime") or 0) < expected - RESTART_TOLERANCE_SECONDS
 
 
 def _new_backup(backup, pending):
@@ -123,6 +148,68 @@ def _hand_to_borg(path):
         for name in files:
             os.chown(os.path.join(root, name), uid, gid)
             os.chmod(os.path.join(root, name), 0o600)
+
+
+def _remove_if_exists(path):
+    if os.path.exists(path):
+        os.unlink(path)
+
+
+def unpack_backup(data, target, key=None):
+    """ZIP des Shellys (mit ``key`` AES-verschlüsselt) nach ``target`` entpacken, ersetzt den alten Stand.
+
+    Liefert [Name, Packart] je Eintrag; die Liste braucht ``pack_backup``, um die ZIP wieder zu bauen.
+    """
+    try:
+        infos = zipfile.ZipFile(io.BytesIO(data)).infolist()
+    except zipfile.BadZipFile as e:
+        raise shelly.ShellyError("backup.zip ist keine gültige ZIP") from e
+    if sum(i.file_size for i in infos) > MAX_BACKUP_BYTES:
+        raise shelly.ShellyError("backup.zip ist entpackt unerwartet groß")
+    fresh = target + ".neu"
+    shutil.rmtree(fresh, ignore_errors=True)
+    os.makedirs(fresh)
+    packed = target + ".zip"
+    with open(os.open(packed, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+        f.write(data)
+    try:
+        r = subprocess.run([util.SEVENZIP, "x", "-bd", "-y", "-snl", f"-p{key or ''}", f"-o{fresh}", packed],
+                           capture_output=True, text=True, timeout=300)
+    finally:
+        os.unlink(packed)
+    if r.returncode != 0:
+        shutil.rmtree(fresh, ignore_errors=True)
+        raise shelly.ShellyError("backup.zip ließ sich nicht entpacken")
+    shutil.rmtree(target, ignore_errors=True)
+    os.rename(fresh, target)
+    return [[i.filename, zipfile.ZIP_STORED if i.compress_type == AES_METHOD else i.compress_type] for i in infos]
+
+
+def _unencrypted_manifest(path):
+    with open(path, encoding="utf-8") as f:
+        manifest = json.load(f)
+    manifest["encrypt"] = False
+    return json.dumps(manifest, separators=(",", ":"))
+
+
+def pack_backup(source, entries, out_path):
+    """Aus dem entpackten Backup (``source``) wieder eine unverschlüsselte ZIP für den Shelly bauen.
+
+    Reihenfolge und Packart wie geliefert; im Manifest steht dann ``encrypt: false``.
+    """
+    known = {name for name, _method in entries}
+    extra = sorted(os.path.relpath(os.path.join(root, f), source).replace(os.sep, "/")
+                   for root, _dirs, files in os.walk(source) for f in files)
+    order = list(entries) + [[name, zipfile.ZIP_DEFLATED] for name in extra if name not in known]
+    with zipfile.ZipFile(out_path, "w") as archive:
+        for name, method in order:
+            path = os.path.join(source, *name.split("/"))
+            if name.endswith("/"):
+                archive.writestr(zipfile.ZipInfo(name), b"")
+            elif name == MANIFEST and os.path.isfile(path):
+                archive.writestr(name, _unencrypted_manifest(path), compress_type=method)
+            elif os.path.isfile(path):
+                archive.write(path, name, compress_type=method)
 
 
 def create_archive(client_name, template, clients, now, comment):
@@ -166,7 +253,7 @@ class Shellys:
         threading.Thread(target=self._loop, daemon=True, name="shelly").start()
 
     def request(self, client_name):
-        """Stufe 1 dieser Shelly sofort sichern (Stufe 2 nur, wenn gerade Nachtfenster ist)."""
+        """Stufe 1 dieser Shelly sofort sichern (Stufe 2 nur, wenn gerade ihr Zeitfenster ist)."""
         self.requested.add(client_name)
         self.wake.set()
 
@@ -188,41 +275,44 @@ class Shellys:
         if not clients or not util.is_mounted() or not repo.exists():
             return
         self.memories = util.read_json(state_file(), {})
-        at = self.store.settings().get("shelly_time") or DEFAULT_TIME
         for client in clients:
             if self.stopping.is_set():
                 return
+            window = store.shelly_window(client)
             memory = self.memories.setdefault(client["name"], {})
             by_hand = client["name"] in self.requested
             self.requested.discard(client["name"])
-            reason = "von Hand" if by_hand else reason_to_run(memory, util.now(), at, self.just_started)
+            reason = "von Hand" if by_hand else reason_to_run(memory, util.now(), window, self.just_started)
             if reason:
-                self._run(client, memory, at, reason, by_hand)
+                self._run(client, memory, window, reason, by_hand)
         self.just_started = False
 
     def _save(self):
         util.write_json(state_file(), self.memories)
 
-    def _run(self, client, memory, at, reason, by_hand):
+    def _run(self, client, memory, window, reason, by_hand):
         name = client["name"]
         now = util.now()
         self.running = name
         self.on_change()
         try:
-            self._back_up(client, memory, now, at, reason, by_hand)
+            self._back_up(client, memory, now, window, reason, by_hand)
         finally:
             self.running = None
             self._save()
             self.on_change()
 
-    def _back_up(self, client, memory, now, at, reason, by_hand):
+    def _back_up(self, client, memory, now, window, reason, by_hand):
         name, address = client["name"], client["address"]
         memory["attempt_at"] = util.iso(now)
         try:
             files = shelly.configuration(address)
             status = shelly.system_status(address)
+        except shelly.Unreachable as e:
+            self._fail(name, memory, now, str(e), detail=f"{address}: {e.detail}")
+            return
         except shelly.ShellyError as e:
-            self._fail(name, memory, now, f"Shelly {address}: {e}")
+            self._fail(name, memory, now, f"Abfrage fehlgeschlagen: {e}")
             return
         info = files["device-info.json"]
         memory.update(model=info.get("model"), firmware=info.get("ver"), supported=shelly.supports_backup(status),
@@ -231,14 +321,14 @@ class Shellys:
         os.makedirs(path, exist_ok=True)
         _write_files(path, files)
         full_error = None
-        if memory["supported"] and (in_night(now, at) or memory.get("pending")):
+        if memory["supported"] and (in_night(now, window) or memory.get("pending")):
             try:
-                self._full_backup(client, memory, status, now, at)
+                self._full_backup(client, memory, status, now, window)
             except shelly.ShellyError as e:
                 full_error = f"Vollsicherung: {e}"
         if self.stopping.is_set():
             return
-        if by_hand or memory.get("zip_not_archived") or _before(memory.get("archived_at"), window_start(now, at)):
+        if by_hand or memory.get("zip_not_archived") or _before(memory.get("archived_at"), window_start(now, window)):
             self._archive(name, memory, reason, info, address)
         if full_error:
             self._fail(name, memory, now, full_error)
@@ -246,9 +336,9 @@ class Shellys:
             memory.pop("error", None)
             memory.pop("error_since", None)
 
-    def _fail(self, name, memory, now, message):
+    def _fail(self, name, memory, now, message, detail=None):
         if memory.get("error") != message:
-            util.log.warning(f"[{name}] {message}")
+            util.log.warning(f"[{name}] {message}" + (f" ({detail})" if detail else ""))
         memory["error"] = message
         memory.setdefault("error_since", util.iso(now))
 
@@ -263,45 +353,97 @@ class Shellys:
         memory.pop("zip_not_archived", None)
         util.log.info(f"[{name}] Shelly gesichert ({reason}): {archive}")
 
-    def _full_backup(self, client, memory, status, now, at):
+    def _full_backup(self, client, memory, status, now, window):
         address = client["address"]
         pending = memory.get("pending")
         backup = status.get("backup") or {}
         if pending and _new_backup(backup, pending):
-            self._fetch(client, memory, backup)
+            self._fetch(client, memory, backup, pending.get("key"))
+            self._clear_device(client, memory, status)
             return
-        has_zip = os.path.exists(os.path.join(work_dir(client["name"]), "backup.zip"))
-        if not pending and has_zip and (memory.get("full") or {}).get("cfg_rev") == status.get("cfg_rev"):
+        if not in_night(now, window):
+            return
+        if not pending and (memory.get("clear_device") or backup.get("created")):
+            memory["clear_device"] = True
+            self._clear_device(client, memory, status)
+            if memory.get("clear_device"):
+                return
+            status = shelly.system_status(address)
+            backup = status.get("backup") or {}
+        has_backup = os.path.isdir(os.path.join(work_dir(client["name"]), BACKUP_DIR))
+        if not pending and has_backup and (memory.get("full") or {}).get("cfg_rev") == status.get("cfg_rev"):
             memory.pop("waiting", None)
             memory.pop("try_again", None)
             return
-        if not in_night(now, at):
-            return
-        refusal, try_again = self._reboot_refusal(client, memory, now, at)
+        refusal, try_again = self._reboot_refusal(client, memory, now, window)
         if refusal:
             memory.update(waiting=refusal, try_again=try_again)
             return
         memory["pending"] = {"previous_created": backup.get("created"), "uptime": status.get("uptime"),
                              "since": util.iso(now)}
-        memory["reboots"] = {"night": util.iso(window_start(now, at)), "count": self._reboots_tonight(memory, now, at) + 1}
+        memory["reboots"] = {"night": util.iso(window_start(now, window)),
+                             "count": self._reboots_tonight(memory, now, window) + 1}
         self._save()
-        shelly.create_backup(address)
+        memory["pending"]["key"] = shelly.create_backup(address).get("key")
+        self._save()
         shelly.reboot(address)
         util.log.info(f"[{client['name']}] Shelly startet für die Vollsicherung neu ({address}).")
-        self._fetch(client, memory, self._wait_for_new_backup(address, memory["pending"]))
+        self._fetch(client, memory, self._wait_for_new_backup(address, memory["pending"]), memory["pending"]["key"])
+        self._clear_device(client, memory, shelly.system_status(address))
 
     @staticmethod
-    def _reboots_tonight(memory, now, at):
+    def _reboots_tonight(memory, now, window):
         reboots = memory.get("reboots") or {}
-        return reboots.get("count", 0) if reboots.get("night") == util.iso(window_start(now, at)) else 0
+        return reboots.get("count", 0) if reboots.get("night") == util.iso(window_start(now, window)) else 0
 
-    def _reboot_refusal(self, client, memory, now, at):
-        if client.get("reboot_allowed") is False:
-            return "Neustart für diese Shelly ausgeschaltet, keine Vollsicherung", False
-        if self._reboots_tonight(memory, now, at) >= MAX_REBOOTS_PER_NIGHT:
+    def _reboot_refusal(self, client, memory, now, window):
+        if not store.shelly_options(client)["reboot_allowed"]:
+            return "Neustart für diesen Shelly ausgeschaltet, keine Vollsicherung", False
+        if self._reboots_tonight(memory, now, window) >= MAX_REBOOTS_PER_NIGHT:
             return "Vollsicherung heute Nacht schon zweimal versucht, nächste Nacht wieder", False
-        busy = shelly.busy_reason(shelly.device_status(client["address"]))
+        busy = self._busy(client)
         return (f"Neustart verschoben: {busy}", True) if busy else (None, False)
+
+    @staticmethod
+    def _busy(client):
+        options = store.shelly_options(client)
+        return shelly.busy_reason(shelly.device_status(client["address"]), options["reboot_only_when_off"],
+                                  options["reboot_max_watts"])
+
+    def _clear_device(self, client, memory, status):
+        if not store.shelly_options(client)["reboot_allowed"]:
+            memory["waiting"] = "Der Shelly bietet noch ein altes volles Backup an (Neustart ausgeschaltet)"
+            memory.pop("clear_device", None)
+            return
+        busy = self._busy(client)
+        if busy:
+            memory.update(clear_device=True, try_again=True,
+                          waiting=f"Backup liegt noch verschlüsselt auf dem Shelly, Neustart zum Entfernen verschoben: {busy}")
+            return
+        memory["clear_device"] = True
+        self._save()
+        shelly.reboot(client["address"])
+        util.log.info(f"[{client['name']}] Shelly startet neu, damit er das Backup nicht mehr anbietet.")
+        self._wait_until_cleared(client["address"], status.get("uptime"), util.now())
+        memory.pop("clear_device", None)
+        memory.pop("waiting", None)
+        memory.pop("try_again", None)
+
+    def _wait_until_cleared(self, address, uptime_before, asked_at):
+        deadline = util.now() + dt.timedelta(seconds=REBOOT_TIMEOUT_SECONDS)
+        rebooted = False
+        while util.now() < deadline:
+            if self.stopping.wait(POLL_SECONDS):
+                raise shelly.ShellyError("App wird beendet, geht nach dem Start weiter")
+            try:
+                status = shelly.system_status(address)
+            except shelly.ShellyError:
+                rebooted = True
+                continue
+            rebooted = rebooted or _restarted(status, uptime_before, asked_at)
+            if rebooted and not (status.get("backup") or {}).get("created"):
+                return
+        raise shelly.ShellyError(f"Shelly bietet nach {REBOOT_TIMEOUT_SECONDS // 60} min noch das Backup an")
 
     def _wait_for_new_backup(self, address, pending):
         deadline = util.now() + dt.timedelta(seconds=REBOOT_TIMEOUT_SECONDS)
@@ -314,27 +456,27 @@ class Shellys:
             except shelly.ShellyError:
                 rebooted = True
                 continue
-            rebooted = rebooted or (status.get("uptime") or 0) < (pending.get("uptime") or 0)
+            rebooted = rebooted or _restarted(status, pending.get("uptime"), util.parse_time(pending.get("since")))
             backup = status.get("backup") or {}
             if _new_backup(backup, pending):
                 return backup
             if rebooted and "error" in backup:
-                raise shelly.ShellyError("die Shelly meldet einen Fehler beim Bauen des Backups")
+                raise shelly.ShellyError("der Shelly meldet einen Fehler beim Bauen des Backups")
         raise shelly.ShellyError(f"nach {REBOOT_TIMEOUT_SECONDS // 60} min kein neues Backup")
 
-    def _fetch(self, client, memory, backup):
+    def _fetch(self, client, memory, backup, key):
         address, name = client["address"], client["name"]
         data = shelly.download_backup(address)
         if not data:
             raise shelly.ShellyError("backup.zip fehlt")
         cfg_rev = shelly.system_status(address).get("cfg_rev")
         path = work_dir(name)
-        with open(os.path.join(path, "backup.zip"), "wb") as f:
-            f.write(data)
+        entries = unpack_backup(data, os.path.join(path, BACKUP_DIR), key)
+        _remove_if_exists(os.path.join(path, "backup.zip"))
         full = {"cfg_rev": cfg_rev, "created": backup.get("created"), "fetched_at": util.iso(util.now()),
-                "model": memory.get("model"), "firmware": memory.get("firmware")}
-        util.write_json(os.path.join(path, "backup-info.json"), full)
-        memory.update(full=full, cfg_rev=cfg_rev, zip_not_archived=True)
+                "model": memory.get("model"), "firmware": memory.get("firmware"), "zip_bytes": len(data)}
+        util.write_json(os.path.join(path, "backup-info.json"), {**full, "zip_entries": entries})
+        memory.update(full=full, cfg_rev=cfg_rev, zip_not_archived=True, clear_device=True)
         memory.pop("pending", None)
         memory.pop("waiting", None)
         memory.pop("try_again", None)

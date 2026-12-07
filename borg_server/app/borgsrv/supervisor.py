@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Zugriff auf die Supervisor-API (nur was die App mit Rolle "default" darf)."""
 
+import ipaddress
 import json
 import os
 import urllib.error
@@ -91,3 +92,25 @@ def mqtt():
                 "username": os.environ.get("MQTT_USER", ""), "password": os.environ.get("MQTT_PASSWORD", ""),
                 "ssl": False}
     return api("/services/mqtt")
+
+
+def home_network():
+    """Heimnetz des HA-Hosts (Haupt-Schnittstelle, höchstens /24 um seine IP), z. B. „192.168.178.0/24“, oder None."""
+    interfaces = (api("/network/info") or {}).get("interfaces") or []
+    for interface in sorted(interfaces, key=lambda i: not i.get("primary")):
+        for address in (interface.get("ipv4") or {}).get("address") or []:
+            network = _sensible_network(address)
+            if network:
+                return network
+    return os.environ.get("HOME_NETWORK") or None
+
+
+def _sensible_network(address):
+    try:
+        own = ipaddress.ip_interface(address)
+    except ValueError:
+        return None
+    if own.version != 4 or not own.is_private or own.is_loopback:
+        return None
+    prefix = max(own.network.prefixlen, 24)
+    return str(ipaddress.ip_interface(f"{own.ip}/{prefix}").network)

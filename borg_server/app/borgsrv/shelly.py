@@ -2,8 +2,8 @@
 """Mit einer Shelly (Gen2 und neuer) im Heimnetz sprechen: RPC über HTTP, ohne Passwort.
 
 Nur lesende Aufrufe, dazu für die Vollsicherung ``Sys.CreateBackup`` und ``Shelly.Reboot``.
-Ob eine Shelly gerade etwas schaltet, entscheidet ``busy_reason``: Neu gestartet wird nur
-eine Shelly, an der kein Ausgang an ist und kaum Strom fließt.
+Ob eine Shelly gerade etwas schaltet, entscheidet ``busy_reason`` nach den Bedingungen des Clients
+(Ausgänge aus, höchstens so viel Watt).
 """
 
 import concurrent.futures
@@ -20,6 +20,8 @@ SCAN_MAX_ADDRESSES = 256
 BUSY_WATTS = 5.0
 MOVING_COVER_STATES = ("opening", "closing")
 METHOD_MISSING_CODES = (-114, 404)
+COMPONENT_NAMES = {"switch": "Ausgang", "cover": "Rollladen", "light": "Licht", "rgb": "Licht", "rgbw": "Licht",
+                   "cct": "Licht", "pm1": "Messung", "em1": "Messung"}
 SCRIPT_CHUNK = 2048
 
 
@@ -28,7 +30,11 @@ class ShellyError(Exception):
 
 
 class Unreachable(ShellyError):
-    """Shelly antwortet nicht (aus, nicht im Netz, falsche Adresse)."""
+    """Shelly antwortet nicht (aus, nicht im Netz, falsche Adresse); ``detail`` sagt fürs Log, woran es lag."""
+
+    def __init__(self, detail):
+        super().__init__("Der Shelly antwortet nicht. Ist er eingeschaltet und im WLAN, stimmt die Adresse?")
+        self.detail = detail
 
 
 class MethodMissing(ShellyError):
@@ -45,7 +51,7 @@ def _open(request, timeout):
     except urllib.error.HTTPError:
         raise
     except (urllib.error.URLError, OSError, TimeoutError) as e:
-        raise Unreachable(f"nicht erreichbar ({getattr(e, 'reason', e)})") from e
+        raise Unreachable(str(getattr(e, "reason", e))) from e
 
 
 def rpc(address, method, params=None, timeout=TIMEOUT):
@@ -165,18 +171,30 @@ def supports_backup(sys_status):
     return "backup" in sys_status
 
 
-def busy_reason(device_status):
-    """Warum die Shelly jetzt nicht neu starten darf (Ausgang an, Strom fließt, Rollladen fährt), sonst None."""
+def component_name(component):
+    """Teil eines Shellys verständlich: „switch:0“ -> „Ausgang 1“, „cover:1“ -> „Rollladen 2“."""
+    kind, _, number = component.partition(":")
+    label = COMPONENT_NAMES.get(kind, kind)
+    return f"{label} {int(number) + 1}" if number.isdigit() else label
+
+
+def busy_reason(device_status, only_when_off=True, max_watts=BUSY_WATTS):
+    """Warum die Shelly jetzt nicht neu starten darf, sonst None.
+
+    ``only_when_off``: nicht, solange ein Ausgang an ist oder ein Rollladen fährt.
+    ``max_watts``: nicht, solange an einem Ausgang mehr fließt (None = egal).
+    """
     for component, values in sorted(device_status.items()):
         if not isinstance(values, dict):
             continue
-        if values.get("output") is True:
-            return f"{component} ist eingeschaltet"
+        name = component_name(component)
+        if only_when_off and values.get("output") is True:
+            return f"{name} ist eingeschaltet"
+        if only_when_off and values.get("state") in MOVING_COVER_STATES:
+            return f"{name} fährt gerade"
         watts = values.get("apower")
-        if isinstance(watts, (int, float)) and watts > BUSY_WATTS:
-            return f"an {component} fließen {watts:.0f} W"
-        if values.get("state") in MOVING_COVER_STATES:
-            return f"{component} fährt gerade"
+        if max_watts is not None and isinstance(watts, (int, float)) and watts > max_watts:
+            return f"an {name} fließen {watts:.0f} W"
     return None
 
 
@@ -186,8 +204,12 @@ def device_status(address):
 
 
 def create_backup(address):
-    """Backup anfordern; die Shelly baut es erst beim nächsten Start (``reboot``)."""
-    return rpc(address, "Sys.CreateBackup", {"encrypt": False})
+    """Verschlüsseltes Backup anfordern; der Shelly baut es erst beim nächsten Start (``reboot``).
+
+    Liefert ``key``: Nur damit lässt sich die ZIP öffnen, der Shelly merkt ihn sich nicht. Bis zum nächsten
+    Neustart bietet er die ZIP unter ``/backup.zip`` an.
+    """
+    return rpc(address, "Sys.CreateBackup", {"encrypt": True})
 
 
 def reboot(address):

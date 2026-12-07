@@ -95,14 +95,26 @@ def sync_setup_info(app, c):
 
 def shelly_setup_info(app, c):
     """Was die App mit einer Shelly macht: nichts auf der Shelly einzurichten."""
-    at = app.store.settings().get("shelly_time") or shellybackup.DEFAULT_TIME
+    options = store.shelly_options(c)
     lines = [
-        f"Auf der Shelly ist nichts einzurichten. Die App fragt sie unter http://{c['address']}/rpc ab.",
-        "Jeden Tag: Einstellungen, Skripte, Zeitpläne, Webhooks und KVS (ohne Neustart).",
-        f"Nachts ab {at}: volles Backup mit Neustart, nur wenn sich etwas geändert hat und an der Shelly nichts läuft"
-        + ("." if c.get("reboot_allowed") is not False else " (für diese Shelly ausgeschaltet)."),
+        f"Auf dem Shelly ist nichts einzurichten. Die App fragt ihn unter http://{c['address']}/rpc ab.",
+        f"Jeden Tag ab {options['full_backup_from']}: Einstellungen, Skripte, Zeitpläne, Webhooks und KVS (ohne Neustart).",
+        f"Zwischen {options['full_backup_from']} und {options['full_backup_to']}: " + shelly_full_backup_rule(options),
     ]
     return {"script": "\n".join(lines)}
+
+
+def shelly_full_backup_rule(options):
+    """Die Neustart-Bedingungen einer Shelly in einem Satz."""
+    if not options["reboot_allowed"]:
+        return "kein volles Backup (Neustart ausgeschaltet)."
+    conditions = ["sich etwas geändert hat"]
+    if options["reboot_only_when_off"]:
+        conditions.append("nichts eingeschaltet ist")
+    if options["reboot_max_watts"] is not None:
+        conditions.append(f"höchstens {options['reboot_max_watts']} W fließen")
+    joined = conditions[0] if len(conditions) == 1 else ", ".join(conditions[:-1]) + " und " + conditions[-1]
+    return f"volles Backup mit Neustart, nur wenn {joined}."
 
 
 def ha_setup_info(app, c, token=None):
@@ -524,18 +536,21 @@ def _delete_client(app, request):
 
 
 def _scan_shellys(app, request):
-    text = request.body.get("range") or app.store.settings().get("shelly_range") or ""
+    text = str(request.body.get("range") or app.store.settings().get("shelly_range") or "").strip()
+    whole_network = not text
+    if whole_network:
+        text = supervisor.home_network() or ""
+    if not text:
+        raise ApiError(400, "Heimnetz nicht erkannt. Bitte einen Bereich angeben, z. B. 192.168.178.70-89.")
     try:
         addresses = shelly.addresses_in_range(text)
     except ValueError as e:
         raise ApiError(400, str(e)) from e
-    if not addresses:
-        raise ApiError(400, "Erst einen Bereich angeben, z. B. 192.168.178.70-89.")
     known = app.store.shelly_addresses()
     found = shelly.scan(addresses)
     for device in found:
         device["client"] = known.get(device["address"])
-    return {"range": text, "searched": len(addresses), "found": found}
+    return {"range": text, "whole_network": whole_network, "searched": len(addresses), "found": found}
 
 
 def _back_up_shelly_now(app, request):

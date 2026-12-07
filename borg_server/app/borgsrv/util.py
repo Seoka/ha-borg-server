@@ -15,6 +15,7 @@ MOUNT_POINT = os.environ.get("MOUNT_POINT", "/backup-disk")
 SCRIPTS = os.environ.get("SCRIPTS_DIR", "/opt/borg-server/scripts")
 APP_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BORG_USER = "borg"
+SEVENZIP = next((p for p in ("/usr/bin/7zz", "/usr/bin/7z") if os.path.exists(p)), "7z")
 TEST_MODE = os.environ.get("BORG_SERVER_TEST") == "1"
 
 log = logging.getLogger("borg")

@@ -237,13 +237,14 @@ function syncSummary(c, sv) {
   return `<small>Gerät ${device}. ${folders ? "Ordner: " + folders : "Noch kein Ordner geteilt."}</small>`;
 }
 
+const SHELLY_DEFAULTS = { full_backup_from: "03:30", full_backup_to: "06:30", reboot_allowed: true, reboot_only_when_off: true, reboot_max_watts: 5 };
 function shellyView(name) { return ((state.shelly || {}).clients || {})[name] || {}; }
 
 function shellySummary(c) {
   const v = shellyView(c.name);
   const device = `${esc(v.model || "Shelly")} unter ${esc(c.address)}`;
   let full;
-  if (v.supported === false) full = "Volles Backup: kann diese Shelly nicht (nur Einstellungen).";
+  if (v.supported === false) full = "Volles Backup: kann dieser Shelly nicht (nur Einstellungen).";
   else if (v.pending) full = "Volles Backup: läuft (Shelly startet neu).";
   else if (v.full) full = `Volles Backup vom ${when(v.full.fetched_at)}${v.full.cfg_rev === v.cfg_rev ? ", aktuell" : ", seitdem geändert"}.`;
   else full = "Volles Backup: noch keins.";
@@ -279,7 +280,7 @@ function renderClients() {
              <div><span>Backup-Schlüssel</span><b>${keySinceText(c.backup_key && c.backup_key.set && c.backup_key.since)}</b></div>`
              : sync ? `<div><span>Gerät</span><b title="${esc(c.device_id)}">${c.device_id ? "gekoppelt: " + esc(c.device_id.slice(0, 7)) : "noch keins"}</b></div>`
              : c.kind === "shelly" ? `<div><span>Adresse</span><b>${esc(c.address)}</b></div>
-             <div><span>Volles Backup</span><b>${c.reboot_allowed ? "nachts, mit Neustart" : "aus (kein Neustart)"}</b></div>`
+             <div><span>Volles Backup</span><b>${c.reboot_allowed ? `${esc(c.full_backup_from)}–${esc(c.full_backup_to)}, mit Neustart` : "aus (kein Neustart)"}</b></div>`
              : `<div><span>Key</span><b>${keySinceText(c.key_since)}</b></div>`}
       </div>
       ${ha ? storedEncryptedWarning(c.name) : ""}
@@ -443,6 +444,12 @@ function updateAllowed() {
 const form = $("#client-form");
 const F = (n) => form.elements[n];
 
+function updateShellyOptions() {
+  $("#shelly-reboot-options").classList.toggle("hidden", !form.reboot_allowed.checked);
+  form.reboot_only_when_off.closest("label").classList.toggle("hidden", !form.reboot_allowed.checked);
+}
+form.reboot_allowed.addEventListener("change", updateShellyOptions);
+
 function openClientForm(name, kind) {
   editing = name || null;
   form.reset();
@@ -469,9 +476,19 @@ function openClientForm(name, kind) {
     form.allowed_from.value = c.allowed_mode === "detected" ? "" : c.allowed_from || "";
     form.address.value = c.address || "";
     form.reboot_allowed.checked = c.reboot_allowed !== false;
+    form.reboot_only_when_off.checked = c.reboot_only_when_off !== false;
+    form.full_backup_from.value = c.full_backup_from || SHELLY_DEFAULTS.full_backup_from;
+    form.full_backup_to.value = c.full_backup_to || SHELLY_DEFAULTS.full_backup_to;
+    form.reboot_max_watts.value = c.reboot_max_watts ?? "";
   } else if (kind) {
     form.kind.value = kind;
   }
+  if (!editing) {
+    form.full_backup_from.value = SHELLY_DEFAULTS.full_backup_from;
+    form.full_backup_to.value = SHELLY_DEFAULTS.full_backup_to;
+    form.reboot_max_watts.value = SHELLY_DEFAULTS.reboot_max_watts;
+  }
+  updateShellyOptions();
   updateRetention();
   updateKind();
   renderHaConnection(edited);
@@ -497,7 +514,7 @@ const ADD_KIND_TEXT = {
   ssh: "Rechner, Server oder NAS sichern mit borg über einen SSH-Key. Die Aufbewahrung regelt die App.",
   ha: "Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit eigenem Token. Die Aufbewahrung regelt die App.",
   sync: "Handy (Android), Windows-Rechner oder Mac ohne borg: Das Gerät schickt Ordner mit Syncthing hierher, die App sichert sie als Archiv. Die Aufbewahrung regelt die App.",
-  shelly: "Eine Shelly im Heimnetz: Die App holt jeden Tag ihre Einstellungen und nachts das volle Backup. Mehrere auf einmal: Einstellungen → Shellys suchen.",
+  shelly: "Ein Shelly im Heimnetz: Die App holt jeden Tag seine Einstellungen und im Zeitfenster das volle Backup. Mehrere auf einmal: Einstellungen → Shellys suchen.",
 };
 const ADD_PORT_NOTE = {
   ha: "Dafür braucht die App einen Port im LAN, über den das andere Home Assistant sie erreicht.",
@@ -527,7 +544,9 @@ form.addEventListener("submit", async (ev) => {
     redetect: !!(f.redetect && f.redetect.checked),
     retention: f.retention.value, keep, keep_within: f.keep_within.value.trim() };
   const body = f.kind.value === "ssh" ? { ...common, public_key: f.public_key.value.trim() }
-    : f.kind.value === "shelly" ? { ...common, address: f.address.value.trim(), reboot_allowed: f.reboot_allowed.checked } : common;
+    : f.kind.value === "shelly" ? { ...common, address: f.address.value.trim(), reboot_allowed: f.reboot_allowed.checked,
+        reboot_only_when_off: f.reboot_only_when_off.checked, full_backup_from: f.full_backup_from.value,
+        full_backup_to: f.full_backup_to.value, reboot_max_watts: f.reboot_max_watts.value.trim() } : common;
   try {
     const c = editing ? await api("clients/" + encodeURIComponent(editing), "POST", body) : await api("clients", "POST", body);
     closeClientForm();
@@ -727,6 +746,7 @@ function openDownload(name) {
   dlArchive = bkData.archives.find((a) => a.name === name);
   $("#dl-name").textContent = name;
   $("#dl-format").querySelector('[value="ha"]').disabled = !isHa(dlArchive.client);
+  $("#dl-format").querySelector('[value="shelly"]').disabled = !String(dlArchive.client || "").startsWith("shelly-");
   $("#dl-format").value = "tar.gz";
   $("#dl-password").value = "";
   $("#dl-status").textContent = "";
@@ -912,7 +932,7 @@ function attachInfoToTitles() {
 
 function precedingTitle(el) {
   let node = el.previousElementSibling;
-  while (node && node.tagName !== "H2") node = node.previousElementSibling;
+  while (node && !["H2", "H3"].includes(node.tagName)) node = node.previousElementSibling;
   return node;
 }
 attachInfoToTitles();
@@ -1019,15 +1039,16 @@ $("#btn-shelly-scan").addEventListener("click", async (ev) => {
 
 function renderShellyScan(r) {
   const box = $("#shelly-scan");
-  if (!r.found.length) { box.innerHTML = `<small>${r.searched} Adressen gefragt, keine Shelly gefunden.</small>`; return; }
-  box.innerHTML = `<small>${r.searched} Adressen gefragt, ${r.found.length} Shellys gefunden:</small>` + r.found.map((d, i) => `
+  const where = r.whole_network ? `Ganzes Heimnetz (${esc(r.range)}): ` : "";
+  if (!r.found.length) { box.innerHTML = `<small>${where}${r.searched} Adressen gefragt, kein Shelly gefunden.</small>`; return; }
+  box.innerHTML = `<small>${where}${r.searched} Adressen gefragt, ${r.found.length} Shellys gefunden:</small>` + r.found.map((d, i) => `
     <div class="job row"><span><b>${esc(d.name || d.id)}</b> · ${esc(d.address)} · ${esc(d.model || "")}${d.supports_backup === false ? " · nur Einstellungen" : ""}</span>
       <span>${d.client ? badge("schon da: " + d.client, "ok") : `<button type="button" class="small" data-take-shelly="${i}">Übernehmen</button>`}</span></div>`).join("");
   box.querySelectorAll("[data-take-shelly]").forEach((b) => b.addEventListener("click", async () => {
     const d = r.found[+b.dataset.takeShelly];
     try {
       const c = await api("clients", "POST", { kind: "shelly", name: d.suggested_name, title: d.name || "", address: d.address,
-        reboot_allowed: true, retention: "standard", keep: {}, keep_within: "", overdue_hours: 26, allowed_mode: "any", allowed_from: "" });
+        ...SHELLY_DEFAULTS, retention: "standard", keep: {}, keep_within: "", overdue_hours: 26, allowed_mode: "any", allowed_from: "" });
       d.client = c.name;
       renderShellyScan(r);
       load();
@@ -1042,7 +1063,6 @@ async function loadSettings() {
   sform.check.value = s.check || "sun";
   sform.check_data.value = s.check_data ? "1" : "";
   sform.buffer_gib.value = s.buffer_gib || 20;
-  sform.shelly_time.value = s.shelly_time || "03:30";
   sform.shelly_range.value = s.shelly_range || "";
   mqttSetup = { groups: s.mqtt_data_groups || {}, clients: s.client_names || [], connected: s.mqtt_connected || {} };
   $("#mqtt-brokers").innerHTML = (s.mqtt_brokers || []).map(brokerHtml).join("");
@@ -1073,7 +1093,7 @@ sform.addEventListener("submit", async (ev) => {
     await api("settings", "POST", {
       client_host: sform.client_host.value.trim(), archive_template: tpl,
       check: sform.check.value, check_data: sform.check_data.value === "1", buffer_gib: Number(sform.buffer_gib.value),
-      shelly_time: sform.shelly_time.value, shelly_range: sform.shelly_range.value.trim(),
+      shelly_range: sform.shelly_range.value.trim(),
       mqtt_brokers: [...document.querySelectorAll("#mqtt-brokers .broker")].map(readBroker),
     });
     $("#settings-error").classList.add("hidden");

@@ -37,6 +37,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 label { display: block; margin: 10px 0; font-weight: 600; font-size: 14px; }
 input, select, textarea { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; font: inherit; font-weight: 400;
   color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; }
+input[type=time] { padding-top: 7px; padding-bottom: 7px; }
 textarea { font-family: ui-monospace, Menlo, monospace; font-size: 12.5px; }
 label.check { display: flex; gap: 10px; align-items: flex-start; font-weight: 400; }
 label.check input { width: auto; margin-top: 3px; flex: none; }
