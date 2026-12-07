@@ -303,7 +303,7 @@ class Shellys:
             self.on_change()
 
     def _back_up(self, client, memory, now, window, reason, by_hand):
-        name, address = client["name"], client["address"]
+        name, address = client["name"], store.shelly_endpoint(client)
         memory["attempt_at"] = util.iso(now)
         try:
             files = shelly.configuration(address)
@@ -354,7 +354,7 @@ class Shellys:
         util.log.info(f"[{name}] Shelly gesichert ({reason}): {archive}")
 
     def _full_backup(self, client, memory, status, now, window):
-        address = client["address"]
+        address = store.shelly_endpoint(client)
         pending = memory.get("pending")
         backup = status.get("backup") or {}
         if pending and _new_backup(backup, pending):
@@ -407,7 +407,7 @@ class Shellys:
     @staticmethod
     def _busy(client):
         options = store.shelly_options(client)
-        return shelly.busy_reason(shelly.device_status(client["address"]), options["reboot_only_when_off"],
+        return shelly.busy_reason(shelly.device_status(store.shelly_endpoint(client)), options["reboot_only_when_off"],
                                   options["reboot_max_watts"])
 
     def _clear_device(self, client, memory, status):
@@ -422,9 +422,9 @@ class Shellys:
             return
         memory["clear_device"] = True
         self._save()
-        shelly.reboot(client["address"])
+        shelly.reboot(store.shelly_endpoint(client))
         util.log.info(f"[{client['name']}] Shelly startet neu, damit er das Backup nicht mehr anbietet.")
-        self._wait_until_cleared(client["address"], status.get("uptime"), util.now())
+        self._wait_until_cleared(store.shelly_endpoint(client), status.get("uptime"), util.now())
         memory.pop("clear_device", None)
         memory.pop("waiting", None)
         memory.pop("try_again", None)
@@ -465,7 +465,7 @@ class Shellys:
         raise shelly.ShellyError(f"nach {REBOOT_TIMEOUT_SECONDS // 60} min kein neues Backup")
 
     def _fetch(self, client, memory, backup, key):
-        address, name = client["address"], client["name"]
+        address, name = store.shelly_endpoint(client), client["name"]
         data = shelly.download_backup(address)
         if not data:
             raise shelly.ShellyError("backup.zip fehlt")

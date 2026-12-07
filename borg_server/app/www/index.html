@@ -156,6 +156,12 @@
             <input name="address" placeholder="z. B. 192.168.178.70" spellcheck="false" autocapitalize="off">
             <small>Feste IP (in der FRITZ!Box zuweisen). Kein Passwort auf dem Shelly.</small>
           </label>
+          <details class="advanced"><summary>Erweitert</summary>
+            <label>Port
+              <input name="port" type="number" min="1" max="65535" placeholder="80">
+              <small>Normalerweise nicht ändern: Shellys antworten auf Port 80. Nur für Sonderfälle (z. B. Weiterleitung).</small>
+            </label>
+          </details>
           <h3>Volles Backup</h3>
           <details class="info"><summary>Was wird gesichert?</summary>
             <p>Jeden Tag ohne Neustart: Einstellungen, Skripte, Zeitpläne, Webhooks und gespeicherte Werte (KVS).</p>

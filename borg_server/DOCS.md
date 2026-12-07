@@ -122,7 +122,8 @@ wählen (mit kurzer Erklärung darunter) und „Hinzufügen“ drücken. Die
   borg): Name, Aufbewahrung, „Überfällig nach“ und erlaubte Adressen. Danach
   zeigt die App die Geräte-ID dieses Servers als QR-Code, die Adresse und
   eine Anleitung je Gerät (siehe „Handys und Geräte mit Syncthing“).
-- **Shelly (Heimnetz)** (Shelly Gen2 und neuer): Name, Adresse (feste IP),
+- **Shelly (Heimnetz)** (Shelly Gen2 und neuer): Name, Adresse (feste IP, ohne
+  Port; der Port steht unter „Erweitert“, Standard 80, normalerweise nicht ändern),
   Aufbewahrung, ob das volle Backup mit Neustart laufen darf, sein
   Zeitfenster (von–bis) und die Bedingungen für den Neustart. Der Name
   bekommt immer `shelly-` vorne. Mehrere Shellys auf einmal findet die

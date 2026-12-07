@@ -99,6 +99,7 @@ SHELLY_DEFAULTS = {
     "reboot_max_watts": 5,
 }
 SHELLY_MAX_WATTS = 100000
+SHELLY_DEFAULT_PORT = 80
 LEGACY_LAN_SETTINGS = ("ha_lan", "ha_lan_from")
 BUFFER_GIB_MAX = 2000
 
@@ -138,6 +139,19 @@ def is_sync(client):
 def is_shelly(client):
     """Ist der Client eine Shelly im Heimnetz, die die App selbst abfragt?"""
     return client.get("kind") == KIND_SHELLY
+
+
+def shelly_host_port(client):
+    """IP und Port eines Shellys; alte Clients hatten den Port noch in der Adresse."""
+    match = SHELLY_ADDRESS_RE.match(str(client.get("address") or ""))
+    host = match["host"] if match else client.get("address")
+    return host, int(client.get("port") or (match and match["port"]) or SHELLY_DEFAULT_PORT)
+
+
+def shelly_endpoint(client):
+    """Wo die App den Shelly fragt: „IP“ oder, bei anderem Port als 80, „IP:Port“."""
+    host, port = shelly_host_port(client)
+    return host if port == SHELLY_DEFAULT_PORT else f"{host}:{port}"
 
 
 def shelly_window(client):
@@ -354,7 +368,7 @@ def _validate_shelly(client, existing):
         client["name"] = SHELLY_PREFIX + str(client.get("name", "")).strip()
     client["name"] = _validated_name(client, existing)
     client["kind"] = KIND_SHELLY
-    client["address"] = _validated_shelly_address(client.get("address"))
+    client["address"], client["port"] = _validated_shelly_address(client.get("address"), client.get("port"))
     for field in ("full_backup_from", "full_backup_to"):
         client[field] = _validated_time(client.get(field) or SHELLY_DEFAULTS[field])
     if client["full_backup_from"] == client["full_backup_to"]:
@@ -386,12 +400,14 @@ def _validated_watts(value):
     return int(watts) if watts.is_integer() else watts
 
 
-def _validated_shelly_address(value):
-    address = str(value or "").strip()
-    match = SHELLY_ADDRESS_RE.match(address)
-    if not match or (match["port"] and not 0 < int(match["port"]) < 65536):
-        raise ValidationError("Adresse der Shelly: IP (z. B. 192.168.178.70), ohne http://.")
-    return address
+def _validated_shelly_address(value, port):
+    match = SHELLY_ADDRESS_RE.match(str(value or "").strip())
+    if not match:
+        raise ValidationError("Adresse des Shellys: IP (z. B. 192.168.178.70), ohne http:// und ohne Port.")
+    port_text = str(port if port not in (None, "") else match["port"] or SHELLY_DEFAULT_PORT).strip()
+    if not port_text.isdigit() or not 0 < int(port_text) < 65536:
+        raise ValidationError("Port des Shellys: 1 bis 65535, normalerweise 80.")
+    return match["host"], int(port_text)
 
 
 def _validated_device_id(value):
@@ -455,6 +471,8 @@ def public_view(c):
         v["device_id"] = c.get("device_id") or ""
     elif is_shelly(c):
         v.update(shelly_options(c))
+        v["address"], v["port"] = shelly_host_port(c)
+        v["endpoint"] = shelly_endpoint(c)
     else:
         v["fingerprint"] = fingerprint(c["public_key"])
         v["key_since"] = c.get("key_since") or c.get("created_at")
@@ -707,13 +725,13 @@ class Store:
     @staticmethod
     def _ensure_address_unused(clients, client):
         owner = next((x["name"] for x in clients if x["name"] != client["name"] and is_shelly(x)
-                      and x.get("address") == client["address"]), None)
+                      and shelly_endpoint(x) == shelly_endpoint(client)), None)
         if owner:
             raise ValidationError(f"Diese Adresse gehört schon zu „{owner}“.")
 
     def shelly_addresses(self):
-        """Adresse -> Client-Name aller Shelly-Clients."""
-        return {c["address"]: c["name"] for c in self.clients() if is_shelly(c)}
+        """Adresse (wie ``shelly_endpoint``) -> Client-Name aller Shelly-Clients."""
+        return {shelly_endpoint(c): c["name"] for c in self.clients() if is_shelly(c)}
 
     def sync_clients(self):
         """Clients, die per Syncthing in den Eingang schicken."""
