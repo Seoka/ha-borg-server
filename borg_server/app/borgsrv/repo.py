@@ -276,6 +276,13 @@ def stamp(path=REPO):
     return max((os.path.getmtime(p), p) for p in idx) if idx else None
 
 
+def new_archive_name(template, client_name, clients, now):
+    """Freier Name nach dem Schema der App für ein neues Archiv dieses Clients."""
+    names = [a["name"] for a in archives(template=template, clients=clients)]
+    counter = naming.counter_for(template, client_name, names, clients)
+    return naming.unique_name(template, client_name, now, set(names), counter=counter)
+
+
 def archives(force=False, path=REPO, template=None, clients=None):
     """Alle Archive (ältestes zuerst) mit Client, Zeit, Größe; zwischengespeichert bis zum nächsten Commit."""
     if not os.path.isfile(os.path.join(path, "config")):

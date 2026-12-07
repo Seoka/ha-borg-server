@@ -23,6 +23,7 @@ from . import (
     mqttbrokers,
     naming,
     repo,
+    shellybackup,
     smart,
     sshd,
     store,
@@ -51,7 +52,8 @@ class App:
         self.opts = util.options()
         self.disk_value = self.opts.get("disk") or ""
         self.store = store.Store()
-        self.archive_status = archivestatus.ArchiveStatus(self.store, self._ha_status_per_client)
+        self.archive_status = archivestatus.ArchiveStatus(self.store, self._ha_status_per_client,
+                                                          lambda: self.shellys.errors())
         self.sshd = sshd.Sshd()
         self.mqtt = mqtt.Hub(self.on_command, VERSION)
         self.disk_error = None
@@ -65,6 +67,8 @@ class App:
         self.ha_status = {}
         self.inbox = inbox.Inbox(self.store, self.template, self.client_names, self.refresh_status, self.repo_turn,
                                  self.disk_lock)
+        self.shellys = shellybackup.Shellys(self.store, self.template, self.client_names, self.refresh_status,
+                                            self.repo_turn, self.disk_lock)
 
     def _ha_status_per_client(self):
         return {**(self.ha_status or {}), "receiving": haagent.receiving()}
@@ -494,6 +498,7 @@ class App:
         threading.Thread(target=transfer.worker, args=(self.publish, self.stopping), daemon=True,
                          name="transfer").start()
         self.inbox.start(self.stopping)
+        self.shellys.start(self.stopping)
         self.stopping.wait()
         self.shutdown()
 

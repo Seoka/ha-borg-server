@@ -27,6 +27,7 @@ from borgsrv import (
     web,
 )
 from conftest import borg_create, make_source
+from fakeshelly import FakeShelly
 
 MiB = 1024 * 1024
 
@@ -605,3 +606,26 @@ def test_legacy_options_are_migrated_at_start_and_logged(app, ssh_key, monkeypat
     app._migrate_legacy_options()
     assert "Clients aus der alten App-Konfiguration gibt es schon: alt." in caplog.text
     assert "Alte App-Optionen entfernt: clients, label, format_erase." in caplog.text
+
+
+def test_shellys_via_ui(app, monkeypatch, request):
+    device = FakeShelly()
+    request.addfinalizer(device.stop)
+    st, c, _ = api(app, "POST", "/api/clients", {"name": "kueche", "kind": "shelly", "address": device.address})
+    assert st == 200 and c["name"] == "shelly-kueche" and "nichts einzurichten" in c["setup"]["script"]
+    state = api(app, "GET", "/api/state")[1]
+    assert "shelly-kueche" in state["shelly"]["clients"] and state["shelly"]["running"] is None
+    in_range = web.shelly.addresses_in_range
+    monkeypatch.setattr(web.shelly, "addresses_in_range", lambda text: [device.address] if text else [])
+    st, r, _ = api(app, "POST", "/api/shelly/scan", {"range": "egal"})
+    assert st == 200 and r["found"][0]["client"] == "shelly-kueche"
+    assert api(app, "POST", "/api/shelly/scan", {})[0] == 400
+    monkeypatch.setattr(web.shelly, "addresses_in_range", in_range)
+    assert api(app, "POST", "/api/shelly/scan", {"range": "kaputt"})[0] == 400
+    assert api(app, "POST", "/api/clients/shelly-kueche/shelly-now", {})[0] == 200
+    assert "shelly-kueche" in app.shellys.requested
+    assert api(app, "POST", "/api/clients/homeassistant/shelly-now", {})[0] == 400
+    os.makedirs(web.shellybackup.work_dir("shelly-kueche"))
+    assert api(app, "DELETE", "/api/clients/shelly-kueche")[0] == 200
+    assert not os.path.exists(web.shellybackup.work_dir("shelly-kueche"))
+    assert json.dumps(state).count("geheim") == 0

@@ -163,7 +163,8 @@ function renderRepos() {
     const sv = syncView(c.name);
     const syncing = sync && (sv.folders || []).some((f) => f.state !== "idle" || f.need_bytes);
     const archiving = sync && ((state.sync || {}).archiving || {}).client === c.name;
-    if (archiving) st = badge("sichert", "run");
+    const shelly = c.kind === "shelly";
+    if (archiving || (shelly && (state.shelly || {}).running === c.name)) st = badge("sichert", "run");
     else if (sync && !c.device_id) st = badge("Gerät nicht gekoppelt", "warn");
     else if (syncing) st = badge("gleicht ab", "run");
     else if (act.state === "sichert") st = badge("sichert", "run");
@@ -178,7 +179,7 @@ function renderRepos() {
     const haError = ha ? (state.ha_backups || {}).error : sync ? (state.sync || {}).error : "";
     const err = r.error || (m.state === "fehler" ? m.message : "") || haError;
     return `<div class="card">
-      <div class="row"><h2>${esc(clientTitle(c))} ${ha ? badge(KIND_LABEL.ha, "info") : sync ? badge("Syncthing", "info") : ""}</h2><span>${st}</span></div>
+      <div class="row"><h2>${esc(clientTitle(c))} ${ha ? badge(KIND_LABEL.ha, "info") : sync ? badge("Syncthing", "info") : shelly ? badge("Shelly", "info") : ""}</h2><span>${st}</span></div>
       <div class="kv">
         <div><span>Letztes Backup</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
         <div><span>Archive</span><b>${r.archives ?? 0}${r.checkpoints ? ` + ${r.checkpoints} unvollst.` : ""}${buf && buf.archives ? ` + ${buf.archives} gepuffert` : ""}</b></div>
@@ -190,13 +191,17 @@ function renderRepos() {
       ${act.state === "sichert" ? (ha ? `<small>Home Assistant lädt hoch seit ${when(act.since)}: ${size(act.bytes)}${act.size ? " von " + size(act.size) : ""}</small>` : `<small>Läuft seit ${when(act.since)}, ${size(act.bytes)} neu übertragen${act.mode === "puffer" ? " (in den Puffer)" : ""}</small>`) : ""}
       ${buf && !act.state ? `<small>${r.transferring ? "Wird ins Repo übertragen" : "Im Puffer, Übertragung ins Repo folgt"}${ha ? "" : ": " + size(buf.bytes)}</small>` : ""}
       ${sync ? syncSummary(c, sv) : ""}
+      ${shelly ? shellySummary(c) : ""}
       ${r.last_archive ? `<small>Letztes Archiv: <code>${esc(r.last_archive)}</code></small>` : ""}
       ${err ? `<div class="error">${esc(err)}</div>` : ""}
       <div class="actions">
         ${ha ? "" : `<button class="small ghost" data-run="maintenance" data-name="${esc(c.name)}">Aufräumen</button>`}
+        ${shelly ? `<button class="small ghost" data-shelly-now="${esc(c.name)}">Jetzt sichern</button>` : ""}
         <button class="small ghost" data-backups="${esc(c.name)}">Backups</button>
       </div></div>`;
   }).join("");
+  list.querySelectorAll("[data-shelly-now]").forEach((b) =>
+    b.addEventListener("click", () => backUpShellyNow(b.dataset.shellyNow)));
   list.querySelectorAll("[data-run]").forEach((b) =>
     b.addEventListener("click", () => run(b.dataset.run, b.dataset.name)));
   list.querySelectorAll("[data-backups]").forEach((b) =>
@@ -220,7 +225,7 @@ $("#btn-check").addEventListener("click", () => run("check"));
 // Clients --------------------------------------------------------------
 let editing = null;
 
-const KIND_LABEL = { ssh: "Rechner/Server (SSH)", ha: "Home Assistant", sync: "Handy/Gerät (Syncthing)" };
+const KIND_LABEL = { ssh: "Rechner/Server (SSH)", ha: "Home Assistant", sync: "Handy/Gerät (Syncthing)", shelly: "Shelly" };
 
 function syncView(name) { return ((state.sync || {}).clients || {})[name] || {}; }
 
@@ -230,6 +235,23 @@ function syncSummary(c, sv) {
   const folders = (sv.folders || []).map((f) => `${esc(f.label)}: ${f.global_files} Dateien, ${size(f.global_bytes)}` +
     (f.need_bytes ? `, fehlt noch ${size(f.need_bytes)}` : "") + (f.error ? ` (${esc(f.error)})` : "")).join(" · ");
   return `<small>Gerät ${device}. ${folders ? "Ordner: " + folders : "Noch kein Ordner geteilt."}</small>`;
+}
+
+function shellyView(name) { return ((state.shelly || {}).clients || {})[name] || {}; }
+
+function shellySummary(c) {
+  const v = shellyView(c.name);
+  const device = `${esc(v.model || "Shelly")} unter ${esc(c.address)}`;
+  let full;
+  if (v.supported === false) full = "Volles Backup: kann diese Shelly nicht (nur Einstellungen).";
+  else if (v.pending) full = "Volles Backup: läuft (Shelly startet neu).";
+  else if (v.full) full = `Volles Backup vom ${when(v.full.fetched_at)}${v.full.cfg_rev === v.cfg_rev ? ", aktuell" : ", seitdem geändert"}.`;
+  else full = "Volles Backup: noch keins.";
+  return `<small>${device}. ${full}${v.waiting ? " " + esc(v.waiting) + "." : ""}</small>`;
+}
+
+async function backUpShellyNow(name) {
+  try { await api("clients/" + encodeURIComponent(name) + "/shelly-now", "POST", {}); setTimeout(load, 3000); } catch (e) { alert(e.message); }
 }
 
 function clientTitle(c) { return c.display_name || c.name; }
@@ -251,11 +273,13 @@ function renderClients() {
       <div class="row"><h2>${esc(clientTitle(c))}</h2><span>${badge(KIND_LABEL[c.kind] || c.kind, "info")}</span></div>
       <div class="kv">
         <div><span>Aufbewahrung</span><b>${esc(c.retention_text || RETENTION[c.retention] || c.retention)}</b></div>
-        <div><span>Erlaubt von</span><b>${esc(allowedText(c))}</b></div>
+        ${c.kind === "shelly" ? "" : `<div><span>Erlaubt von</span><b>${esc(allowedText(c))}</b></div>`}
         <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
         ${ha ? `<div><span>Zugang</span><b>${c.local ? "automatisch" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
              <div><span>Backup-Schlüssel</span><b>${keySinceText(c.backup_key && c.backup_key.set && c.backup_key.since)}</b></div>`
              : sync ? `<div><span>Gerät</span><b title="${esc(c.device_id)}">${c.device_id ? "gekoppelt: " + esc(c.device_id.slice(0, 7)) : "noch keins"}</b></div>`
+             : c.kind === "shelly" ? `<div><span>Adresse</span><b>${esc(c.address)}</b></div>
+             <div><span>Volles Backup</span><b>${c.reboot_allowed ? "nachts, mit Neustart" : "aus (kein Neustart)"}</b></div>`
              : `<div><span>Key</span><b>${keySinceText(c.key_since)}</b></div>`}
       </div>
       ${ha ? storedEncryptedWarning(c.name) : ""}
@@ -390,10 +414,15 @@ async function setLanPort(value, kind = "ha") {
 function updateKind() {
   const ha = form.kind.value === "ha";
   const sync = form.kind.value === "sync";
+  const shelly = form.kind.value === "shelly";
   $("#ha-fields").classList.toggle("hidden", !ha || !!editing);
   $("#sync-fields").classList.toggle("hidden", !sync || !!editing);
-  $("#ssh-fields").classList.toggle("hidden", ha || sync);
-  form.public_key.required = !ha && !sync;
+  $("#shelly-fields").classList.toggle("hidden", !shelly);
+  $("#ssh-fields").classList.toggle("hidden", ha || sync || shelly);
+  $("#allowed-label").classList.toggle("hidden", shelly);
+  form.public_key.required = !ha && !sync && !shelly;
+  form.address.required = shelly;
+  if (!editing) F("name").placeholder = shelly ? "z. B. kueche-schalter (wird zu shelly-…)" : "z. B. seoka";
   form.allowed_mode.querySelector('[value="detected"]').hidden = !ha;
   if (!ha && form.allowed_mode.value === "detected") form.allowed_mode.value = "any";
   updateAllowed();
@@ -438,6 +467,8 @@ function openClientForm(name, kind) {
     F("title").value = c.title || "";
     form.allowed_mode.value = c.allowed_mode || "any";
     form.allowed_from.value = c.allowed_mode === "detected" ? "" : c.allowed_from || "";
+    form.address.value = c.address || "";
+    form.reboot_allowed.checked = c.reboot_allowed !== false;
   } else if (kind) {
     form.kind.value = kind;
   }
@@ -466,6 +497,7 @@ const ADD_KIND_TEXT = {
   ssh: "Rechner, Server oder NAS sichern mit borg über einen SSH-Key. Die Aufbewahrung regelt die App.",
   ha: "Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit eigenem Token. Die Aufbewahrung regelt die App.",
   sync: "Handy (Android), Windows-Rechner oder Mac ohne borg: Das Gerät schickt Ordner mit Syncthing hierher, die App sichert sie als Archiv. Die Aufbewahrung regelt die App.",
+  shelly: "Eine Shelly im Heimnetz: Die App holt jeden Tag ihre Einstellungen und nachts das volle Backup. Mehrere auf einmal: Einstellungen → Shellys suchen.",
 };
 const ADD_PORT_NOTE = {
   ha: "Dafür braucht die App einen Port im LAN, über den das andere Home Assistant sie erreicht.",
@@ -494,7 +526,8 @@ form.addEventListener("submit", async (ev) => {
     overdue_hours: +f.overdue_hours.value || 0, allowed_mode: f.allowed_mode.value, allowed_from: f.allowed_from.value.trim(),
     redetect: !!(f.redetect && f.redetect.checked),
     retention: f.retention.value, keep, keep_within: f.keep_within.value.trim() };
-  const body = f.kind.value === "ssh" ? { ...common, public_key: f.public_key.value.trim() } : common;
+  const body = f.kind.value === "ssh" ? { ...common, public_key: f.public_key.value.trim() }
+    : f.kind.value === "shelly" ? { ...common, address: f.address.value.trim(), reboot_allowed: f.reboot_allowed.checked } : common;
   try {
     const c = editing ? await api("clients/" + encodeURIComponent(editing), "POST", body) : await api("clients", "POST", body);
     closeClientForm();
@@ -972,6 +1005,36 @@ $("#mqtt-brokers").addEventListener("click", (ev) => {
   }
 });
 
+$("#btn-shelly-scan").addEventListener("click", async (ev) => {
+  const box = $("#shelly-scan");
+  ev.target.disabled = true;
+  box.innerHTML = "<small>Suche läuft …</small>";
+  try {
+    const r = await api("shelly/scan", "POST", { range: sform.shelly_range.value.trim() });
+    renderShellyScan(r);
+  } catch (e) {
+    box.innerHTML = `<div class="error">${esc(e.message)}</div>`;
+  } finally { ev.target.disabled = false; }
+});
+
+function renderShellyScan(r) {
+  const box = $("#shelly-scan");
+  if (!r.found.length) { box.innerHTML = `<small>${r.searched} Adressen gefragt, keine Shelly gefunden.</small>`; return; }
+  box.innerHTML = `<small>${r.searched} Adressen gefragt, ${r.found.length} Shellys gefunden:</small>` + r.found.map((d, i) => `
+    <div class="job row"><span><b>${esc(d.name || d.id)}</b> · ${esc(d.address)} · ${esc(d.model || "")}${d.supports_backup === false ? " · nur Einstellungen" : ""}</span>
+      <span>${d.client ? badge("schon da: " + d.client, "ok") : `<button type="button" class="small" data-take-shelly="${i}">Übernehmen</button>`}</span></div>`).join("");
+  box.querySelectorAll("[data-take-shelly]").forEach((b) => b.addEventListener("click", async () => {
+    const d = r.found[+b.dataset.takeShelly];
+    try {
+      const c = await api("clients", "POST", { kind: "shelly", name: d.suggested_name, title: d.name || "", address: d.address,
+        reboot_allowed: true, retention: "standard", keep: {}, keep_within: "", overdue_hours: 26, allowed_mode: "any", allowed_from: "" });
+      d.client = c.name;
+      renderShellyScan(r);
+      load();
+    } catch (e) { alert(e.message); }
+  }));
+}
+
 async function loadSettings() {
   const s = await api("settings");
   sform.client_host.value = s.client_host || "";
@@ -979,6 +1042,8 @@ async function loadSettings() {
   sform.check.value = s.check || "sun";
   sform.check_data.value = s.check_data ? "1" : "";
   sform.buffer_gib.value = s.buffer_gib || 20;
+  sform.shelly_time.value = s.shelly_time || "03:30";
+  sform.shelly_range.value = s.shelly_range || "";
   mqttSetup = { groups: s.mqtt_data_groups || {}, clients: s.client_names || [], connected: s.mqtt_connected || {} };
   $("#mqtt-brokers").innerHTML = (s.mqtt_brokers || []).map(brokerHtml).join("");
   const b = state && state.server && state.server.buffer;
@@ -1008,6 +1073,7 @@ sform.addEventListener("submit", async (ev) => {
     await api("settings", "POST", {
       client_host: sform.client_host.value.trim(), archive_template: tpl,
       check: sform.check.value, check_data: sform.check_data.value === "1", buffer_gib: Number(sform.buffer_gib.value),
+      shelly_time: sform.shelly_time.value, shelly_range: sform.shelly_range.value.trim(),
       mqtt_brokers: [...document.querySelectorAll("#mqtt-brokers .broker")].map(readBroker),
     });
     $("#settings-error").classList.add("hidden");

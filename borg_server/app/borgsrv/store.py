@@ -3,10 +3,11 @@
 
 /data gehört der App und ist in ihren Home-Assistant-Backups enthalten.
 
-Es gibt drei Arten von Clients: ``ssh`` (Borg über SSH mit Public-Key),
-``ha`` (eine Home-Assistant-Instanz über den Backup-Speicherort, mit Token) und
+Es gibt vier Arten von Clients: ``ssh`` (Borg über SSH mit Public-Key),
+``ha`` (eine Home-Assistant-Instanz über den Backup-Speicherort, mit Token),
 ``sync`` (ein Gerät, das seine Dateien per Syncthing in den Eingang schickt, mit
-seiner Geräte-ID; siehe ``syncthing`` und ``inbox``).
+seiner Geräte-ID; siehe ``syncthing`` und ``inbox``) und ``shelly`` (eine Shelly im
+Heimnetz mit ihrer IP, die App holt ihre Einstellungen selbst; siehe ``shellybackup``).
 Den HA-Client ``homeassistant`` (das HA, in dem die App läuft) gibt es immer;
 sein Token kommt über die Supervisor-Erkennung. Von den Tokens weiterer
 HA-Clients steht nur der SHA-256-Hash in ``clients.json``.
@@ -23,7 +24,7 @@ import subprocess
 import tempfile
 import threading
 
-from . import identity, mqttbrokers, naming, util
+from . import identity, mqttbrokers, naming, shelly, util
 
 CLIENTS_FILE = os.path.join(util.DATA_DIR, "clients.json")
 SETTINGS_FILE = os.path.join(util.DATA_DIR, "settings.json")
@@ -65,7 +66,11 @@ RETENTION_BEFORE_0_4_7 = "client"
 KIND_SSH = "ssh"
 KIND_HA = "ha"
 KIND_SYNC = "sync"
-KINDS = (KIND_SSH, KIND_HA, KIND_SYNC)
+KIND_SHELLY = "shelly"
+KINDS = (KIND_SSH, KIND_HA, KIND_SYNC, KIND_SHELLY)
+SHELLY_PREFIX = "shelly-"
+SHELLY_ADDRESS_RE = re.compile(r"^(?P<host>[A-Za-z0-9.\-]{1,253})(:(?P<port>[0-9]{1,5}))?$")
+TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 LOCAL_HA = "homeassistant"
 RESERVED = (LOCAL_HA,)
 HA_ONLY_FIELDS = ("token_hash",)
@@ -84,6 +89,8 @@ DEFAULT_SETTINGS = {
     "check": "sun",
     "check_data": False,
     "buffer_gib": 20,
+    "shelly_time": "03:30",
+    "shelly_range": "",
 }
 LEGACY_LAN_SETTINGS = ("ha_lan", "ha_lan_from")
 BUFFER_GIB_MAX = 2000
@@ -119,6 +126,11 @@ def is_ha(client):
 def is_sync(client):
     """Schickt der Client seine Dateien per Syncthing in den Eingang?"""
     return client.get("kind") == KIND_SYNC
+
+
+def is_shelly(client):
+    """Ist der Client eine Shelly im Heimnetz, die die App selbst abfragt?"""
+    return client.get("kind") == KIND_SHELLY
 
 
 def is_ssh(client):
@@ -313,6 +325,27 @@ def _validate_sync(client, existing):
     return client
 
 
+def _validate_shelly(client, existing):
+    client = {k: v for k, v in client.items() if k not in SSH_ONLY_FIELDS}
+    if not existing and not str(client.get("name", "")).startswith(SHELLY_PREFIX):
+        client["name"] = SHELLY_PREFIX + str(client.get("name", "")).strip()
+    client["name"] = _validated_name(client, existing)
+    client["kind"] = KIND_SHELLY
+    client["address"] = _validated_shelly_address(client.get("address"))
+    client["reboot_allowed"] = client.get("reboot_allowed") is not False
+    _apply_common(client, existing)
+    client.setdefault("created_at", util.iso(util.now()))
+    return client
+
+
+def _validated_shelly_address(value):
+    address = str(value or "").strip()
+    match = SHELLY_ADDRESS_RE.match(address)
+    if not match or (match["port"] and not 0 < int(match["port"]) < 65536):
+        raise ValidationError("Adresse der Shelly: IP (z. B. 192.168.178.70), ohne http://.")
+    return address
+
+
 def _validated_device_id(value):
     device_id = str(value or "").strip()
     if device_id and not SYNC_DEVICE_ID_RE.match(device_id):
@@ -345,6 +378,8 @@ def validate(data, existing=None):
         return _validate_ha(client, existing)
     if kind == KIND_SYNC:
         return _validate_sync(client, existing)
+    if kind == KIND_SHELLY:
+        return _validate_shelly(client, existing)
     client.pop("kind", None)
 
     client["name"] = _validated_name(client, existing)
@@ -370,6 +405,8 @@ def public_view(c):
         v["has_token"] = v["local"] or bool(c.get("token_hash"))
     elif is_sync(c):
         v["device_id"] = c.get("device_id") or ""
+    elif is_shelly(c):
+        v["reboot_allowed"] = c.get("reboot_allowed") is not False
     else:
         v["fingerprint"] = fingerprint(c["public_key"])
         v["key_since"] = c.get("key_since") or c.get("created_at")
@@ -437,6 +474,19 @@ def _apply_buffer_size(settings, data):
     if not 1 <= gib <= BUFFER_GIB_MAX:
         raise ValidationError(f"Puffer: 1 bis {BUFFER_GIB_MAX} GiB.")
     settings["buffer_gib"] = gib
+
+
+def _apply_shelly(settings, data):
+    at = str(data.get("shelly_time", settings["shelly_time"]) or "").strip()
+    if not TIME_RE.match(at):
+        raise ValidationError("Uhrzeit der Shelly-Vollsicherung: HH:MM, z. B. 03:30.")
+    settings["shelly_time"] = at
+    address_range = str(data.get("shelly_range", settings["shelly_range"]) or "").strip()
+    try:
+        shelly.addresses_in_range(address_range)
+    except ValueError as e:
+        raise ValidationError(str(e)) from e
+    settings["shelly_range"] = address_range
 
 
 def _apply_mqtt_brokers(settings, data):
@@ -555,6 +605,8 @@ class Store:
                 self._ensure_key_unused(clients, client)
             if is_sync(client):
                 self._ensure_device_unused(clients, client)
+            if is_shelly(client):
+                self._ensure_address_unused(clients, client)
             self._save([x for x in clients if x["name"] != client["name"]] + [client])
             return client
 
@@ -607,6 +659,17 @@ class Store:
         if owner:
             raise ValidationError(f"Dieses Gerät gehört schon zu „{owner}“.")
 
+    @staticmethod
+    def _ensure_address_unused(clients, client):
+        owner = next((x["name"] for x in clients if x["name"] != client["name"] and is_shelly(x)
+                      and x.get("address") == client["address"]), None)
+        if owner:
+            raise ValidationError(f"Diese Adresse gehört schon zu „{owner}“.")
+
+    def shelly_addresses(self):
+        """Adresse -> Client-Name aller Shelly-Clients."""
+        return {c["address"]: c["name"] for c in self.clients() if is_shelly(c)}
+
     def sync_clients(self):
         """Clients, die per Syncthing in den Eingang schicken."""
         return [c for c in self.clients() if is_sync(c)]
@@ -646,6 +709,7 @@ class Store:
             _apply_archive_template(s, data)
             _apply_check(s, data)
             _apply_buffer_size(s, data)
+            _apply_shelly(s, data)
             _apply_mqtt_brokers(s, data)
             util.write_json(SETTINGS_FILE, s)
             mirror()

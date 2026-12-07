@@ -87,6 +87,7 @@
           <option value="ssh">Rechner/Server (SSH)</option>
           <option value="sync">Handy/Gerät (Syncthing)</option>
           <option value="ha">Home Assistant</option>
+          <option value="shelly">Shelly (Heimnetz)</option>
         </select>
         <button class="small" id="btn-add-client">Hinzufügen</button>
       </div>
@@ -105,6 +106,7 @@
             <option value="ssh">Rechner/Server (SSH)</option>
             <option value="sync">Handy/Gerät (Syncthing: Android, Windows, macOS, Linux)</option>
             <option value="ha">Home Assistant (weitere Instanz als Backup-Speicherort)</option>
+            <option value="shelly">Shelly (Gen2 und neuer, im Heimnetz)</option>
           </select>
           <small>Lässt sich später nicht ändern.</small>
         </label>
@@ -148,6 +150,21 @@
             der Aufbewahrung hier. Der Eingang ist eine zusätzliche Kopie der Dateien auf der Platte.</p>
         </div>
 
+        <div id="shelly-fields" class="hidden">
+          <label>Adresse der Shelly
+            <input name="address" placeholder="z. B. 192.168.178.70" spellcheck="false" autocapitalize="off">
+            <small>Feste IP (in der FRITZ!Box zuweisen). Kein Passwort auf der Shelly.</small>
+          </label>
+          <label class="inline"><input type="checkbox" name="reboot_allowed" checked> Volles Backup mit Neustart (nachts)</label>
+          <details class="info"><summary>Was wird gesichert?</summary>
+            <p>Jeden Tag ohne Neustart: Einstellungen, Skripte, Zeitpläne, Webhooks und gespeicherte Werte (KVS).</p>
+            <p>Nachts zusätzlich das volle Backup der Shelly, aber nur, wenn sich seit dem letzten etwas geändert hat. Dafür
+              muss die Shelly einmal neu starten. Das passiert nur, wenn an ihr gerade nichts eingeschaltet ist und kaum Strom
+              fließt; sonst versucht es die App später in der Nacht oder in der nächsten Nacht, nie tagsüber.</p>
+            <p>Das volle Backup enthält WLAN-Passwort und Zugangsdaten der Shelly. Es liegt im Repo, das nicht verschlüsselt ist.</p>
+          </details>
+        </div>
+
         <div id="sync-device" class="hidden">
           <h3>Gerät</h3>
           <div id="sync-device-body"></div>
@@ -187,7 +204,7 @@ cat ~/.ssh/borg_ha.pub</pre>
             <input type="number" min="0" max="2160" name="overdue_hours" value="26">
             <small>0 = nie melden</small>
           </label>
-          <label>Erlaubt von
+          <label id="allowed-label">Erlaubt von
             <select name="allowed_mode">
               <option value="any">überall</option>
               <option value="detected">erkannt (erste Verbindung)</option>
@@ -329,6 +346,25 @@ cat ~/.ssh/borg_ha.pub</pre>
       </details>
       <div id="mqtt-brokers"></div>
       <div class="actions"><button type="button" class="ghost small" id="btn-add-broker">+ Broker</button></div>
+
+      <h2>Shellys</h2>
+      <div class="grid">
+        <label>Volles Backup ab
+          <input name="shelly_time" type="time" required>
+          <small>Neustarts nur in den 3 Stunden danach.</small>
+        </label>
+        <label>Suchen im Bereich
+          <input name="shelly_range" placeholder="z. B. 192.168.178.70-89" spellcheck="false">
+        </label>
+      </div>
+      <div class="actions"><button type="button" class="ghost small" id="btn-shelly-scan">Shellys suchen</button></div>
+      <div id="shelly-scan"></div>
+      <details class="info"><summary>Wie funktioniert das?</summary>
+        <p>Die Suche fragt jede Adresse im Bereich und zeigt, wo eine Shelly antwortet. Übernommen wird nur, was du
+          anklickst; jede Shelly wird ein eigener Client <code>shelly-…</code>.</p>
+        <p>Die vollen Backups enthalten WLAN-Passwörter, Cloud-Zugang und Matter-Schlüssel der Shellys. Das Repo ist nicht
+          verschlüsselt: Wer die Platte hat, kann sie lesen.</p>
+      </details>
 
       <h2>Prüfung des Repos</h2>
       <div class="grid">
