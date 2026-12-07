@@ -10,9 +10,10 @@ from . import maintenance, naming, repo, store, transfer, usage, util
 class ArchiveStatus:
     """Archivliste des Repos und Zustand je Client; liest die Liste nur nach einem neuen Commit neu."""
 
-    def __init__(self, st: store.Store, ha_status=None):
+    def __init__(self, st: store.Store, ha_status=None, device_errors=None):
         self.store = st
         self.ha_status = ha_status or (lambda: {})
+        self.device_errors = device_errors or (lambda: {})
         self.error = None
         self.size = None
         self.items = []
@@ -49,6 +50,7 @@ class ArchiveStatus:
         active = repo.sessions()
         buffered = self._buffer_status()
         ha = self.ha_status() or {}
+        device_errors = self.device_errors() or {}
         out = {}
         for client in self.store.clients():
             name = client["name"]
@@ -59,6 +61,8 @@ class ArchiveStatus:
                 _apply_ha(entry, name, ha)
             else:
                 self._apply_buffered(entry, buffered["clients"].get(name) or {})
+            if device_errors.get(name):
+                entry.update(state="fehler", error=device_errors[name])
             entry["overdue"] = overdue(client, entry)
             out[name] = entry
         return out

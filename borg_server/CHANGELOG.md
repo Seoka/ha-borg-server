@@ -2,6 +2,27 @@
 
 ## Unveröffentlicht
 
+- **Shellys sichern**: Neue Client-Art „Shelly (Heimnetz)“ für Shellys Gen2
+  und neuer, je Shelly ein eigener Client `shelly-<name>` im gemeinsamen
+  Repo. Jeden Tag ohne Neustart: Einstellungen, Skripte, Zeitpläne, Webhooks
+  und KVS als JSON. Nachts (Uhrzeit einstellbar, Standard 03:30) das volle
+  Backup der Shelly mit Neustart, aber nur bei geänderter Konfiguration,
+  nur bei Shellys, die das können, und nur, wenn an der Shelly gerade nichts
+  eingeschaltet ist und kaum Strom fließt; höchstens zweimal je Nacht, nie
+  tagsüber. Immer eine Shelly nach der anderen. Nicht erreichbare Shellys
+  werden übersprungen und als Fehler gezeigt. Ein Neustart der App mitten
+  im vollen Backup setzt danach wieder an. Suche im IP-Bereich unter
+  Einstellungen, übernommen wird nur per Klick. Das volle Backup enthält
+  WLAN-Passwörter und Zugangsdaten der Shelly (Repo unverschlüsselt, siehe
+  Doku).
+- **Verwaiste Sperre im borg-Cache**: Wurde ein `borg create` der App beim
+  Stoppen abgebrochen, konnte seine Sperre im Cache liegen bleiben. Nach dem
+  Neustart wartete dann jedes weitere Schreiben der App bis zu 12 Stunden.
+  Die App hebt beim Start jetzt auch diese Sperre auf (wie schon die im
+  Repo). Beim Stoppen beginnt die Shelly-Sicherung kein Archiv mehr.
+- **Formular „Client bearbeiten“**: „Überfällig nach“ und „Erlaubt von“
+  standen versehentlich in Schreibmaschinenschrift.
+
 - **Alte App-Optionen werden übernommen und entfernt**: Aus Versionen vor
   0.4.4 standen in der gespeicherten Konfiguration noch `clients`,
   `filesystem`, `label`, `format_erase`, `format_confirm` (und ggf.

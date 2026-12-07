@@ -8,7 +8,8 @@ Home-Assistant-App-Repository mit einer App und der passenden Integration:
   Client sieht nur seine Backups und kann nur neue schreiben), festes
   Namensschema, Downloads als tar.gz/zip/7z, Wartung, Oberfläche in der
   Seitenleiste, MQTT-Geräte, Backup-Speicherort von Home Assistant und
-  ein Syncthing-Eingang für Handys und Windows-Rechner.
+  ein Syncthing-Eingang für Handys und Windows-Rechner, dazu Sicherung
+  der Shellys im Heimnetz.
 - **[Borg Server](custom_components/borg_server/)** (Integration, HACS):
   meldet die Platte in Home Assistant als Speicherort für Backups an.
 

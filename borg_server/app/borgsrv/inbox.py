@@ -20,7 +20,7 @@ import os
 import subprocess
 import threading
 
-from . import naming, repo, store, syncthing, util
+from . import repo, store, syncthing, util
 
 QUIET_SECONDS = int(os.environ.get("INBOX_QUIET_SECONDS", "300"))
 MIN_INTERVAL_SECONDS = int(os.environ.get("INBOX_MIN_INTERVAL_SECONDS", "3600"))
@@ -86,9 +86,7 @@ def create_archive(client_name, folders, template, clients, now):
     dirs = sorted(os.path.basename(f["path"]) for f in folders if os.path.isdir(f["path"]))
     if not dirs:
         raise RuntimeError("Eingang ist leer.")
-    names = [a["name"] for a in repo.archives(template=template, clients=clients)]
-    counter = naming.counter_for(template, client_name, names, clients)
-    name = naming.unique_name(template, client_name, now, set(names), counter=counter)
+    name = repo.new_archive_name(template, client_name, clients, now)
     excludes = [arg for pattern in EXCLUDES for arg in ("--exclude", pattern)]
     comment = "Syncthing: " + ", ".join(f["label"] for f in folders)
     cmd = ["su-exec", util.BORG_USER, "borg", "create", "--lock-wait", repo.LOCK_WAIT, "--compression", COMPRESSION,
