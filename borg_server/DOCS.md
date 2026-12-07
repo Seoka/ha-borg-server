@@ -508,6 +508,44 @@ Wo die App steht, liegt auf der Platte (`.borgsrv/shelly.json`). Startet Home
 Assistant mitten in einem vollen Backup neu, macht die App danach dort weiter:
 Hat der Shelly das Backup schon gebaut, holt die App es nur noch ab.
 
+**Home Assistant Bescheid geben**: Vor dem ersten Neustart eines Shellys löst
+die App in Home Assistant das Ereignis `borg_server_shelly_neustart` mit
+`phase: beginnt` aus, und wenn der Shelly wieder läuft (auch nach einem
+Fehler) eines mit `phase: fertig`. Beide Neustarts einer Vollsicherung liegen
+dazwischen. Weitere Daten: `shelly` (Name ohne `shelly-`), `client`,
+`adresse`, `grund` und bei `fertig` noch `erfolgreich`. Damit bringt eine
+Automation alles wieder in den Zustand von vorher, etwa wenn beim Neustart
+eines Schalters smarte Lampen angehen:
+
+```yaml
+alias: Wohnzimmer nach Shelly-Neustart wie vorher
+mode: queued
+triggers:
+  - trigger: event
+    event_type: borg_server_shelly_neustart
+    event_data: {shelly: wohnzimmer, phase: beginnt}
+    id: beginnt
+  - trigger: event
+    event_type: borg_server_shelly_neustart
+    event_data: {shelly: wohnzimmer, phase: fertig}
+    id: fertig
+actions:
+  - choose:
+      - conditions: [{condition: trigger, id: beginnt}]
+        sequence:
+          - action: scene.create
+            data:
+              scene_id: vor_shelly_neustart
+              snapshot_entities: [light.wohnzimmer_decke, light.wohnzimmer_stehlampe]
+      - conditions: [{condition: trigger, id: fertig}]
+        sequence:
+          - delay: {seconds: 15}
+          - action: scene.turn_on
+            target: {entity_id: scene.vor_shelly_neustart}
+```
+
+Ohne Neustart (Stufe 1, „Jetzt sichern“) gibt es kein Ereignis.
+
 Ist ein Shelly nicht erreichbar, überspringt die App ihn, zeigt den Client als
 **Fehler** (auch per MQTT) und versucht es alle 30 Minuten wieder. Die anderen
 Shellys laufen normal weiter. „Jetzt sichern“ in der Übersicht holt Stufe 1

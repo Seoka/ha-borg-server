@@ -19,6 +19,10 @@
   Einstellungen (leer = ganzes Heimnetz), übernommen wird nur per Klick. Das
   volle Backup enthält WLAN-Passwörter und Zugangsdaten des Shellys (Repo
   unverschlüsselt, siehe Doku).
+  Vor und nach den Neustarts löst die App in Home Assistant das Ereignis
+  `borg_server_shelly_neustart` aus (`phase: beginnt` / `fertig`), damit
+  eine Automation z. B. Lichter wieder so schaltet wie vorher; dafür hat die
+  App jetzt Zugriff auf die Home-Assistant-API (Beispiel in der Doku).
 - **Verwaiste Sperre im borg-Cache**: Wurde ein `borg create` der App beim
   Stoppen abgebrochen, konnte seine Sperre im Cache liegen bleiben. Nach dem
   Neustart wartete dann jedes weitere Schreiben der App bis zu 12 Stunden.

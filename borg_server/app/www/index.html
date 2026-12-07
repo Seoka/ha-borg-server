@@ -171,6 +171,9 @@
               Zeitfenster oder am nächsten Tag, nie außerhalb.</p>
             <p>Der Shelly gibt das Backup nur verschlüsselt heraus, den Schlüssel kennt nur die App. Im Repo liegt es
               entpackt und enthält WLAN-Passwort und Zugangsdaten des Shellys; das Repo ist nicht verschlüsselt.</p>
+            <p>Vor dem ersten und nach dem letzten Neustart gibt die App Home Assistant Bescheid (Ereignis
+              <code>borg_server_shelly_neustart</code>). Eine Automation kann so z. B. Lichter, die beim Neustart angehen,
+              wieder ausschalten. Ein Beispiel steht in der Doku unter „Shellys“.</p>
           </details>
           <label class="inline"><input type="checkbox" name="reboot_allowed" checked> Volles Backup mit Neustart</label>
           <div class="grid" id="shelly-reboot-options">

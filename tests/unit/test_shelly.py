@@ -74,6 +74,17 @@ def worker(borg_repo, clock, monkeypatch):
     return w
 
 
+@pytest.fixture
+def events(monkeypatch, device):
+    fired = []
+
+    def fire(event_type, data):
+        fired.append({"type": event_type, "boots": device.boots, **data})
+        return True
+    monkeypatch.setattr(supervisor, "fire_event", fire)
+    return fired
+
+
 def _add(worker, device, name="kueche", **extra):
     return worker.store.upsert({"name": name, "kind": "shelly", "address": device.address, **extra})
 
@@ -539,3 +550,52 @@ def test_all_off_ignores_the_watt_limit(worker, device):
     _add(worker, device, reboot_only_when_off=True, reboot_max_watts=5)
     worker.tick()
     assert device.boots == 2, "„alles aus“ und „höchstens Watt“ schließen sich aus"
+
+
+def test_home_assistant_hears_before_and_after_the_restarts(worker, device, events):
+    _add(worker, device)
+    worker.tick()
+    assert [(e["phase"], e["boots"]) for e in events] == [("beginnt", 0), ("fertig", 2)], "einmal um beide Neustarte"
+    assert events[0] == {"type": "borg_server_shelly_neustart", "boots": 0, "shelly": "kueche",
+                         "client": "shelly-kueche", "adresse": device.address, "phase": "beginnt",
+                         "grund": "Vollsicherung"}
+    assert events[1]["erfolgreich"] is True and events[1]["grund"] == "Vollsicherung"
+
+    events.clear()
+    worker.request("shelly-kueche")
+    worker.tick()
+    assert events == [], "ohne Neustart kein Ereignis"
+
+
+def test_restart_events_when_the_backup_is_removed_later(worker, device, clock, events, monkeypatch):
+    _add(worker, device)
+    real_fetch = shellybackup.Shellys._fetch
+
+    def fetch_then_switch_on(self, *args):
+        real_fetch(self, *args)
+        device.output = True
+    monkeypatch.setattr(shellybackup.Shellys, "_fetch", fetch_then_switch_on)
+    worker.tick()
+    assert [(e["phase"], e["boots"]) for e in events] == [("beginnt", 0), ("fertig", 1)]
+
+    events.clear()
+    device.output = False
+    clock.set(NIGHT + dt.timedelta(minutes=31))
+    worker.tick()
+    assert [(e["phase"], e["boots"], e["grund"]) for e in events] == [
+        ("beginnt", 1, "Backup vom Shelly entfernen"), ("fertig", 2, "Backup vom Shelly entfernen")]
+
+
+def test_restart_event_after_a_failed_full_backup(worker, device, events, monkeypatch):
+    monkeypatch.setattr(shellybackup, "REBOOT_TIMEOUT_SECONDS", 0.5)
+    device.reboot_seconds = 3
+    _add(worker, device)
+    worker.tick()
+    assert [e["phase"] for e in events] == ["beginnt", "fertig"] and events[1]["erfolgreich"] is False
+
+
+def test_no_restart_event_by_day(worker, device, clock, events):
+    clock.set(DAY)
+    _add(worker, device)
+    worker.tick()
+    assert events == []

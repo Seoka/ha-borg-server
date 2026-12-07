@@ -14,6 +14,10 @@ Jedes Archiv enthält die JSON-Dateien und das zuletzt geholte volle Backup entp
 borg besser), so lässt sich jeder Stand vollständig zurückspielen; ``pack_backup`` baut daraus wieder
 die ZIP für den Shelly. Was gesichert ist und wo Stufe 2 gerade steht, liegt auf der Platte (``.borgsrv/shelly.json``); nach einem Neustart der App geht es dort weiter.
 Nicht erreichbare Shellys werden übersprungen, als Fehler gezeigt und alle ``RETRY_MINUTES`` erneut versucht.
+
+Vor dem ersten Neustart eines Durchlaufs löst die App in Home Assistant das Ereignis ``RESTART_EVENT`` mit
+``phase: beginnt`` aus, wenn der Shelly wieder läuft (auch nach einem Fehler) eines mit ``phase: fertig``.
+So kann eine Automation zum Beispiel Lichter merken und danach wieder so schalten wie vorher.
 """
 
 import datetime as dt
@@ -25,7 +29,7 @@ import subprocess
 import threading
 import zipfile
 
-from . import repo, shelly, store, util
+from . import repo, shelly, store, supervisor, util
 
 MAX_REBOOTS_PER_NIGHT = 2
 RETRY_MINUTES = int(os.environ.get("SHELLY_RETRY_MINUTES", "30"))
@@ -39,6 +43,7 @@ BACKUP_DIR = "backup"
 MAX_BACKUP_BYTES = 64 * 2**20
 AES_METHOD = 99
 MANIFEST = "manifest.json"
+RESTART_EVENT = "borg_server_shelly_neustart"
 
 
 def state_file():
@@ -240,6 +245,7 @@ class Shellys:
         self.running = None
         self.requested = set()
         self.just_started = True
+        self.restart_announced = None
         self.wake = threading.Event()
         self.stopping = threading.Event()
 
@@ -322,10 +328,15 @@ class Shellys:
         _write_files(path, files)
         full_error = None
         if memory["supported"] and (in_night(now, window) or memory.get("pending")):
+            self.restart_announced = None
+            finished = False
             try:
                 self._full_backup(client, memory, status, now, window)
+                finished = True
             except shelly.ShellyError as e:
                 full_error = f"Vollsicherung: {e}"
+            finally:
+                self._announce_restart_done(client, finished)
         if self.stopping.is_set():
             return
         if by_hand or memory.get("zip_not_archived") or _before(memory.get("archived_at"), window_start(now, window)):
@@ -386,7 +397,7 @@ class Shellys:
         self._save()
         memory["pending"]["key"] = shelly.create_backup(address).get("key")
         self._save()
-        shelly.reboot(address)
+        self._reboot(client, "Vollsicherung")
         util.log.info(f"[{client['name']}] Shelly startet für die Vollsicherung neu ({address}).")
         self._fetch(client, memory, self._wait_for_new_backup(address, memory["pending"]), memory["pending"]["key"])
         self._clear_device(client, memory, shelly.system_status(address))
@@ -423,12 +434,30 @@ class Shellys:
             return
         memory["clear_device"] = True
         self._save()
-        shelly.reboot(store.shelly_endpoint(client))
+        self._reboot(client, "Backup vom Shelly entfernen")
         util.log.info(f"[{client['name']}] Shelly startet neu, damit er das Backup nicht mehr anbietet.")
         self._wait_until_cleared(store.shelly_endpoint(client), status.get("uptime"), util.now())
         memory.pop("clear_device", None)
         memory.pop("waiting", None)
         memory.pop("try_again", None)
+
+    def _reboot(self, client, why):
+        if not self.restart_announced:
+            self.restart_announced = why
+            self._fire_restart_event(client, "beginnt", grund=why)
+        shelly.reboot(store.shelly_endpoint(client))
+
+    def _announce_restart_done(self, client, finished):
+        if self.restart_announced:
+            self._fire_restart_event(client, "fertig", grund=self.restart_announced, erfolgreich=finished)
+        self.restart_announced = None
+
+    @staticmethod
+    def _fire_restart_event(client, phase, **details):
+        data = {"shelly": client["name"].removeprefix(store.SHELLY_PREFIX), "client": client["name"],
+                "adresse": store.shelly_endpoint(client), "phase": phase, **details}
+        if not supervisor.fire_event(RESTART_EVENT, data):
+            util.log.info(f"[{client['name']}] Ereignis „{phase}“ konnte nicht an Home Assistant gehen.")
 
     def _wait_until_cleared(self, address, uptime_before, asked_at):
         deadline = util.now() + dt.timedelta(seconds=REBOOT_TIMEOUT_SECONDS)
