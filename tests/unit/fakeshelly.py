@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Nachgebaute Shelly (Gen2+ RPC über HTTP) für Tests, ohne echtes Gerät.
 
-Kann Einstellungen, Skripte, Zeitpläne, Webhooks, KVS, ``Sys.CreateBackup`` mit Bau beim
-nächsten Start, ``Shelly.Reboot`` (eine Weile nicht erreichbar) und ``/backup.zip``.
+Kann Einstellungen, Skripte, Zeitpläne, Webhooks, KVS, ``Sys.CreateBackup`` (auf Wunsch mit AES und
+Schlüssel, wenn 7-Zip da ist) mit Bau beim nächsten Start, ``Shelly.Reboot`` (eine Weile nicht erreichbar;
+wie beim echten Gerät ist ein Backup nach dem übernächsten Start wieder weg) und ``/backup.zip``.
 Als Programm: ``python3 fakeshelly.py --port 8081 [--name …] [--no-backup] [--output-on]``;
 ``POST /fake`` mit JSON ändert den Zustand (z. B. ``{"cfg_rev": 12, "output": true}``).
 """
@@ -10,6 +11,11 @@ Als Programm: ``python3 fakeshelly.py --port 8081 [--name …] [--no-backup] [--
 import argparse
 import io
 import json
+import os
+import secrets
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
 import zipfile
@@ -31,6 +37,7 @@ class FakeShelly:
         self.apower = 0.0
         self.backup_requested = False
         self.backup_created = None
+        self.backup_key = None
         self.backup_fails = False
         self.boots = 0
         self.calls = []
@@ -72,17 +79,43 @@ class FakeShelly:
                 if self.backup_requested:
                     self.backup_requested = False
                     self.backup_created = None if self.backup_fails else int(time.time()) + self.boots
+                else:
+                    self.backup_created = None
                 self._booted_at = time.monotonic()
             self.start()
         threading.Thread(target=restart, daemon=True).start()
 
+    def backup_files(self):
+        """Dateien im Backup: Name -> Inhalt."""
+        return {
+            "manifest.json": json.dumps({"model": self.model, "app_name": "Mini1", "encrypt": bool(self.backup_key)}),
+            "conf9.json": json.dumps({"sta": {"ssid": "Heimnetz", "pass": "geheim"}, "cfg_rev": self.cfg_rev}),
+            "counter_total_0": "\x00\x01binär",
+        }
+
     def backup_zip(self):
-        """Inhalt des zuletzt gebauten Backups."""
+        """Inhalt des zuletzt gebauten Backups (mit Schlüssel AES-128 wie beim echten Gerät)."""
+        if self.backup_key and seven_zip():
+            return self._encrypted_zip()
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as z:
-            z.writestr("manifest.json", json.dumps({"model": self.model, "cfg_rev": self.cfg_rev}))
-            z.writestr("config/wifi.json", json.dumps({"sta": {"ssid": "Heimnetz", "pass": "geheim"}}))
+            for name, content in self.backup_files().items():
+                z.writestr(name, content, compress_type=zipfile.ZIP_STORED if name == "manifest.json" else zipfile.ZIP_DEFLATED)
         return data.getvalue()
+
+    def _encrypted_zip(self):
+        folder = tempfile.mkdtemp()
+        try:
+            for name, content in self.backup_files().items():
+                with open(os.path.join(folder, name), "w") as f:
+                    f.write(content)
+            out = os.path.join(folder, "backup.zip")
+            subprocess.run([seven_zip(), "a", "-bd", "-tzip", "-mem=AES128", f"-p{self.backup_key}", out,
+                            *self.backup_files()], cwd=folder, check=True, capture_output=True)
+            with open(out, "rb") as f:
+                return f.read()
+        finally:
+            shutil.rmtree(folder)
 
     def status(self):
         """Antwort auf Shelly.GetStatus."""
@@ -113,7 +146,7 @@ class FakeShelly:
             "Webhook.List": lambda: {"hooks": [], "rev": 0},
             "KVS.GetMany": lambda: {"items": [{"key": k, "etag": "x", "value": v} for k, v in self.kvs.items()],
                                     "offset": 0, "total": len(self.kvs)},
-            "Sys.CreateBackup": self._create_backup,
+            "Sys.CreateBackup": lambda: self._create_backup(params),
             "Shelly.Reboot": lambda: self.reboot() or None,
         }.get(method)
         if not handler:
@@ -122,9 +155,10 @@ class FakeShelly:
             return None, {"code": 404, "message": f"No handler for {method}"}
         return handler(), None
 
-    def _create_backup(self):
+    def _create_backup(self, params):
         self.backup_requested = True
-        return {"restart_required": True}
+        self.backup_key = secrets.token_urlsafe(16) if params.get("encrypt") else None
+        return {"key": self.backup_key, "restart_required": True} if self.backup_key else {"restart_required": True}
 
     def _script_code(self, params):
         code = self.scripts[params["id"]][1].encode()
@@ -137,6 +171,11 @@ class FakeShelly:
         for key, value in changes.items():
             if key in ("cfg_rev", "output", "apower", "supports_backup", "backup_fails", "name", "reboot_seconds"):
                 setattr(self, key, value)
+
+
+def seven_zip():
+    """Pfad zu 7-Zip, oder None (dann baut die Fake-Shelly unverschlüsselte ZIPs)."""
+    return shutil.which("7zz") or shutil.which("7z")
 
 
 def _handler_for(device):

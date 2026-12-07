@@ -60,6 +60,7 @@
             <option value="zip">zip</option>
             <option value="7z">7z</option>
             <option value="ha">HA-Backup (.tar, zum Wiederherstellen)</option>
+            <option value="shelly">Shelly-Backup (.zip, zum Wiederherstellen)</option>
           </select>
         </label>
         <label>Passwort (optional)
@@ -151,18 +152,33 @@
         </div>
 
         <div id="shelly-fields" class="hidden">
-          <label>Adresse der Shelly
+          <label>Adresse des Shellys
             <input name="address" placeholder="z. B. 192.168.178.70" spellcheck="false" autocapitalize="off">
-            <small>Feste IP (in der FRITZ!Box zuweisen). Kein Passwort auf der Shelly.</small>
+            <small>Feste IP (in der FRITZ!Box zuweisen). Kein Passwort auf dem Shelly.</small>
           </label>
-          <label class="inline"><input type="checkbox" name="reboot_allowed" checked> Volles Backup mit Neustart (nachts)</label>
+          <h3>Volles Backup</h3>
           <details class="info"><summary>Was wird gesichert?</summary>
             <p>Jeden Tag ohne Neustart: Einstellungen, Skripte, Zeitpläne, Webhooks und gespeicherte Werte (KVS).</p>
-            <p>Nachts zusätzlich das volle Backup der Shelly, aber nur, wenn sich seit dem letzten etwas geändert hat. Dafür
-              muss die Shelly einmal neu starten. Das passiert nur, wenn an ihr gerade nichts eingeschaltet ist und kaum Strom
-              fließt; sonst versucht es die App später in der Nacht oder in der nächsten Nacht, nie tagsüber.</p>
-            <p>Das volle Backup enthält WLAN-Passwort und Zugangsdaten der Shelly. Es liegt im Repo, das nicht verschlüsselt ist.</p>
+            <p>Im Zeitfenster zusätzlich das volle Backup des Shellys, aber nur, wenn sich seit dem letzten etwas geändert
+              hat. Dafür startet der Shelly zweimal kurz neu: einmal, um das Backup zu bauen, und einmal danach, damit er es
+              nicht weiter anbietet. Das passiert nur, wenn die Bedingungen unten passen; sonst versucht es die App später im
+              Zeitfenster oder am nächsten Tag, nie außerhalb.</p>
+            <p>Der Shelly gibt das Backup nur verschlüsselt heraus, den Schlüssel kennt nur die App. Im Repo liegt es
+              entpackt und enthält WLAN-Passwort und Zugangsdaten des Shellys; das Repo ist nicht verschlüsselt.</p>
           </details>
+          <label class="inline"><input type="checkbox" name="reboot_allowed" checked> Volles Backup mit Neustart</label>
+          <div class="grid" id="shelly-reboot-options">
+            <label>Von
+              <input name="full_backup_from" type="time">
+            </label>
+            <label>Bis
+              <input name="full_backup_to" type="time">
+            </label>
+            <label>Höchstens Watt
+              <input name="reboot_max_watts" type="number" min="0" step="any" placeholder="egal">
+            </label>
+          </div>
+          <label class="inline"><input type="checkbox" name="reboot_only_when_off" checked> Nur wenn alles aus ist</label>
         </div>
 
         <div id="sync-device" class="hidden">
@@ -348,20 +364,16 @@ cat ~/.ssh/borg_ha.pub</pre>
       <div class="actions"><button type="button" class="ghost small" id="btn-add-broker">+ Broker</button></div>
 
       <h2>Shellys</h2>
-      <div class="grid">
-        <label>Volles Backup ab
-          <input name="shelly_time" type="time" required>
-          <small>Neustarts nur in den 3 Stunden danach.</small>
-        </label>
-        <label>Suchen im Bereich
-          <input name="shelly_range" placeholder="z. B. 192.168.178.70-89" spellcheck="false">
-        </label>
-      </div>
+      <label>Suchen im Bereich
+        <input name="shelly_range" placeholder="leer = ganzes Heimnetz" spellcheck="false">
+        <small>z. B. 192.168.178.70-89 oder 192.168.178.0/24</small>
+      </label>
       <div class="actions"><button type="button" class="ghost small" id="btn-shelly-scan">Shellys suchen</button></div>
       <div id="shelly-scan"></div>
       <details class="info"><summary>Wie funktioniert das?</summary>
-        <p>Die Suche fragt jede Adresse im Bereich und zeigt, wo eine Shelly antwortet. Übernommen wird nur, was du
-          anklickst; jede Shelly wird ein eigener Client <code>shelly-…</code>.</p>
+        <p>Die Suche fragt jede Adresse im Bereich und zeigt, wo ein Shelly antwortet. Leer lassen, um das ganze Heimnetz
+          von Home Assistant abzusuchen. Übernommen wird nur, was du anklickst; jeder Shelly wird ein eigener Client
+          <code>shelly-…</code>. Zeitfenster und Neustart-Bedingungen stellst du je Shelly unter „Bearbeiten“ ein.</p>
         <p>Die vollen Backups enthalten WLAN-Passwörter, Cloud-Zugang und Matter-Schlüssel der Shellys. Das Repo ist nicht
           verschlüsselt: Wer die Platte hat, kann sie lesen.</p>
       </details>

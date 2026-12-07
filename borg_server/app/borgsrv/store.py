@@ -89,9 +89,16 @@ DEFAULT_SETTINGS = {
     "check": "sun",
     "check_data": False,
     "buffer_gib": 20,
-    "shelly_time": "03:30",
     "shelly_range": "",
 }
+SHELLY_DEFAULTS = {
+    "full_backup_from": "03:30",
+    "full_backup_to": "06:30",
+    "reboot_allowed": True,
+    "reboot_only_when_off": True,
+    "reboot_max_watts": 5,
+}
+SHELLY_MAX_WATTS = 100000
 LEGACY_LAN_SETTINGS = ("ha_lan", "ha_lan_from")
 BUFFER_GIB_MAX = 2000
 
@@ -131,6 +138,22 @@ def is_sync(client):
 def is_shelly(client):
     """Ist der Client eine Shelly im Heimnetz, die die App selbst abfragt?"""
     return client.get("kind") == KIND_SHELLY
+
+
+def shelly_window(client):
+    """Zeitfenster (von, bis) der Vollsicherung einer Shelly."""
+    options = shelly_options(client)
+    return options["full_backup_from"], options["full_backup_to"]
+
+
+def shelly_options(client):
+    """Uhrzeit und Neustart-Bedingungen einer Shelly, fehlende Felder mit Standardwerten.
+
+    ``reboot_max_watts`` None heißt: Strom egal.
+    """
+    options = dict(SHELLY_DEFAULTS)
+    options.update({k: client[k] for k in SHELLY_DEFAULTS if k in client})
+    return options
 
 
 def is_ssh(client):
@@ -332,10 +355,35 @@ def _validate_shelly(client, existing):
     client["name"] = _validated_name(client, existing)
     client["kind"] = KIND_SHELLY
     client["address"] = _validated_shelly_address(client.get("address"))
+    for field in ("full_backup_from", "full_backup_to"):
+        client[field] = _validated_time(client.get(field) or SHELLY_DEFAULTS[field])
+    if client["full_backup_from"] == client["full_backup_to"]:
+        raise ValidationError("Zeitfenster: „von“ und „bis“ dürfen nicht gleich sein.")
     client["reboot_allowed"] = client.get("reboot_allowed") is not False
+    client["reboot_only_when_off"] = client.get("reboot_only_when_off") is not False
+    client["reboot_max_watts"] = _validated_watts(client.get("reboot_max_watts", SHELLY_DEFAULTS["reboot_max_watts"]))
     _apply_common(client, existing)
     client.setdefault("created_at", util.iso(util.now()))
     return client
+
+
+def _validated_time(value):
+    at = str(value or "").strip()
+    if not TIME_RE.match(at):
+        raise ValidationError("Zeitfenster: Uhrzeiten als HH:MM, z. B. 03:30.")
+    return at
+
+
+def _validated_watts(value):
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        watts = float(str(value).replace(",", "."))
+    except ValueError as e:
+        raise ValidationError("Höchstens Watt: eine Zahl, z. B. 5, oder leer für egal.") from e
+    if not 0 <= watts <= SHELLY_MAX_WATTS:
+        raise ValidationError(f"Höchstens Watt: 0 bis {SHELLY_MAX_WATTS}.")
+    return int(watts) if watts.is_integer() else watts
 
 
 def _validated_shelly_address(value):
@@ -406,7 +454,7 @@ def public_view(c):
     elif is_sync(c):
         v["device_id"] = c.get("device_id") or ""
     elif is_shelly(c):
-        v["reboot_allowed"] = c.get("reboot_allowed") is not False
+        v.update(shelly_options(c))
     else:
         v["fingerprint"] = fingerprint(c["public_key"])
         v["key_since"] = c.get("key_since") or c.get("created_at")
@@ -477,10 +525,7 @@ def _apply_buffer_size(settings, data):
 
 
 def _apply_shelly(settings, data):
-    at = str(data.get("shelly_time", settings["shelly_time"]) or "").strip()
-    if not TIME_RE.match(at):
-        raise ValidationError("Uhrzeit der Shelly-Vollsicherung: HH:MM, z. B. 03:30.")
-    settings["shelly_time"] = at
+    settings.pop("shelly_time", None)
     address_range = str(data.get("shelly_range", settings["shelly_range"]) or "").strip()
     try:
         shelly.addresses_in_range(address_range)

@@ -2,17 +2,32 @@
 """Shellys sichern: Abfrage, Nachtfenster, Vollsicherung mit Neustart, Fehler, Oberfläche (gegen eine Fake-Shelly)."""
 
 import datetime as dt
+import io
+import json
 import os
 import threading
 import time
+import zipfile
 from contextlib import contextmanager
 
 import pytest
-from borgsrv import archivestatus, naming, repo, shelly, shellybackup, store, util
+from borgsrv import (
+    archivestatus,
+    downloads,
+    naming,
+    repo,
+    shelly,
+    shellybackup,
+    store,
+    supervisor,
+    util,
+)
 from conftest import as_borg
-from fakeshelly import FakeShelly
+from fakeshelly import FakeShelly, seven_zip
 
 NIGHT = dt.datetime(2026, 12, 7, 3, 35).astimezone()
+WINDOW = ("03:30", "06:30")
+BACKUP_FILES = ["backup/conf9.json", "backup/manifest.json"]
 DAY = dt.datetime(2026, 12, 7, 14, 0).astimezone()
 
 
@@ -99,6 +114,22 @@ def test_names_and_busy_reasons():
     assert shelly.busy_reason({"switch:0": {"output": True}}) == "switch:0 ist eingeschaltet"
     assert shelly.busy_reason({"pm1:0": {"apower": 380.0}}) == "an pm1:0 fließen 380 W"
     assert shelly.busy_reason({"cover:0": {"state": "closing"}}) == "cover:0 fährt gerade"
+    lights_on = {"switch:0": {"output": True, "apower": 12.0}, "cover:0": {"state": "opening"}}
+    assert shelly.busy_reason(lights_on, only_when_off=False, max_watts=None) is None
+    assert shelly.busy_reason(lights_on, only_when_off=False, max_watts=10) == "an switch:0 fließen 12 W"
+
+
+def test_home_network_for_the_scan(monkeypatch):
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "t")
+    networks = {"interfaces": [
+        {"primary": False, "ipv4": {"address": ["10.9.0.2/24"]}},
+        {"primary": True, "ipv4": {"address": ["fe80::1/64", "192.168.178.97/16"]}},
+    ]}
+    monkeypatch.setattr(supervisor, "api", lambda path, **kw: networks if path == "/network/info" else None)
+    assert supervisor.home_network() == "192.168.178.0/24", "Hauptschnittstelle, höchstens /24"
+    networks["interfaces"] = [{"primary": True, "ipv4": {"address": ["8.8.8.8/24", "kaputt"]}}]
+    monkeypatch.setenv("HOME_NETWORK", "10.1.1.0/28")
+    assert supervisor.home_network() == "10.1.1.0/28"
 
 
 def test_store_validates_shelly_clients():
@@ -107,6 +138,17 @@ def test_store_validates_shelly_clients():
     assert c["name"] == "shelly-kueche" and c["reboot_allowed"] is True and c["kind"] == "shelly"
     assert store.is_shelly(c) and not store.is_ssh(c)
     assert store.public_view(c)["reboot_allowed"] is True
+    assert (c["full_backup_from"], c["full_backup_to"], c["reboot_only_when_off"], c["reboot_max_watts"]) == \
+        ("03:30", "06:30", True, 5)
+    custom = st.upsert({**c, "full_backup_from": "22:00", "full_backup_to": "00:30", "reboot_only_when_off": False,
+                        "reboot_max_watts": ""}, original_name="shelly-kueche")
+    assert store.shelly_window(custom) == ("22:00", "00:30") and custom["reboot_max_watts"] is None
+    assert store.shelly_options({"kind": "shelly"})["reboot_max_watts"] == 5, "alte Clients: Standardwerte"
+    assert st.upsert({**c, "reboot_max_watts": "7,5"}, original_name="shelly-kueche")["reboot_max_watts"] == 7.5
+    for wrong in ({"full_backup_from": "25:00"}, {"full_backup_to": "03:30"}, {"reboot_max_watts": "viel"},
+                  {"reboot_max_watts": -1}):
+        with pytest.raises(store.ValidationError):
+            st.upsert({**c, **wrong}, original_name="shelly-kueche")
     assert st.upsert({"name": "shelly-bad", "kind": "shelly", "address": "192.168.178.71",
                       "reboot_allowed": False})["reboot_allowed"] is False
     for wrong in ("", "http://192.168.178.72", "192.168.178.72:99999", "a b"):
@@ -123,22 +165,23 @@ def test_store_validates_shelly_clients():
 
 def test_settings_for_shellys():
     st = store.Store()
-    assert st.settings()["shelly_time"] == "03:30" and st.settings()["shelly_range"] == ""
-    s = st.set_settings({"shelly_time": "02:15", "shelly_range": "192.168.178.70-89"})
-    assert s["shelly_time"] == "02:15" and s["shelly_range"] == "192.168.178.70-89"
-    with pytest.raises(store.ValidationError):
-        st.set_settings({"shelly_time": "25:00"})
+    assert st.settings()["shelly_range"] == ""
+    util.write_json(store.SETTINGS_FILE, {"shelly_time": "01:00"})
+    s = st.set_settings({"shelly_range": "192.168.178.70-89"})
+    assert s["shelly_range"] == "192.168.178.70-89" and "shelly_time" not in s, "alte globale Uhrzeit fällt weg"
     with pytest.raises(store.ValidationError):
         st.set_settings({"shelly_range": "irgendwas"})
 
 
 def test_night_window_and_reasons():
-    at = "03:30"
+    at = WINDOW
     assert shellybackup.window_start(NIGHT, at) == NIGHT.replace(minute=30)
     assert shellybackup.window_start(NIGHT.replace(hour=1), at).day == 6
     assert shellybackup.in_night(NIGHT, at) and shellybackup.in_night(NIGHT.replace(hour=6, minute=29), at)
     assert not shellybackup.in_night(NIGHT.replace(hour=6, minute=30), at) and not shellybackup.in_night(DAY, at)
-    assert shellybackup.in_night(dt.datetime(2026, 12, 8, 0, 30).astimezone(), "23:00")
+    assert shellybackup.in_night(dt.datetime(2026, 12, 8, 0, 30).astimezone(), ("23:00", "01:00"))
+    assert not shellybackup.in_night(dt.datetime(2026, 12, 8, 1, 0).astimezone(), ("23:00", "01:00"))
+    assert shellybackup.window_length(("23:00", "01:00")) == dt.timedelta(hours=2)
     reason = shellybackup.reason_to_run
     done = {"archived_at": util.iso(NIGHT), "attempt_at": util.iso(NIGHT)}
     assert reason({}, NIGHT, at) == "täglicher Stand"
@@ -156,6 +199,9 @@ def test_night_window_and_reasons():
     waiting = {**done, "try_again": True}
     assert reason(waiting, NIGHT + dt.timedelta(minutes=31), at) == "Vollsicherung nachholen"
     assert reason(waiting, DAY, at) is None
+    leftover = {**done, "clear_device": True}
+    assert reason(leftover, NIGHT + dt.timedelta(minutes=31), at) == "Backup vom Shelly entfernen"
+    assert reason(leftover, DAY, at) is None
 
 
 def test_night_run_saves_settings_and_full_backup(worker, device, clock):
@@ -163,15 +209,19 @@ def test_night_run_saves_settings_and_full_backup(worker, device, clock):
     worker.tick()
     names = _archives("shelly-kueche")
     assert len(names) == 1
-    assert _files(names[0]) == ["backup-info.json", "backup.zip", "json/config.json", "json/device-info.json",
+    assert _files(names[0]) == ["backup-info.json", *BACKUP_FILES, "json/config.json", "json/device-info.json",
                                 "json/kvs.json", "json/schedules.json", "json/scripts.json",
                                 "json/scripts/1-licht-aus.js", "json/webhooks.json"]
-    assert "Sys.CreateBackup" in device.calls and "Shelly.Reboot" in device.calls and device.boots == 1
+    assert "Sys.CreateBackup" in device.calls and device.boots == 2, "Backup bauen, danach vom Shelly entfernen"
+    assert device.backup_created is None, "der Shelly bietet die ZIP nicht mehr an"
+    assert device.backup_key, "nur verschlüsselt angefordert"
     work = shellybackup.work_dir("shelly-kueche")
     code = open(os.path.join(work, "json", "scripts", "1-licht-aus.js")).read()
     assert code == device.scripts[1][1], "langes Skript in Stücken vollständig geholt"
     memory = _memory("shelly-kueche")
     assert memory["full"]["cfg_rev"] == 7 and "pending" not in memory and "error" not in memory
+    assert "clear_device" not in memory and "key" not in json.dumps(memory)
+    assert open(os.path.join(work, "backup", "conf9.json")).read() == device.backup_files()["conf9.json"]
     view = worker.view()["clients"]["shelly-kueche"]
     assert view["supported"] and view["full"]["cfg_rev"] == 7 and view["model"] == device.model
 
@@ -182,12 +232,12 @@ def test_night_run_saves_settings_and_full_backup(worker, device, clock):
     clock.set(NIGHT + dt.timedelta(days=1))
     worker.tick()
     assert "Sys.CreateBackup" not in device.calls and len(_archives("shelly-kueche")) == 2, "nichts geändert, kein Neustart"
-    assert "backup.zip" in _files(_archives("shelly-kueche")[-1]), "jedes Archiv ist vollständig"
+    assert set(BACKUP_FILES) <= set(_files(_archives("shelly-kueche")[-1])), "jedes Archiv ist vollständig"
 
     device.cfg_rev = 9
     clock.set(NIGHT + dt.timedelta(days=2))
     worker.tick()
-    assert device.boots == 2 and _memory("shelly-kueche")["full"]["cfg_rev"] == 9
+    assert device.boots == 4 and _memory("shelly-kueche")["full"]["cfg_rev"] == 9
 
 
 def test_no_reboot_by_day_and_only_when_idle(worker, device, clock):
@@ -195,7 +245,7 @@ def test_no_reboot_by_day_and_only_when_idle(worker, device, clock):
     _add(worker, device)
     worker.tick()
     assert len(_archives("shelly-kueche")) == 1 and "Shelly.Reboot" not in device.calls
-    assert "backup.zip" not in _files(_archives("shelly-kueche")[0])
+    assert "backup/manifest.json" not in _files(_archives("shelly-kueche")[0])
 
     clock.set(NIGHT + dt.timedelta(days=1))
     device.output = True
@@ -212,7 +262,7 @@ def test_no_reboot_by_day_and_only_when_idle(worker, device, clock):
     device.apower = 0.5
     clock.set(NIGHT + dt.timedelta(days=1, minutes=62))
     worker.tick()
-    assert device.boots == 1 and "waiting" not in _memory("shelly-kueche")
+    assert device.boots == 2 and "waiting" not in _memory("shelly-kueche")
     assert len(_archives("shelly-kueche")) == 3, "neues volles Backup gibt ein neues Archiv"
 
 
@@ -221,7 +271,7 @@ def test_reboot_can_be_switched_off(worker, device):
     worker.tick()
     assert "Shelly.Reboot" not in device.calls
     memory = _memory("shelly-kueche")
-    assert memory["waiting"].startswith("Neustart für diese Shelly ausgeschaltet") and not memory["try_again"]
+    assert memory["waiting"].startswith("Neustart für diesen Shelly ausgeschaltet") and not memory["try_again"]
 
 
 def test_device_without_backup_function(worker, device):
@@ -241,7 +291,8 @@ def test_unreachable_shelly_is_skipped_and_shown_as_error(worker, device, clock)
         worker.tick()
         assert len(_archives("shelly-kueche")) == 1 and _archives("shelly-bad") == []
         errors = worker.errors()
-        assert list(errors) == ["shelly-bad"] and "nicht erreichbar" in errors["shelly-bad"]
+        assert list(errors) == ["shelly-bad"] and errors["shelly-bad"].startswith("Der Shelly antwortet nicht.")
+        assert "Errno" not in errors["shelly-bad"]
         status = archivestatus.ArchiveStatus(worker.store, device_errors=worker.errors).refresh()
         assert status["shelly-bad"]["state"] == "fehler" and status["shelly-kueche"]["state"] == "ok"
 
@@ -262,14 +313,14 @@ def test_app_restart_in_the_middle_of_a_full_backup(worker, device, clock):
     worker.tick()
     clock.set(NIGHT)
     device.cfg_rev = 8
-    shelly.create_backup(device.address)
+    key = shelly.create_backup(device.address).get("key")
     shelly.reboot(device.address)
     time.sleep(1)
     util.write_json(shellybackup.state_file(), {"shelly-kueche": {
-        **_memory("shelly-kueche"), "pending": {"previous_created": None, "since": util.iso(NIGHT)}}})
+        **_memory("shelly-kueche"), "pending": {"previous_created": None, "since": util.iso(NIGHT), "key": key}}})
     device.calls.clear()
     worker.tick()
-    assert "Shelly.Reboot" not in device.calls, "Backup war schon gebaut: nur noch holen"
+    assert device.calls.count("Shelly.Reboot") == 1, "Backup war schon gebaut: nur holen und vom Shelly entfernen"
     memory = _memory("shelly-kueche")
     assert memory["full"]["cfg_rev"] == 8 and "pending" not in memory
 
@@ -280,7 +331,7 @@ def test_restart_before_the_reboot_asks_again(worker, device, clock):
         "archived_at": util.iso(NIGHT), "attempt_at": util.iso(NIGHT),
         "pending": {"previous_created": None, "since": util.iso(NIGHT)}}})
     worker.tick()
-    assert device.calls.count("Shelly.Reboot") == 1 and "pending" not in _memory("shelly-kueche")
+    assert device.calls.count("Shelly.Reboot") == 2 and "pending" not in _memory("shelly-kueche")
 
 
 def test_failed_backup_is_reported_and_tried_at_most_twice(worker, device, clock):
@@ -375,4 +426,90 @@ def test_full_backup_fetched_but_not_archived_is_archived_next_time(worker, devi
         **_memory("shelly-kueche"), "archived_at": util.iso(util.now()), "attempt_at": util.iso(util.now())}})
     worker.tick()
     assert len(_archives("shelly-kueche")) == 1 and "zip_not_archived" not in _memory("shelly-kueche")
-    assert "backup.zip" in _files(_archives("shelly-kueche")[0]) and device.boots == 1
+    assert set(BACKUP_FILES) <= set(_files(_archives("shelly-kueche")[0])) and device.boots == 2
+
+
+def test_backup_stays_on_the_device_until_it_may_restart(worker, device, clock, monkeypatch):
+    _add(worker, device)
+    real_fetch = shellybackup.Shellys._fetch
+
+    def fetch_then_switch_on(self, *args):
+        real_fetch(self, *args)
+        device.output = True
+    monkeypatch.setattr(shellybackup.Shellys, "_fetch", fetch_then_switch_on)
+    worker.tick()
+    memory = _memory("shelly-kueche")
+    assert device.boots == 1 and device.backup_created and memory["clear_device"]
+    assert memory["waiting"].startswith("Backup liegt noch verschlüsselt auf dem Shelly")
+    assert len(_archives("shelly-kueche")) == 1, "geholt ist geholt: schon archiviert"
+
+    device.output = False
+    clock.set(NIGHT + dt.timedelta(minutes=31))
+    worker.tick()
+    assert device.boots == 2 and device.backup_created is None and "clear_device" not in _memory("shelly-kueche")
+
+
+def test_leftover_backup_on_the_device_is_removed_at_night(worker, device, clock):
+    clock.set(DAY)
+    _add(worker, device)
+    worker.tick()
+    shelly.rpc(device.address, "Sys.CreateBackup", {"encrypt": False})
+    shelly.reboot(device.address)
+    time.sleep(1)
+    assert device.backup_created and device.boots == 1
+    clock.set(NIGHT + dt.timedelta(days=1))
+    worker.tick()
+    assert device.backup_created is None
+    clock.set(NIGHT + dt.timedelta(days=1, minutes=31))
+    worker.tick()
+    assert device.boots == 4 and _memory("shelly-kueche")["full"], "danach die eigene Vollsicherung"
+
+
+def test_conditions_and_window_per_shelly(worker, device, clock):
+    device.output, device.apower = True, 3.0
+    _add(worker, device, reboot_only_when_off=False, full_backup_from="03:00", full_backup_to="04:00")
+    worker.tick()
+    assert device.boots == 2, "eingeschaltet ist hier erlaubt, 3 W unter der Grenze"
+    other = FakeShelly(name="Schlafzimmer")
+    try:
+        _add(worker, other, name="schlafzimmer", full_backup_from="22:00", full_backup_to="23:00")
+        worker.tick()
+        assert other.boots == 0 and len(_archives("shelly-schlafzimmer")) == 1, "nur Einstellungen außerhalb des Fensters"
+    finally:
+        other.stop()
+
+
+def test_download_as_shelly_backup(worker, device, tmp_path):
+    _add(worker, device)
+    worker.tick()
+    archive = _archives("shelly-kueche")[0]
+    it = {"token": "s" * 24, "fmt": "shelly", "filename": archive + "-shelly-backup.zip", "state": "läuft"}
+    downloads._build(it, {"name": archive, "size": 10}, "")
+    assert it["state"] == "bereit", it.get("message")
+    out = tmp_path / "shelly.zip"
+    with zipfile.ZipFile(it["path"]) as z:
+        assert sorted(z.namelist()) == sorted(device.backup_files())
+        assert json.loads(z.read("manifest.json"))["encrypt"] is False, "wieder ohne Schlüssel einspielbar"
+        assert z.read("conf9.json").decode() == device.backup_files()["conf9.json"]
+    with pytest.raises(downloads.DownloadError, match="kein volles Backup"):
+        downloads._pack_shelly_backup(str(tmp_path / "leer"), str(out))
+    old = tmp_path / "alt"
+    old.mkdir()
+    (old / "backup.zip").write_bytes(b"PK alt")
+    downloads._pack_shelly_backup(str(old), str(out))
+    assert out.read_bytes() == b"PK alt", "Archive vor 0.5.11 enthalten die ZIP selbst"
+    found = [{"name": archive, "checkpoint": False, "client": "shelly-kueche"},
+             {"name": "pc-1", "checkpoint": False, "client": "pc"}]
+    assert downloads.start(archive, "shelly", "", found)["filename"] == archive + "-shelly-backup.zip"
+    with pytest.raises(downloads.DownloadError, match="nur Archive von Shellys"):
+        downloads.start("pc-1", "shelly", "", found)
+
+
+def test_broken_backup_zip_is_an_error(tmp_path):
+    with pytest.raises(shelly.ShellyError, match="keine gültige ZIP"):
+        shellybackup.unpack_backup(b"kaputt", str(tmp_path / "b"))
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w") as z:
+        z.writestr("a.json", "{}")
+    assert shellybackup.unpack_backup(data.getvalue(), str(tmp_path / "b")) == [["a.json", zipfile.ZIP_STORED]]
+    assert seven_zip(), "7-Zip gehört ins Image"

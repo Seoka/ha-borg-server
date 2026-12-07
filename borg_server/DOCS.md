@@ -123,8 +123,9 @@ wählen (mit kurzer Erklärung darunter) und „Hinzufügen“ drücken. Die
   zeigt die App die Geräte-ID dieses Servers als QR-Code, die Adresse und
   eine Anleitung je Gerät (siehe „Handys und Geräte mit Syncthing“).
 - **Shelly (Heimnetz)** (Shelly Gen2 und neuer): Name, Adresse (feste IP),
-  Aufbewahrung und ob nachts das volle Backup mit Neustart laufen darf. Der
-  Name bekommt immer `shelly-` vorne. Mehrere Shellys auf einmal findet die
+  Aufbewahrung, ob das volle Backup mit Neustart laufen darf, sein
+  Zeitfenster (von–bis) und die Bedingungen für den Neustart. Der Name
+  bekommt immer `shelly-` vorne. Mehrere Shellys auf einmal findet die
   Suche unter Einstellungen → Shellys (siehe „Shellys“).
 
 Jeder Client hat eine **technische ID** (Kleinbuchstaben, Ziffern, `-`/`_`;
@@ -202,10 +203,11 @@ Löschen ohne Inhaltsprüfung zusätzlich angehakt werden.
 **Adresse für Clients**: Hostname oder IP, unter der Clients den Server
 erreichen (z. B. die VPN-Adresse). Leer = erste erkannte Adresse des HA-Hosts.
 
-**Shellys**: Uhrzeit, ab der die vollen Backups mit Neustart laufen dürfen
-(Standard 03:30, danach 3 Stunden lang), und der Adressbereich für die Suche
-(z. B. `192.168.178.70-89`). „Shellys suchen“ fragt jede Adresse und zeigt die
-gefundenen; übernommen wird nur, was du anklickst.
+**Shellys**: Adressbereich für die Suche (z. B. `192.168.178.70-89` oder
+`192.168.178.0/24`). Leer = das ganze Heimnetz des HA-Hosts (höchstens die
+256 Adressen um seine eigene). „Shellys suchen“ fragt jede Adresse und zeigt
+die gefundenen; übernommen wird nur, was du anklickst. Zeitfenster und
+Neustart-Bedingungen stellst du je Shelly unter „Bearbeiten“ ein.
 
 **Archivnamen**: Schema aus Text und Variablen. Das ⓘ rechts am Titel
 erklärt das Schema und zeigt alle Variablen und Datumsformate mit ihrem
@@ -458,57 +460,71 @@ Neues Handy: unter **Bearbeiten** „Gerät lösen“ und das neue Gerät
 ## Shellys
 
 Die App sichert Shellys (Gen2, Gen3, Gen4) im Heimnetz selbst: Sie fragt sie
-über HTTP ab (`http://<ip>/rpc`), auf der Shelly ist nichts einzurichten. Jede
+über HTTP ab (`http://<ip>/rpc`), auf dem Shelly ist nichts einzurichten. Jeder
 Shelly ist ein eigener Client `shelly-<name>` mit eigenen Archiven,
 Aufbewahrung und „Überfällig“ wie alle anderen. Die Shellys brauchen eine feste
 IP (in der FRITZ!Box zuweisen) und dürfen kein Passwort haben.
 
-Es gibt zwei Stufen, die Shellys kommen immer **eine nach der anderen** dran:
+Es gibt zwei Stufen, die Shellys kommen immer **einer nach dem anderen** dran:
 
 1. **Jeden Tag, ohne Neustart**: Geräteinfo, Einstellungen, Skripte (mit
    Code), Zeitpläne, Webhooks und gespeicherte Werte (KVS) als Dateien unter
-   `json/`. Läuft ab der eingestellten Uhrzeit, bei einer neuen Shelly sofort.
-2. **Nachts, volles Backup mit Neustart** (`backup.zip`, das die Shelly selbst
-   baut). Nur
-   - im Nachtfenster (ab der Uhrzeit 3 Stunden lang), **nie tagsüber**, auch
-     nicht nach einer ausgefallenen Nacht;
+   `json/`. Läuft ab dem Beginn seines Zeitfensters, bei einem neuen Shelly
+   sofort.
+2. **Im Zeitfenster, volles Backup mit Neustart** (`backup.zip`, das der
+   Shelly selbst baut). Nur
+   - im Zeitfenster des Shellys (Standard 03:30–06:30, je Shelly unter
+     „Bearbeiten“ einstellbar, auch über Mitternacht), **nie außerhalb**, auch
+     nicht nach einem ausgefallenen Tag;
    - bei Shellys, die das können (nicht z. B. Plus RGBW PM, Plus Uni und
      schlafende Batteriegeräte; die bekommen nur Stufe 1);
    - wenn sich die Einstellungen seit dem letzten vollen Backup geändert haben
-     (Revisionsnummer `cfg_rev` der Shelly);
-   - wenn an der Shelly **gerade nichts läuft**: kein Ausgang eingeschaltet,
-     höchstens 5 W, kein Rollladen in Fahrt. Sonst versucht es die App alle 30
-     Minuten im Fenster wieder oder in der nächsten Nacht;
-   - höchstens zweimal je Nacht und Shelly;
+     (Revisionsnummer `cfg_rev` des Shellys);
+   - wenn die **Bedingungen des Shellys** passen (je Shelly unter
+     „Bearbeiten“): „Nur wenn alles aus ist“ (kein Ausgang eingeschaltet, kein
+     Rollladen in Fahrt; Standard an) und „Höchstens Watt“ (Standard 5, leer =
+     egal). Sonst versucht es die App alle 30 Minuten im Fenster wieder oder
+     am nächsten Tag;
+   - höchstens zwei Versuche je Fenster und Shelly;
    - wenn der Neustart beim Client erlaubt ist (Haken unter „Bearbeiten“).
 
-   Ablauf: Backup anfordern, Shelly neu starten, warten bis sie wieder da ist
-   (bis 5 Minuten), `backup.zip` holen.
+   Ablauf: verschlüsseltes Backup anfordern (AES, den Schlüssel bekommt nur die
+   App), Shelly neu starten, warten bis er wieder da ist (bis 5 Minuten),
+   `backup.zip` holen und entpacken, dann den Shelly **noch einmal neu
+   starten**: Erst damit bietet er die ZIP nicht mehr unter
+   `http://<ip>/backup.zip` an. Ist er dafür gerade nicht frei (Bedingungen),
+   holt die App diesen Neustart im Fenster nach; bis dahin ist die ZIP auf dem
+   Shelly ohne den Schlüssel nutzlos. Bietet ein Shelly noch ein altes Backup
+   an (etwa von einem eigenen Versuch), entfernt die App es im Fenster auf
+   dieselbe Weise.
 
 Jedes Archiv enthält die Dateien aus Stufe 1 und das zuletzt geholte volle
-Backup (dedupliziert, kostet keinen Platz), dazu `backup-info.json` mit Datum
-und `cfg_rev` des vollen Backups. Jeder Stand ist damit vollständig.
+Backup **entpackt** unter `backup/` (so dedupliziert borg besser), dazu
+`backup-info.json` mit Datum und `cfg_rev` des vollen Backups und der
+Reihenfolge der Dateien in der ZIP. Jeder Stand ist damit vollständig.
 
 Wo die App steht, liegt auf der Platte (`.borgsrv/shelly.json`). Startet Home
 Assistant mitten in einem vollen Backup neu, macht die App danach dort weiter:
-Hat die Shelly das Backup schon gebaut, holt sie es nur noch ab.
+Hat der Shelly das Backup schon gebaut, holt die App es nur noch ab.
 
-Ist eine Shelly nicht erreichbar, überspringt die App sie, zeigt den Client als
+Ist ein Shelly nicht erreichbar, überspringt die App ihn, zeigt den Client als
 **Fehler** (auch per MQTT) und versucht es alle 30 Minuten wieder. Die anderen
 Shellys laufen normal weiter. „Jetzt sichern“ in der Übersicht holt Stufe 1
 sofort (ohne Neustart).
 
 **Geheimnisse**: Das volle Backup enthält WLAN-Passwörter, Cloud-Zugang und
-Matter-Schlüssel der Shelly, Skripte und KVS können ebenfalls Zugangsdaten
+Matter-Schlüssel des Shellys, Skripte und KVS können ebenfalls Zugangsdaten
 enthalten. Das Repo ist nicht verschlüsselt: Wer die Platte hat, kann das
 lesen. Auch heruntergeladene Archive entsprechend aufbewahren.
 
-**Wiederherstellen**: unter „Backups“ ein Archiv der Shelly herunterladen.
-`backup.zip` lässt sich mit den Shelly-Aufrufen `Sys.UploadBackup` und
-`Sys.RestoreBackup` zurückspielen; die Shelly löscht dabei vorher ihre
-Einstellungen und startet neu. Einen Knopf dafür hat die App noch nicht. Die
+**Wiederherstellen**: unter „Backups“ beim Archiv des Shellys „Herunterladen“
+und das Format **Shelly-Backup (.zip)** wählen. Die App baut aus `backup/`
+wieder die ZIP, unverschlüsselt (im Manifest `encrypt: false`). Sie lässt sich
+mit den Shelly-Aufrufen `Sys.UploadBackup` und `Sys.RestoreBackup`
+zurückspielen; der Shelly löscht dabei vorher seine Einstellungen und startet
+neu. Einen Knopf dafür hat die App noch nicht. Die
 Dateien unter `json/` zeigen die Einstellungen auch zum Nachsehen oder für
-eine Shelly ohne volles Backup.
+einen Shelly ohne volles Backup.
 
 ## Puffer
 

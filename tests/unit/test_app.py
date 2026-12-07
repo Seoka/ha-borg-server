@@ -619,7 +619,11 @@ def test_shellys_via_ui(app, monkeypatch, request):
     monkeypatch.setattr(web.shelly, "addresses_in_range", lambda text: [device.address] if text else [])
     st, r, _ = api(app, "POST", "/api/shelly/scan", {"range": "egal"})
     assert st == 200 and r["found"][0]["client"] == "shelly-kueche"
-    assert api(app, "POST", "/api/shelly/scan", {})[0] == 400
+    monkeypatch.delenv("HOME_NETWORK", raising=False)
+    assert api(app, "POST", "/api/shelly/scan", {})[0] == 400, "Heimnetz unbekannt und kein Bereich"
+    monkeypatch.setenv("HOME_NETWORK", "192.168.178.0/24")
+    st, r, _ = api(app, "POST", "/api/shelly/scan", {})
+    assert st == 200 and r["whole_network"] and r["range"] == "192.168.178.0/24"
     monkeypatch.setattr(web.shelly, "addresses_in_range", in_range)
     assert api(app, "POST", "/api/shelly/scan", {"range": "kaputt"})[0] == 400
     assert api(app, "POST", "/api/clients/shelly-kueche/shelly-now", {})[0] == 200

@@ -5,16 +5,20 @@
 - **Shellys sichern**: Neue Client-Art „Shelly (Heimnetz)“ für Shellys Gen2
   und neuer, je Shelly ein eigener Client `shelly-<name>` im gemeinsamen
   Repo. Jeden Tag ohne Neustart: Einstellungen, Skripte, Zeitpläne, Webhooks
-  und KVS als JSON. Nachts (Uhrzeit einstellbar, Standard 03:30) das volle
-  Backup der Shelly mit Neustart, aber nur bei geänderter Konfiguration,
-  nur bei Shellys, die das können, und nur, wenn an der Shelly gerade nichts
-  eingeschaltet ist und kaum Strom fließt; höchstens zweimal je Nacht, nie
-  tagsüber. Immer eine Shelly nach der anderen. Nicht erreichbare Shellys
+  und KVS als JSON. Im Zeitfenster des Shellys (von–bis je Shelly, Standard
+  03:30–06:30) das volle Backup mit Neustart, aber nur bei geänderter
+  Konfiguration, nur bei Shellys, die das können, und nur, wenn seine
+  Bedingungen passen („Nur wenn alles aus ist“, „Höchstens Watt“, je Shelly
+  einstellbar); höchstens zwei Versuche je Fenster, nie außerhalb. Das Backup
+  holt die App verschlüsselt, legt es entpackt ins Archiv und startet den
+  Shelly danach noch einmal neu, damit er es nicht weiter anbietet. Zum
+  Wiederherstellen gibt es beim Herunterladen das Format „Shelly-Backup
+  (.zip)“. Immer ein Shelly nach dem anderen. Nicht erreichbare Shellys
   werden übersprungen und als Fehler gezeigt. Ein Neustart der App mitten
   im vollen Backup setzt danach wieder an. Suche im IP-Bereich unter
-  Einstellungen, übernommen wird nur per Klick. Das volle Backup enthält
-  WLAN-Passwörter und Zugangsdaten der Shelly (Repo unverschlüsselt, siehe
-  Doku).
+  Einstellungen (leer = ganzes Heimnetz), übernommen wird nur per Klick. Das
+  volle Backup enthält WLAN-Passwörter und Zugangsdaten des Shellys (Repo
+  unverschlüsselt, siehe Doku).
 - **Verwaiste Sperre im borg-Cache**: Wurde ein `borg create` der App beim
   Stoppen abgebrochen, konnte seine Sperre im Cache liegen bleiben. Nach dem
   Neustart wartete dann jedes weitere Schreiben der App bis zu 12 Stunden.
