@@ -32,6 +32,7 @@ RETRY_MINUTES = int(os.environ.get("SHELLY_RETRY_MINUTES", "30"))
 TICK_SECONDS = int(os.environ.get("SHELLY_TICK_SECONDS", "60"))
 REBOOT_TIMEOUT_SECONDS = int(os.environ.get("SHELLY_REBOOT_TIMEOUT_SECONDS", "300"))
 POLL_SECONDS = float(os.environ.get("SHELLY_POLL_SECONDS", "5"))
+RESTART_TOLERANCE_SECONDS = 2
 COMPRESSION = "auto,zstd,3"
 ARCHIVE_PARTS = ("json", "backup", "backup-info.json")
 BACKUP_DIR = "backup"
@@ -114,6 +115,13 @@ def reason_to_run(memory, now, window, just_started=False):
     if night and memory.get("try_again") and retry_allowed:
         return "Vollsicherung nachholen"
     return None
+
+
+def _restarted(status, uptime_before, asked_at):
+    if uptime_before is None or asked_at is None:
+        return False
+    expected = uptime_before + (util.now() - asked_at).total_seconds()
+    return (status.get("uptime") or 0) < expected - RESTART_TOLERANCE_SECONDS
 
 
 def _new_backup(backup, pending):
@@ -416,12 +424,12 @@ class Shellys:
         self._save()
         shelly.reboot(client["address"])
         util.log.info(f"[{client['name']}] Shelly startet neu, damit er das Backup nicht mehr anbietet.")
-        self._wait_until_cleared(client["address"], status.get("uptime"))
+        self._wait_until_cleared(client["address"], status.get("uptime"), util.now())
         memory.pop("clear_device", None)
         memory.pop("waiting", None)
         memory.pop("try_again", None)
 
-    def _wait_until_cleared(self, address, uptime_before):
+    def _wait_until_cleared(self, address, uptime_before, asked_at):
         deadline = util.now() + dt.timedelta(seconds=REBOOT_TIMEOUT_SECONDS)
         rebooted = False
         while util.now() < deadline:
@@ -432,7 +440,7 @@ class Shellys:
             except shelly.ShellyError:
                 rebooted = True
                 continue
-            rebooted = rebooted or (status.get("uptime") or 0) < (uptime_before or 0)
+            rebooted = rebooted or _restarted(status, uptime_before, asked_at)
             if rebooted and not (status.get("backup") or {}).get("created"):
                 return
         raise shelly.ShellyError(f"Shelly bietet nach {REBOOT_TIMEOUT_SECONDS // 60} min noch das Backup an")
@@ -448,7 +456,7 @@ class Shellys:
             except shelly.ShellyError:
                 rebooted = True
                 continue
-            rebooted = rebooted or (status.get("uptime") or 0) < (pending.get("uptime") or 0)
+            rebooted = rebooted or _restarted(status, pending.get("uptime"), util.parse_time(pending.get("since")))
             backup = status.get("backup") or {}
             if _new_backup(backup, pending):
                 return backup

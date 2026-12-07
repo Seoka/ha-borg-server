@@ -20,6 +20,8 @@ SCAN_MAX_ADDRESSES = 256
 BUSY_WATTS = 5.0
 MOVING_COVER_STATES = ("opening", "closing")
 METHOD_MISSING_CODES = (-114, 404)
+COMPONENT_NAMES = {"switch": "Ausgang", "cover": "Rollladen", "light": "Licht", "rgb": "Licht", "rgbw": "Licht",
+                   "cct": "Licht", "pm1": "Messung", "em1": "Messung"}
 SCRIPT_CHUNK = 2048
 
 
@@ -169,6 +171,13 @@ def supports_backup(sys_status):
     return "backup" in sys_status
 
 
+def component_name(component):
+    """Teil eines Shellys verständlich: „switch:0“ -> „Ausgang 1“, „cover:1“ -> „Rollladen 2“."""
+    kind, _, number = component.partition(":")
+    label = COMPONENT_NAMES.get(kind, kind)
+    return f"{label} {int(number) + 1}" if number.isdigit() else label
+
+
 def busy_reason(device_status, only_when_off=True, max_watts=BUSY_WATTS):
     """Warum die Shelly jetzt nicht neu starten darf, sonst None.
 
@@ -178,13 +187,14 @@ def busy_reason(device_status, only_when_off=True, max_watts=BUSY_WATTS):
     for component, values in sorted(device_status.items()):
         if not isinstance(values, dict):
             continue
+        name = component_name(component)
         if only_when_off and values.get("output") is True:
-            return f"{component} ist eingeschaltet"
+            return f"{name} ist eingeschaltet"
         if only_when_off and values.get("state") in MOVING_COVER_STATES:
-            return f"{component} fährt gerade"
+            return f"{name} fährt gerade"
         watts = values.get("apower")
         if max_watts is not None and isinstance(watts, (int, float)) and watts > max_watts:
-            return f"an {component} fließen {watts:.0f} W"
+            return f"an {name} fließen {watts:.0f} W"
     return None
 
 

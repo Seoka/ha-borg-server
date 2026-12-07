@@ -111,12 +111,13 @@ def test_names_and_busy_reasons():
     assert len(shelly.suggested_client_name("x" * 60, "x")) == 32
     assert shelly.file_name("Licht aus!") == "licht-aus" and shelly.file_name("") == "ohne-name"
     assert shelly.busy_reason({"switch:0": {"output": False, "apower": 1.2}, "sys": {}, "ts": 5}) is None
-    assert shelly.busy_reason({"switch:0": {"output": True}}) == "switch:0 ist eingeschaltet"
-    assert shelly.busy_reason({"pm1:0": {"apower": 380.0}}) == "an pm1:0 fließen 380 W"
-    assert shelly.busy_reason({"cover:0": {"state": "closing"}}) == "cover:0 fährt gerade"
+    assert shelly.busy_reason({"switch:0": {"output": True}}) == "Ausgang 1 ist eingeschaltet"
+    assert shelly.busy_reason({"pm1:0": {"apower": 380.0}}) == "an Messung 1 fließen 380 W"
+    assert shelly.busy_reason({"cover:0": {"state": "closing"}}) == "Rollladen 1 fährt gerade"
+    assert shelly.component_name("sys") == "sys"
     lights_on = {"switch:0": {"output": True, "apower": 12.0}, "cover:0": {"state": "opening"}}
     assert shelly.busy_reason(lights_on, only_when_off=False, max_watts=None) is None
-    assert shelly.busy_reason(lights_on, only_when_off=False, max_watts=10) == "an switch:0 fließen 12 W"
+    assert shelly.busy_reason(lights_on, only_when_off=False, max_watts=10) == "an Ausgang 1 fließen 12 W"
 
 
 def test_home_network_for_the_scan(monkeypatch):
@@ -251,13 +252,13 @@ def test_no_reboot_by_day_and_only_when_idle(worker, device, clock):
     device.output = True
     worker.tick()
     memory = _memory("shelly-kueche")
-    assert memory["waiting"] == "Neustart verschoben: switch:0 ist eingeschaltet" and memory["try_again"]
+    assert memory["waiting"] == "Neustart verschoben: Ausgang 1 ist eingeschaltet" and memory["try_again"]
     assert "Shelly.Reboot" not in device.calls and len(_archives("shelly-kueche")) == 2
 
     device.output, device.apower = False, 40.0
     clock.set(NIGHT + dt.timedelta(days=1, minutes=31))
     worker.tick()
-    assert _memory("shelly-kueche")["waiting"] == "Neustart verschoben: an switch:0 fließen 40 W"
+    assert _memory("shelly-kueche")["waiting"] == "Neustart verschoben: an Ausgang 1 fließen 40 W"
 
     device.apower = 0.5
     clock.set(NIGHT + dt.timedelta(days=1, minutes=62))
