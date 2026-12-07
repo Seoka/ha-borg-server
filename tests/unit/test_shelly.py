@@ -146,6 +146,7 @@ def test_night_window_and_reasons():
     assert reason(done, NIGHT + dt.timedelta(days=1), at) == "täglicher Stand"
     later = NIGHT + dt.timedelta(minutes=31)
     assert reason({**done, "pending": {"since": "x"}}, NIGHT, at) is None
+    assert reason({**done, "pending": {"since": "x"}}, NIGHT, at, just_started=True) == "Vollsicherung fortsetzen"
     assert reason({**done, "pending": {"since": "x"}}, later, at) == "Vollsicherung fortsetzen"
     assert reason({**done, "pending": {"since": "x"}}, DAY, at) is None
     failed = {**done, "error": "weg"}
@@ -275,7 +276,7 @@ def test_app_restart_in_the_middle_of_a_full_backup(worker, device, clock):
 def test_restart_before_the_reboot_asks_again(worker, device, clock):
     _add(worker, device)
     util.write_json(shellybackup.state_file(), {"shelly-kueche": {
-        "archived_at": util.iso(NIGHT), "attempt_at": util.iso(NIGHT - dt.timedelta(hours=1)),
+        "archived_at": util.iso(NIGHT), "attempt_at": util.iso(NIGHT),
         "pending": {"previous_created": None, "since": util.iso(NIGHT)}}})
     worker.tick()
     assert device.calls.count("Shelly.Reboot") == 1 and "pending" not in _memory("shelly-kueche")
@@ -341,3 +342,17 @@ def test_scan_finds_shellys(device):
     assert [d["address"] for d in found] == [device.address]
     assert found[0]["suggested_name"] == "shelly-kueche-schalter" and found[0]["supports_backup"] is True
     assert shelly.scan([]) == []
+
+
+def test_stopping_during_the_reboot_keeps_the_full_backup_open(worker, device, monkeypatch):
+    _add(worker, device)
+    stopping = threading.Event()
+    worker.stopping = stopping
+    real_reboot = shelly.reboot
+
+    def reboot_then_stop(address):
+        real_reboot(address)
+        stopping.set()
+    monkeypatch.setattr(shelly, "reboot", reboot_then_stop)
+    worker.tick()
+    assert _archives("shelly-kueche") == [] and _memory("shelly-kueche")["pending"]

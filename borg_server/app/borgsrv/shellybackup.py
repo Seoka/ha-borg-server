@@ -76,12 +76,15 @@ def _before(iso_time, moment):
     return parsed is None or parsed < moment
 
 
-def reason_to_run(memory, now, at):
-    """Grund für einen Durchlauf dieser Shelly jetzt, oder None (siehe Modulbeschreibung)."""
+def reason_to_run(memory, now, at, just_started=False):
+    """Grund für einen Durchlauf dieser Shelly jetzt, oder None (siehe Modulbeschreibung).
+
+    ``just_started``: erster Durchlauf nach dem Start der App; eine unterbrochene Vollsicherung geht dann sofort weiter.
+    """
     since_attempt = _minutes_since(memory.get("attempt_at"), now)
     retry_allowed = since_attempt is None or since_attempt >= RETRY_MINUTES
     night = in_night(now, at)
-    if memory.get("pending") and night and retry_allowed:
+    if memory.get("pending") and night and (retry_allowed or just_started):
         return "Vollsicherung fortsetzen"
     if memory.get("error") and not retry_allowed:
         return None
@@ -147,6 +150,7 @@ class Shellys:
         self.memories = {}
         self.running = None
         self.requested = set()
+        self.just_started = True
         self.wake = threading.Event()
         self.stopping = threading.Event()
 
@@ -189,9 +193,10 @@ class Shellys:
             memory = self.memories.setdefault(client["name"], {})
             by_hand = client["name"] in self.requested
             self.requested.discard(client["name"])
-            reason = "von Hand" if by_hand else reason_to_run(memory, util.now(), at)
+            reason = "von Hand" if by_hand else reason_to_run(memory, util.now(), at, self.just_started)
             if reason:
                 self._run(client, memory, at, reason, by_hand)
+        self.just_started = False
 
     def _save(self):
         util.write_json(state_file(), self.memories)
@@ -229,6 +234,8 @@ class Shellys:
                 new_zip = self._full_backup(client, memory, status, now, at)
             except shelly.ShellyError as e:
                 full_error = f"Vollsicherung: {e}"
+        if self.stopping.is_set():
+            return
         if by_hand or new_zip or _before(memory.get("archived_at"), window_start(now, at)):
             self._archive(name, memory, reason, info, address)
         if full_error:

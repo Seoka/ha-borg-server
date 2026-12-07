@@ -56,10 +56,10 @@ class FakeShelly:
 
     def stop(self):
         """Nicht mehr erreichbar (wie ausgeschaltet)."""
-        if self._server:
-            self._server.shutdown()
-            self._server.server_close()
-            self._server = None
+        server, self._server = self._server, None
+        if server:
+            server.shutdown()
+            server.server_close()
 
     def reboot(self):
         """Neustart: kurz weg, beim Start wird ein angefordertes Backup gebaut."""
