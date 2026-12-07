@@ -125,7 +125,7 @@ wählen (mit kurzer Erklärung darunter) und „Hinzufügen“ drücken. Die
 - **Shelly (Heimnetz)** (Shelly Gen2 und neuer): Name, Adresse (feste IP, ohne
   Port; der Port steht unter „Erweitert“, Standard 80, normalerweise nicht ändern),
   Aufbewahrung, ob das volle Backup mit Neustart laufen darf, sein
-  Zeitfenster (von–bis) und die Bedingungen für den Neustart. Der Name
+  Zeitfenster (von–bis) und die Bedingung für den Neustart. Der Name
   bekommt immer `shelly-` vorne. Mehrere Shellys auf einmal findet die
   Suche unter Einstellungen → Shellys (siehe „Shellys“).
 
@@ -208,7 +208,7 @@ erreichen (z. B. die VPN-Adresse). Leer = erste erkannte Adresse des HA-Hosts.
 `192.168.178.0/24`). Leer = das ganze Heimnetz des HA-Hosts (höchstens die
 256 Adressen um seine eigene). „Shellys suchen“ fragt jede Adresse und zeigt
 die gefundenen; übernommen wird nur, was du anklickst. Zeitfenster und
-Neustart-Bedingungen stellst du je Shelly unter „Bearbeiten“ ein.
+Neustart-Bedingung stellst du je Shelly unter „Bearbeiten“ ein.
 
 **Archivnamen**: Schema aus Text und Variablen. Das ⓘ rechts am Titel
 erklärt das Schema und zeigt alle Variablen und Datumsformate mit ihrem
@@ -481,11 +481,11 @@ Es gibt zwei Stufen, die Shellys kommen immer **einer nach dem anderen** dran:
      schlafende Batteriegeräte; die bekommen nur Stufe 1);
    - wenn sich die Einstellungen seit dem letzten vollen Backup geändert haben
      (Revisionsnummer `cfg_rev` des Shellys);
-   - wenn die **Bedingungen des Shellys** passen (je Shelly unter
-     „Bearbeiten“): „Nur wenn alles aus ist“ (kein Ausgang eingeschaltet, kein
-     Rollladen in Fahrt; Standard an) und „Höchstens Watt“ (Standard 5, leer =
-     egal). Sonst versucht es die App alle 30 Minuten im Fenster wieder oder
-     am nächsten Tag;
+   - wenn die **Bedingung des Shellys** passt (je Shelly unter „Bearbeiten“,
+     „Neustart nur, wenn …“): entweder „alles aus ist“ (kein Ausgang
+     eingeschaltet, kein Rollladen in Fahrt; Standard) oder „höchstens … Watt
+     fließen“ (Standard 5, leer = egal; Ausgänge dürfen dann an sein). Sonst
+     versucht es die App alle 30 Minuten im Fenster wieder oder am nächsten Tag;
    - höchstens zwei Versuche je Fenster und Shelly;
    - wenn der Neustart beim Client erlaubt ist (Haken unter „Bearbeiten“).
 
@@ -493,7 +493,7 @@ Es gibt zwei Stufen, die Shellys kommen immer **einer nach dem anderen** dran:
    App), Shelly neu starten, warten bis er wieder da ist (bis 5 Minuten),
    `backup.zip` holen und entpacken, dann den Shelly **noch einmal neu
    starten**: Erst damit bietet er die ZIP nicht mehr unter
-   `http://<ip>/backup.zip` an. Ist er dafür gerade nicht frei (Bedingungen),
+   `http://<ip>/backup.zip` an. Ist er dafür gerade nicht frei (Bedingung),
    holt die App diesen Neustart im Fenster nach; bis dahin ist die ZIP auf dem
    Shelly ohne den Schlüssel nutzlos. Bietet ein Shelly noch ein altes Backup
    an (etwa von einem eigenen Versuch), entfernt die App es im Fenster auf

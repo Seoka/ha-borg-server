@@ -267,13 +267,8 @@ def test_no_reboot_by_day_and_only_when_idle(worker, device, clock):
     assert memory["waiting"] == "Neustart verschoben: Ausgang 1 ist eingeschaltet" and memory["try_again"]
     assert "Shelly.Reboot" not in device.calls and len(_archives("shelly-kueche")) == 2
 
-    device.output, device.apower = False, 40.0
+    device.output = False
     clock.set(NIGHT + dt.timedelta(days=1, minutes=31))
-    worker.tick()
-    assert _memory("shelly-kueche")["waiting"] == "Neustart verschoben: an Ausgang 1 fließen 40 W"
-
-    device.apower = 0.5
-    clock.set(NIGHT + dt.timedelta(days=1, minutes=62))
     worker.tick()
     assert device.boots == 2 and "waiting" not in _memory("shelly-kueche")
     assert len(_archives("shelly-kueche")) == 3, "neues volles Backup gibt ein neues Archiv"
@@ -526,3 +521,21 @@ def test_broken_backup_zip_is_an_error(tmp_path):
         z.writestr("a.json", "{}")
     assert shellybackup.unpack_backup(data.getvalue(), str(tmp_path / "b")) == [["a.json", zipfile.ZIP_STORED]]
     assert seven_zip(), "7-Zip gehört ins Image"
+
+
+def test_watt_limit_instead_of_all_off(worker, device, clock):
+    device.output, device.apower = True, 40.0
+    _add(worker, device, reboot_only_when_off=False, reboot_max_watts=10)
+    worker.tick()
+    assert _memory("shelly-kueche")["waiting"] == "Neustart verschoben: an Ausgang 1 fließen 40 W"
+    device.apower = 8.0
+    clock.set(NIGHT + dt.timedelta(minutes=31))
+    worker.tick()
+    assert device.boots == 2, "eingeschaltet, aber unter der Grenze"
+
+
+def test_all_off_ignores_the_watt_limit(worker, device):
+    device.apower = 40.0
+    _add(worker, device, reboot_only_when_off=True, reboot_max_watts=5)
+    worker.tick()
+    assert device.boots == 2, "„alles aus“ und „höchstens Watt“ schließen sich aus"

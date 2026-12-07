@@ -8,8 +8,7 @@
   und KVS als JSON. Im Zeitfenster des Shellys (von–bis je Shelly, Standard
   03:30–06:30) das volle Backup mit Neustart, aber nur bei geänderter
   Konfiguration, nur bei Shellys, die das können, und nur, wenn seine
-  Bedingungen passen („Nur wenn alles aus ist“, „Höchstens Watt“, je Shelly
-  einstellbar); höchstens zwei Versuche je Fenster, nie außerhalb. Adresse
+  Bedingung passt (je Shelly wählbar: „alles aus“ oder „höchstens … Watt“); höchstens zwei Versuche je Fenster, nie außerhalb. Adresse
   ist nur die IP, der Port (Standard 80) steht unter „Erweitert“. Das Backup
   holt die App verschlüsselt, legt es entpackt ins Archiv und startet den
   Shelly danach noch einmal neu, damit er es nicht weiter anbietet. Zum

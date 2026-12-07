@@ -167,7 +167,7 @@
             <p>Jeden Tag ohne Neustart: Einstellungen, Skripte, Zeitpläne, Webhooks und gespeicherte Werte (KVS).</p>
             <p>Im Zeitfenster zusätzlich das volle Backup des Shellys, aber nur, wenn sich seit dem letzten etwas geändert
               hat. Dafür startet der Shelly zweimal kurz neu: einmal, um das Backup zu bauen, und einmal danach, damit er es
-              nicht weiter anbietet. Das passiert nur, wenn die Bedingungen unten passen; sonst versucht es die App später im
+              nicht weiter anbietet. Das passiert nur, wenn die Bedingung unten passt; sonst versucht es die App später im
               Zeitfenster oder am nächsten Tag, nie außerhalb.</p>
             <p>Der Shelly gibt das Backup nur verschlüsselt heraus, den Schlüssel kennt nur die App. Im Repo liegt es
               entpackt und enthält WLAN-Passwort und Zugangsdaten des Shellys; das Repo ist nicht verschlüsselt.</p>
@@ -180,11 +180,16 @@
             <label>Bis
               <input name="full_backup_to" type="time">
             </label>
-            <label>Höchstens Watt
-              <input name="reboot_max_watts" type="number" min="0" step="any" placeholder="egal">
+            <label>Neustart nur, wenn
+              <select name="reboot_condition">
+                <option value="off">alles aus ist</option>
+                <option value="watts">höchstens … Watt fließen</option>
+              </select>
+            </label>
+            <label id="reboot-watts-label">Höchstens Watt
+              <input name="reboot_max_watts" type="number" min="0" step="any" placeholder="5">
             </label>
           </div>
-          <label class="inline"><input type="checkbox" name="reboot_only_when_off" checked> Nur wenn alles aus ist</label>
         </div>
 
         <div id="sync-device" class="hidden">
@@ -379,7 +384,7 @@ cat ~/.ssh/borg_ha.pub</pre>
       <details class="info"><summary>Wie funktioniert das?</summary>
         <p>Die Suche fragt jede Adresse im Bereich und zeigt, wo ein Shelly antwortet. Leer lassen, um das ganze Heimnetz
           von Home Assistant abzusuchen. Übernommen wird nur, was du anklickst; jeder Shelly wird ein eigener Client
-          <code>shelly-…</code>. Zeitfenster und Neustart-Bedingungen stellst du je Shelly unter „Bearbeiten“ ein.</p>
+          <code>shelly-…</code>. Zeitfenster und Neustart-Bedingung stellst du je Shelly unter „Bearbeiten“ ein.</p>
         <p>Die vollen Backups enthalten WLAN-Passwörter, Cloud-Zugang und Matter-Schlüssel der Shellys. Das Repo ist nicht
           verschlüsselt: Wer die Platte hat, kann sie lesen.</p>
       </details>

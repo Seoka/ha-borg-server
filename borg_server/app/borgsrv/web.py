@@ -111,7 +111,7 @@ def shelly_full_backup_rule(options):
     conditions = ["sich etwas geändert hat"]
     if options["reboot_only_when_off"]:
         conditions.append("nichts eingeschaltet ist")
-    if options["reboot_max_watts"] is not None:
+    elif options["reboot_max_watts"] is not None:
         conditions.append(f"höchstens {options['reboot_max_watts']} W fließen")
     joined = conditions[0] if len(conditions) == 1 else ", ".join(conditions[:-1]) + " und " + conditions[-1]
     return f"volles Backup mit Neustart, nur wenn {joined}."

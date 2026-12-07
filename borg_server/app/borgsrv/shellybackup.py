@@ -407,8 +407,9 @@ class Shellys:
     @staticmethod
     def _busy(client):
         options = store.shelly_options(client)
-        return shelly.busy_reason(shelly.device_status(store.shelly_endpoint(client)), options["reboot_only_when_off"],
-                                  options["reboot_max_watts"])
+        only_when_off = options["reboot_only_when_off"]
+        return shelly.busy_reason(shelly.device_status(store.shelly_endpoint(client)), only_when_off,
+                                  None if only_when_off else options["reboot_max_watts"])
 
     def _clear_device(self, client, memory, status):
         if not store.shelly_options(client)["reboot_allowed"]:
