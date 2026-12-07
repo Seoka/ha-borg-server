@@ -145,6 +145,18 @@ def test_store_validates_shelly_clients():
                         "reboot_max_watts": ""}, original_name="shelly-kueche")
     assert store.shelly_window(custom) == ("22:00", "00:30") and custom["reboot_max_watts"] is None
     assert store.shelly_options({"kind": "shelly"})["reboot_max_watts"] == 5, "alte Clients: Standardwerte"
+    assert (c["address"], c["port"]) == ("192.168.178.70", 80) and store.shelly_endpoint(c) == "192.168.178.70"
+    other_port = st.upsert({**c, "port": "8080"}, original_name="shelly-kueche")
+    assert other_port["port"] == 8080 and store.shelly_endpoint(other_port) == "192.168.178.70:8080"
+    old_style = {"kind": "shelly", "address": "10.0.0.5:18081"}
+    assert store.shelly_host_port(old_style) == ("10.0.0.5", 18081), "alte Clients: Port in der Adresse"
+    assert store.public_view({**old_style, "name": "shelly-alt"})["endpoint"] == "10.0.0.5:18081"
+    split = st.upsert({"name": "flur", "kind": "shelly", "address": "10.0.0.6:81"})
+    assert (split["address"], split["port"]) == ("10.0.0.6", 81), "Port aus der Adresse wird abgetrennt"
+    st.delete("shelly-flur")
+    with pytest.raises(store.ValidationError, match="Port"):
+        st.upsert({**c, "port": "0"}, original_name="shelly-kueche")
+    st.upsert({**c, "port": ""}, original_name="shelly-kueche")
     assert st.upsert({**c, "reboot_max_watts": "7,5"}, original_name="shelly-kueche")["reboot_max_watts"] == 7.5
     for wrong in ({"full_backup_from": "25:00"}, {"full_backup_to": "03:30"}, {"reboot_max_watts": "viel"},
                   {"reboot_max_watts": -1}):

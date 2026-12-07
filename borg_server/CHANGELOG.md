@@ -9,7 +9,8 @@
   03:30–06:30) das volle Backup mit Neustart, aber nur bei geänderter
   Konfiguration, nur bei Shellys, die das können, und nur, wenn seine
   Bedingungen passen („Nur wenn alles aus ist“, „Höchstens Watt“, je Shelly
-  einstellbar); höchstens zwei Versuche je Fenster, nie außerhalb. Das Backup
+  einstellbar); höchstens zwei Versuche je Fenster, nie außerhalb. Adresse
+  ist nur die IP, der Port (Standard 80) steht unter „Erweitert“. Das Backup
   holt die App verschlüsselt, legt es entpackt ins Archiv und startet den
   Shelly danach noch einmal neu, damit er es nicht weiter anbietet. Zum
   Wiederherstellen gibt es beim Herunterladen das Format „Shelly-Backup

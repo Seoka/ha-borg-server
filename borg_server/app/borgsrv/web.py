@@ -97,7 +97,7 @@ def shelly_setup_info(app, c):
     """Was die App mit einer Shelly macht: nichts auf der Shelly einzurichten."""
     options = store.shelly_options(c)
     lines = [
-        f"Auf dem Shelly ist nichts einzurichten. Die App fragt ihn unter http://{c['address']}/rpc ab.",
+        f"Auf dem Shelly ist nichts einzurichten. Die App fragt ihn unter http://{store.shelly_endpoint(c)}/rpc ab.",
         f"Jeden Tag ab {options['full_backup_from']}: Einstellungen, Skripte, Zeitpläne, Webhooks und KVS (ohne Neustart).",
         f"Zwischen {options['full_backup_from']} und {options['full_backup_to']}: " + shelly_full_backup_rule(options),
     ]

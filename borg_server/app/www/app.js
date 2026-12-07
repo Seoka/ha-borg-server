@@ -242,7 +242,7 @@ function shellyView(name) { return ((state.shelly || {}).clients || {})[name] ||
 
 function shellySummary(c) {
   const v = shellyView(c.name);
-  const device = `${esc(v.model || "Shelly")} unter ${esc(c.address)}`;
+  const device = `${esc(v.model || "Shelly")} unter ${esc(c.endpoint || c.address)}`;
   let full;
   if (v.supported === false) full = "Volles Backup: kann dieser Shelly nicht (nur Einstellungen).";
   else if (v.pending) full = "Volles Backup: läuft (Shelly startet neu).";
@@ -279,7 +279,7 @@ function renderClients() {
         ${ha ? `<div><span>Zugang</span><b>${c.local ? "automatisch" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
              <div><span>Backup-Schlüssel</span><b>${keySinceText(c.backup_key && c.backup_key.set && c.backup_key.since)}</b></div>`
              : sync ? `<div><span>Gerät</span><b title="${esc(c.device_id)}">${c.device_id ? "gekoppelt: " + esc(c.device_id.slice(0, 7)) : "noch keins"}</b></div>`
-             : c.kind === "shelly" ? `<div><span>Adresse</span><b>${esc(c.address)}</b></div>
+             : c.kind === "shelly" ? `<div><span>Adresse</span><b>${esc(c.endpoint || c.address)}</b></div>
              <div><span>Volles Backup</span><b>${c.reboot_allowed ? `${esc(c.full_backup_from)}–${esc(c.full_backup_to)}, mit Neustart` : "aus (kein Neustart)"}</b></div>`
              : `<div><span>Key</span><b>${keySinceText(c.key_since)}</b></div>`}
       </div>
@@ -475,6 +475,7 @@ function openClientForm(name, kind) {
     form.allowed_mode.value = c.allowed_mode || "any";
     form.allowed_from.value = c.allowed_mode === "detected" ? "" : c.allowed_from || "";
     form.address.value = c.address || "";
+    form.port.value = c.kind === "shelly" && c.port !== 80 ? c.port : "";
     form.reboot_allowed.checked = c.reboot_allowed !== false;
     form.reboot_only_when_off.checked = c.reboot_only_when_off !== false;
     form.full_backup_from.value = c.full_backup_from || SHELLY_DEFAULTS.full_backup_from;
@@ -544,7 +545,7 @@ form.addEventListener("submit", async (ev) => {
     redetect: !!(f.redetect && f.redetect.checked),
     retention: f.retention.value, keep, keep_within: f.keep_within.value.trim() };
   const body = f.kind.value === "ssh" ? { ...common, public_key: f.public_key.value.trim() }
-    : f.kind.value === "shelly" ? { ...common, address: f.address.value.trim(), reboot_allowed: f.reboot_allowed.checked,
+    : f.kind.value === "shelly" ? { ...common, address: f.address.value.trim(), port: f.port.value.trim(), reboot_allowed: f.reboot_allowed.checked,
         reboot_only_when_off: f.reboot_only_when_off.checked, full_backup_from: f.full_backup_from.value,
         full_backup_to: f.full_backup_to.value, reboot_max_watts: f.reboot_max_watts.value.trim() } : common;
   try {
