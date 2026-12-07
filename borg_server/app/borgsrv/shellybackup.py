@@ -86,6 +86,8 @@ def reason_to_run(memory, now, at, just_started=False):
     night = in_night(now, at)
     if memory.get("pending") and night and (retry_allowed or just_started):
         return "Vollsicherung fortsetzen"
+    if memory.get("zip_not_archived") and (retry_allowed or just_started):
+        return "volles Backup noch nicht archiviert"
     if memory.get("error") and not retry_allowed:
         return None
     if _before(memory.get("archived_at"), window_start(now, at)):
@@ -228,15 +230,15 @@ class Shellys:
         path = work_dir(name)
         os.makedirs(path, exist_ok=True)
         _write_files(path, files)
-        full_error, new_zip = None, False
+        full_error = None
         if memory["supported"] and (in_night(now, at) or memory.get("pending")):
             try:
-                new_zip = self._full_backup(client, memory, status, now, at)
+                self._full_backup(client, memory, status, now, at)
             except shelly.ShellyError as e:
                 full_error = f"Vollsicherung: {e}"
         if self.stopping.is_set():
             return
-        if by_hand or new_zip or _before(memory.get("archived_at"), window_start(now, at)):
+        if by_hand or memory.get("zip_not_archived") or _before(memory.get("archived_at"), window_start(now, at)):
             self._archive(name, memory, reason, info, address)
         if full_error:
             self._fail(name, memory, now, full_error)
@@ -258,6 +260,7 @@ class Shellys:
             archive = create_archive(name, self.template(), self.client_names(), when, comment)
         repo.invalidate()
         memory["archived_at"] = util.iso(when)
+        memory.pop("zip_not_archived", None)
         util.log.info(f"[{name}] Shelly gesichert ({reason}): {archive}")
 
     def _full_backup(self, client, memory, status, now, at):
@@ -265,18 +268,19 @@ class Shellys:
         pending = memory.get("pending")
         backup = status.get("backup") or {}
         if pending and _new_backup(backup, pending):
-            return self._fetch(client, memory, backup)
+            self._fetch(client, memory, backup)
+            return
         has_zip = os.path.exists(os.path.join(work_dir(client["name"]), "backup.zip"))
         if not pending and has_zip and (memory.get("full") or {}).get("cfg_rev") == status.get("cfg_rev"):
             memory.pop("waiting", None)
             memory.pop("try_again", None)
-            return False
+            return
         if not in_night(now, at):
-            return False
+            return
         refusal, try_again = self._reboot_refusal(client, memory, now, at)
         if refusal:
             memory.update(waiting=refusal, try_again=try_again)
-            return False
+            return
         memory["pending"] = {"previous_created": backup.get("created"), "uptime": status.get("uptime"),
                              "since": util.iso(now)}
         memory["reboots"] = {"night": util.iso(window_start(now, at)), "count": self._reboots_tonight(memory, now, at) + 1}
@@ -284,7 +288,7 @@ class Shellys:
         shelly.create_backup(address)
         shelly.reboot(address)
         util.log.info(f"[{client['name']}] Shelly startet für die Vollsicherung neu ({address}).")
-        return self._fetch(client, memory, self._wait_for_new_backup(address, memory["pending"]))
+        self._fetch(client, memory, self._wait_for_new_backup(address, memory["pending"]))
 
     @staticmethod
     def _reboots_tonight(memory, now, at):
@@ -330,13 +334,11 @@ class Shellys:
         full = {"cfg_rev": cfg_rev, "created": backup.get("created"), "fetched_at": util.iso(util.now()),
                 "model": memory.get("model"), "firmware": memory.get("firmware")}
         util.write_json(os.path.join(path, "backup-info.json"), full)
-        memory["full"] = full
-        memory["cfg_rev"] = cfg_rev
+        memory.update(full=full, cfg_rev=cfg_rev, zip_not_archived=True)
         memory.pop("pending", None)
         memory.pop("waiting", None)
         memory.pop("try_again", None)
         util.log.info(f"[{name}] Vollsicherung geholt ({len(data)} Bytes, cfg_rev {cfg_rev}).")
-        return True
 
     def errors(self):
         """Fehler je Shelly-Client (für Zustand und MQTT)."""

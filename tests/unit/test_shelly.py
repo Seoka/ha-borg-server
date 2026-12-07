@@ -143,6 +143,7 @@ def test_night_window_and_reasons():
     done = {"archived_at": util.iso(NIGHT), "attempt_at": util.iso(NIGHT)}
     assert reason({}, NIGHT, at) == "täglicher Stand"
     assert reason(done, NIGHT, at) is None
+    assert reason({**done, "zip_not_archived": True}, NIGHT, at, just_started=True) == "volles Backup noch nicht archiviert"
     assert reason(done, NIGHT + dt.timedelta(days=1), at) == "täglicher Stand"
     later = NIGHT + dt.timedelta(minutes=31)
     assert reason({**done, "pending": {"since": "x"}}, NIGHT, at) is None
@@ -356,3 +357,22 @@ def test_stopping_during_the_reboot_keeps_the_full_backup_open(worker, device, m
     monkeypatch.setattr(shelly, "reboot", reboot_then_stop)
     worker.tick()
     assert _archives("shelly-kueche") == [] and _memory("shelly-kueche")["pending"]
+
+
+def test_full_backup_fetched_but_not_archived_is_archived_next_time(worker, device, monkeypatch):
+    _add(worker, device)
+    real_archive = shellybackup.create_archive
+
+    def stopped(*args):
+        raise RuntimeError("borg create: Received SIGTERM")
+    monkeypatch.setattr(shellybackup, "create_archive", stopped)
+    with pytest.raises(RuntimeError):
+        worker.tick()
+    assert _memory("shelly-kueche")["zip_not_archived"] and _archives("shelly-kueche") == []
+    monkeypatch.setattr(shellybackup, "create_archive", real_archive)
+    worker.just_started = True
+    util.write_json(shellybackup.state_file(), {"shelly-kueche": {
+        **_memory("shelly-kueche"), "archived_at": util.iso(util.now()), "attempt_at": util.iso(util.now())}})
+    worker.tick()
+    assert len(_archives("shelly-kueche")) == 1 and "zip_not_archived" not in _memory("shelly-kueche")
+    assert "backup.zip" in _files(_archives("shelly-kueche")[0]) and device.boots == 1
