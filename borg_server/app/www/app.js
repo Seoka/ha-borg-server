@@ -446,9 +446,10 @@ const F = (n) => form.elements[n];
 
 function updateShellyOptions() {
   $("#shelly-reboot-options").classList.toggle("hidden", !form.reboot_allowed.checked);
-  form.reboot_only_when_off.closest("label").classList.toggle("hidden", !form.reboot_allowed.checked);
+  $("#reboot-watts-label").classList.toggle("hidden", form.reboot_condition.value !== "watts");
 }
 form.reboot_allowed.addEventListener("change", updateShellyOptions);
+form.reboot_condition.addEventListener("change", updateShellyOptions);
 
 function openClientForm(name, kind) {
   editing = name || null;
@@ -477,10 +478,10 @@ function openClientForm(name, kind) {
     form.address.value = c.address || "";
     form.port.value = c.kind === "shelly" && c.port !== 80 ? c.port : "";
     form.reboot_allowed.checked = c.reboot_allowed !== false;
-    form.reboot_only_when_off.checked = c.reboot_only_when_off !== false;
+    form.reboot_condition.value = c.reboot_only_when_off === false ? "watts" : "off";
     form.full_backup_from.value = c.full_backup_from || SHELLY_DEFAULTS.full_backup_from;
     form.full_backup_to.value = c.full_backup_to || SHELLY_DEFAULTS.full_backup_to;
-    form.reboot_max_watts.value = c.reboot_max_watts ?? "";
+    form.reboot_max_watts.value = c.reboot_max_watts ?? SHELLY_DEFAULTS.reboot_max_watts;
   } else if (kind) {
     form.kind.value = kind;
   }
@@ -546,7 +547,7 @@ form.addEventListener("submit", async (ev) => {
     retention: f.retention.value, keep, keep_within: f.keep_within.value.trim() };
   const body = f.kind.value === "ssh" ? { ...common, public_key: f.public_key.value.trim() }
     : f.kind.value === "shelly" ? { ...common, address: f.address.value.trim(), port: f.port.value.trim(), reboot_allowed: f.reboot_allowed.checked,
-        reboot_only_when_off: f.reboot_only_when_off.checked, full_backup_from: f.full_backup_from.value,
+        reboot_only_when_off: f.reboot_condition.value === "off", full_backup_from: f.full_backup_from.value,
         full_backup_to: f.full_backup_to.value, reboot_max_watts: f.reboot_max_watts.value.trim() } : common;
   try {
     const c = editing ? await api("clients/" + encodeURIComponent(editing), "POST", body) : await api("clients", "POST", body);

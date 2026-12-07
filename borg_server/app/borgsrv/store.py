@@ -163,7 +163,8 @@ def shelly_window(client):
 def shelly_options(client):
     """Uhrzeit und Neustart-Bedingungen einer Shelly, fehlende Felder mit Standardwerten.
 
-    ``reboot_max_watts`` None heißt: Strom egal.
+    Entweder ``reboot_only_when_off`` (dann zählt die Watt-Grenze nicht) oder höchstens ``reboot_max_watts``
+    (None heißt: Strom egal).
     """
     options = dict(SHELLY_DEFAULTS)
     options.update({k: client[k] for k in SHELLY_DEFAULTS if k in client})

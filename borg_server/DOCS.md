@@ -125,7 +125,7 @@ wählen (mit kurzer Erklärung darunter) und „Hinzufügen“ drücken. Die
 - **Shelly (Heimnetz)** (Shelly Gen2 und neuer): Name, Adresse (feste IP, ohne
   Port; der Port steht unter „Erweitert“, Standard 80, normalerweise nicht ändern),
   Aufbewahrung, ob das volle Backup mit Neustart laufen darf, sein
-  Zeitfenster (von–bis) und die Bedingungen für den Neustart. Der Name
+  Zeitfenster (von–bis) und die Bedingung für den Neustart. Der Name
   bekommt immer `shelly-` vorne. Mehrere Shellys auf einmal findet die
   Suche unter Einstellungen → Shellys (siehe „Shellys“).
 
@@ -208,7 +208,7 @@ erreichen (z. B. die VPN-Adresse). Leer = erste erkannte Adresse des HA-Hosts.
 `192.168.178.0/24`). Leer = das ganze Heimnetz des HA-Hosts (höchstens die
 256 Adressen um seine eigene). „Shellys suchen“ fragt jede Adresse und zeigt
 die gefundenen; übernommen wird nur, was du anklickst. Zeitfenster und
-Neustart-Bedingungen stellst du je Shelly unter „Bearbeiten“ ein.
+Neustart-Bedingung stellst du je Shelly unter „Bearbeiten“ ein.
 
 **Archivnamen**: Schema aus Text und Variablen. Das ⓘ rechts am Titel
 erklärt das Schema und zeigt alle Variablen und Datumsformate mit ihrem
@@ -481,11 +481,11 @@ Es gibt zwei Stufen, die Shellys kommen immer **einer nach dem anderen** dran:
      schlafende Batteriegeräte; die bekommen nur Stufe 1);
    - wenn sich die Einstellungen seit dem letzten vollen Backup geändert haben
      (Revisionsnummer `cfg_rev` des Shellys);
-   - wenn die **Bedingungen des Shellys** passen (je Shelly unter
-     „Bearbeiten“): „Nur wenn alles aus ist“ (kein Ausgang eingeschaltet, kein
-     Rollladen in Fahrt; Standard an) und „Höchstens Watt“ (Standard 5, leer =
-     egal). Sonst versucht es die App alle 30 Minuten im Fenster wieder oder
-     am nächsten Tag;
+   - wenn die **Bedingung des Shellys** passt (je Shelly unter „Bearbeiten“,
+     „Neustart nur, wenn …“): entweder „alles aus ist“ (kein Ausgang
+     eingeschaltet, kein Rollladen in Fahrt; Standard) oder „höchstens … Watt
+     fließen“ (Standard 5, leer = egal; Ausgänge dürfen dann an sein). Sonst
+     versucht es die App alle 30 Minuten im Fenster wieder oder am nächsten Tag;
    - höchstens zwei Versuche je Fenster und Shelly;
    - wenn der Neustart beim Client erlaubt ist (Haken unter „Bearbeiten“).
 
@@ -493,7 +493,7 @@ Es gibt zwei Stufen, die Shellys kommen immer **einer nach dem anderen** dran:
    App), Shelly neu starten, warten bis er wieder da ist (bis 5 Minuten),
    `backup.zip` holen und entpacken, dann den Shelly **noch einmal neu
    starten**: Erst damit bietet er die ZIP nicht mehr unter
-   `http://<ip>/backup.zip` an. Ist er dafür gerade nicht frei (Bedingungen),
+   `http://<ip>/backup.zip` an. Ist er dafür gerade nicht frei (Bedingung),
    holt die App diesen Neustart im Fenster nach; bis dahin ist die ZIP auf dem
    Shelly ohne den Schlüssel nutzlos. Bietet ein Shelly noch ein altes Backup
    an (etwa von einem eigenen Versuch), entfernt die App es im Fenster auf
@@ -507,6 +507,44 @@ Reihenfolge der Dateien in der ZIP. Jeder Stand ist damit vollständig.
 Wo die App steht, liegt auf der Platte (`.borgsrv/shelly.json`). Startet Home
 Assistant mitten in einem vollen Backup neu, macht die App danach dort weiter:
 Hat der Shelly das Backup schon gebaut, holt die App es nur noch ab.
+
+**Home Assistant Bescheid geben**: Vor dem ersten Neustart eines Shellys löst
+die App in Home Assistant das Ereignis `borg_server_shelly_neustart` mit
+`phase: beginnt` aus, und wenn der Shelly wieder läuft (auch nach einem
+Fehler) eines mit `phase: fertig`. Beide Neustarts einer Vollsicherung liegen
+dazwischen. Weitere Daten: `shelly` (Name ohne `shelly-`), `client`,
+`adresse`, `grund` und bei `fertig` noch `erfolgreich`. Damit bringt eine
+Automation alles wieder in den Zustand von vorher, etwa wenn beim Neustart
+eines Schalters smarte Lampen angehen:
+
+```yaml
+alias: Wohnzimmer nach Shelly-Neustart wie vorher
+mode: queued
+triggers:
+  - trigger: event
+    event_type: borg_server_shelly_neustart
+    event_data: {shelly: wohnzimmer, phase: beginnt}
+    id: beginnt
+  - trigger: event
+    event_type: borg_server_shelly_neustart
+    event_data: {shelly: wohnzimmer, phase: fertig}
+    id: fertig
+actions:
+  - choose:
+      - conditions: [{condition: trigger, id: beginnt}]
+        sequence:
+          - action: scene.create
+            data:
+              scene_id: vor_shelly_neustart
+              snapshot_entities: [light.wohnzimmer_decke, light.wohnzimmer_stehlampe]
+      - conditions: [{condition: trigger, id: fertig}]
+        sequence:
+          - delay: {seconds: 15}
+          - action: scene.turn_on
+            target: {entity_id: scene.vor_shelly_neustart}
+```
+
+Ohne Neustart (Stufe 1, „Jetzt sichern“) gibt es kein Ereignis.
 
 Ist ein Shelly nicht erreichbar, überspringt die App ihn, zeigt den Client als
 **Fehler** (auch per MQTT) und versucht es alle 30 Minuten wieder. Die anderen

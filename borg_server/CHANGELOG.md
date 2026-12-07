@@ -8,8 +8,7 @@
   und KVS als JSON. Im Zeitfenster des Shellys (von–bis je Shelly, Standard
   03:30–06:30) das volle Backup mit Neustart, aber nur bei geänderter
   Konfiguration, nur bei Shellys, die das können, und nur, wenn seine
-  Bedingungen passen („Nur wenn alles aus ist“, „Höchstens Watt“, je Shelly
-  einstellbar); höchstens zwei Versuche je Fenster, nie außerhalb. Adresse
+  Bedingung passt (je Shelly wählbar: „alles aus“ oder „höchstens … Watt“); höchstens zwei Versuche je Fenster, nie außerhalb. Adresse
   ist nur die IP, der Port (Standard 80) steht unter „Erweitert“. Das Backup
   holt die App verschlüsselt, legt es entpackt ins Archiv und startet den
   Shelly danach noch einmal neu, damit er es nicht weiter anbietet. Zum
@@ -20,6 +19,10 @@
   Einstellungen (leer = ganzes Heimnetz), übernommen wird nur per Klick. Das
   volle Backup enthält WLAN-Passwörter und Zugangsdaten des Shellys (Repo
   unverschlüsselt, siehe Doku).
+  Vor und nach den Neustarts löst die App in Home Assistant das Ereignis
+  `borg_server_shelly_neustart` aus (`phase: beginnt` / `fertig`), damit
+  eine Automation z. B. Lichter wieder so schaltet wie vorher; dafür hat die
+  App jetzt Zugriff auf die Home-Assistant-API (Beispiel in der Doku).
 - **Verwaiste Sperre im borg-Cache**: Wurde ein `borg create` der App beim
   Stoppen abgebrochen, konnte seine Sperre im Cache liegen bleiben. Nach dem
   Neustart wartete dann jedes weitere Schreiben der App bis zu 12 Stunden.

@@ -32,6 +32,22 @@ def api(path, method="GET", body=None, timeout=10):
         return None
 
 
+def fire_event(event_type, data):
+    """Ereignis in Home Assistant auslösen (braucht ``homeassistant_api``); True, wenn HA es angenommen hat."""
+    if not _token():
+        return False
+    req = urllib.request.Request(f"{BASE}/core/api/events/{event_type}", data=json.dumps(data).encode(),
+                                 method="POST")
+    req.add_header("Authorization", f"Bearer {_token()}")
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=10):
+            return True
+    except (urllib.error.URLError, OSError) as e:
+        util.log.info(f"Ereignis {event_type} an Home Assistant: {e}")
+        return False
+
+
 def self_info():
     return api("/addons/self/info") or {}
 
