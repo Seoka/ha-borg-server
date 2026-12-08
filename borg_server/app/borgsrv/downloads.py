@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Archive aus der Oberfläche herunterladen: tar.gz (direkt), zip und 7z (optional mit Passwort),
-für HA-Archive auch als HA-Backup (.tar).
+für HA-Archive auch als HA-Backup (.tar), für Shelly-Archive das volle Backup als ZIP für den Shelly.
 
 tar.gz wird beim Herunterladen erzeugt. zip, 7z und HA-Backup werden vorher auf
 der Platte gebaut (7z/zip brauchen die Dateien entpackt) und 24 Stunden bzw.
@@ -14,11 +14,10 @@ import subprocess
 import threading
 import time
 
-from . import haagent, hatar, repo, util
+from . import haagent, hatar, repo, shellybackup, store, util
 
-FORMATS = ("tar.gz", "zip", "7z", "ha")
+FORMATS = ("tar.gz", "zip", "7z", "ha", "shelly")
 KEEP_SECONDS = 24 * 3600
-SEVENZIP = next((p for p in ("/usr/bin/7zz", "/usr/bin/7z") if os.path.exists(p)), "7z")
 
 _lock = threading.Lock()
 _items = {}
@@ -62,13 +61,14 @@ def view(tok):
 
 
 def _filename(archive, fmt):
-    return f"{archive}.{ 'tar' if fmt == 'ha' else fmt}"
+    extension = {"ha": "tar", "shelly": "zip"}.get(fmt, fmt)
+    return f"{archive}{'-shelly-backup' if fmt == 'shelly' else ''}.{extension}"
 
 
 def start(archive, fmt, password, archives):
     """Download anfordern. Liefert den Eintrag (state 'bereit' sofort bei tar.gz)."""
     if fmt not in FORMATS:
-        raise DownloadError("Format: tar.gz, zip, 7z oder ha.")
+        raise DownloadError("Format: tar.gz, zip, 7z, ha oder shelly.")
     a = next((x for x in archives if x["name"] == archive), None)
     if not a or a["checkpoint"]:
         raise DownloadError("Archiv nicht gefunden.")
@@ -78,6 +78,8 @@ def start(archive, fmt, password, archives):
         info = hatar.decode_comment(a.get("comment"))
         if not haagent.is_ha_client(a.get("client")) or not info:
             raise DownloadError("Als HA-Backup lassen sich nur Archive von Home Assistant herunterladen.")
+    if fmt == "shelly" and not str(a.get("client") or "").startswith(store.SHELLY_PREFIX):
+        raise DownloadError("Als Shelly-Backup lassen sich nur Archive von Shellys herunterladen.")
     tok = secrets.token_urlsafe(18)
     it = {"token": tok, "archive": archive, "fmt": fmt, "filename": _filename(archive, fmt),
           "state": "bereit" if fmt == "tar.gz" else "läuft", "message": "", "expires": time.time() + KEEP_SECONDS,
@@ -98,15 +100,12 @@ def _build(it, a, password):
             raise DownloadError(f"Zu wenig Platz auf der Platte (brauche etwa {need / 2**30:.1f} GiB).")
         if it["fmt"] == "ha":
             haagent.rebuild_archive(a["name"], hatar.decode_comment(a.get("comment")), out, a.get("client"))
+        elif it["fmt"] == "shelly":
+            _extract(a["name"], tmp)
+            _pack_shelly_backup(tmp, out)
         else:
-            os.makedirs(tmp, exist_ok=True)
-            os.chown(tmp, *repo.borg_ids())
-            with repo.gate.read():
-                r = subprocess.run(util.borg_ro(["extract", f"{repo.REPO}::{a['name']}"]), cwd=tmp,
-                                   capture_output=True, text=True, env=util.borg_ro_env(), timeout=48 * 3600)
-            if r.returncode not in (0, 1):
-                raise DownloadError(f"Entpacken: {(r.stderr or r.stdout).strip()[-300:]}")
-            cmd = [SEVENZIP, "a", "-bd", "-y", "-snl", f"-t{it['fmt']}", out, "."]
+            _extract(a["name"], tmp)
+            cmd = [util.SEVENZIP, "a", "-bd", "-y", "-snl", f"-t{it['fmt']}", out, "."]
             if password:
                 cmd.insert(2, f"-p{password}")
                 cmd.insert(3, "-mhe=on" if it["fmt"] == "7z" else "-mem=AES256")
@@ -122,6 +121,27 @@ def _build(it, a, password):
             os.unlink(out)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _extract(archive, tmp):
+    os.makedirs(tmp, exist_ok=True)
+    os.chown(tmp, *repo.borg_ids())
+    with repo.gate.read():
+        r = subprocess.run(util.borg_ro(["extract", f"{repo.REPO}::{archive}"]), cwd=tmp,
+                           capture_output=True, text=True, env=util.borg_ro_env(), timeout=48 * 3600)
+    if r.returncode not in (0, 1):
+        raise DownloadError(f"Entpacken: {(r.stderr or r.stdout).strip()[-300:]}")
+
+
+def _pack_shelly_backup(tmp, out):
+    source = os.path.join(tmp, shellybackup.BACKUP_DIR)
+    if os.path.isdir(source):
+        info = util.read_json(os.path.join(tmp, "backup-info.json"), {})
+        shellybackup.pack_backup(source, info.get("zip_entries") or [], out)
+    elif os.path.isfile(os.path.join(tmp, "backup.zip")):
+        shutil.copyfile(os.path.join(tmp, "backup.zip"), out)
+    else:
+        raise DownloadError("Dieses Archiv enthält kein volles Backup des Shellys (nur Einstellungen).")
 
 
 def stream_targz(archive, wfile):

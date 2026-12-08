@@ -17,11 +17,13 @@ from . import (
     identity,
     inbox,
     jobs,
+    legacyoptions,
     maintenance,
     mqtt,
     mqttbrokers,
     naming,
     repo,
+    shellybackup,
     smart,
     sshd,
     store,
@@ -50,7 +52,8 @@ class App:
         self.opts = util.options()
         self.disk_value = self.opts.get("disk") or ""
         self.store = store.Store()
-        self.archive_status = archivestatus.ArchiveStatus(self.store, self._ha_status_per_client)
+        self.archive_status = archivestatus.ArchiveStatus(self.store, self._ha_status_per_client,
+                                                          lambda: self.shellys.errors())
         self.sshd = sshd.Sshd()
         self.mqtt = mqtt.Hub(self.on_command, VERSION)
         self.disk_error = None
@@ -64,6 +67,8 @@ class App:
         self.ha_status = {}
         self.inbox = inbox.Inbox(self.store, self.template, self.client_names, self.refresh_status, self.repo_turn,
                                  self.disk_lock)
+        self.shellys = shellybackup.Shellys(self.store, self.template, self.client_names, self.refresh_status,
+                                            self.repo_turn, self.disk_lock)
 
     def _ha_status_per_client(self):
         return {**(self.ha_status or {}), "receiving": haagent.receiving()}
@@ -475,6 +480,7 @@ class App:
         util.log.info(f"Host-Key: {sshd.host_key_fingerprint()}")
 
         self.prepare_repo()
+        self._migrate_legacy_options()
         self.apply_clients()
         haagent.configure(self.template, self.refresh_status, self.client_names, self.store.ha_client_names)
         self._migrate_lan_settings()
@@ -492,12 +498,27 @@ class App:
         threading.Thread(target=transfer.worker, args=(self.publish, self.stopping), daemon=True,
                          name="transfer").start()
         self.inbox.start(self.stopping)
+        self.shellys.start(self.stopping)
         self.stopping.wait()
         self.shutdown()
 
     def ha_lan(self):
         """Nimmt die App HA-Backups aus dem LAN an? Ja, sobald es einen HA-Client auf einem anderen Gerät gibt."""
         return bool(self.store.remote_ha_clients())
+
+    def _migrate_legacy_options(self):
+        result = legacyoptions.migrate(self.store)
+        if result.imported:
+            util.log.info(f"Clients aus der alten App-Konfiguration übernommen: {', '.join(result.imported)}.")
+        if result.already_present:
+            util.log.info(f"Clients aus der alten App-Konfiguration gibt es schon: {', '.join(result.already_present)}.")
+        for name, reason in result.failed.items():
+            util.log.warning(f"Client „{name}“ aus der alten App-Konfiguration nicht übernommen: {reason} "
+                             "Die Option „clients“ bleibt deshalb stehen.")
+        if result.removed and result.write_failed:
+            util.log.warning(f"Alte App-Optionen ließen sich nicht entfernen: {', '.join(result.removed)}.")
+        elif result.removed:
+            util.log.info(f"Alte App-Optionen entfernt: {', '.join(result.removed)}.")
 
     def _migrate_lan_settings(self):
         moved = self.store.migrate_lan_settings()

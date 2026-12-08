@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Zugriff auf die Supervisor-API (nur was die App mit Rolle "default" darf)."""
 
+import ipaddress
 import json
 import os
 import urllib.error
@@ -31,6 +32,22 @@ def api(path, method="GET", body=None, timeout=10):
         return None
 
 
+def fire_event(event_type, data):
+    """Ereignis in Home Assistant auslösen (braucht ``homeassistant_api``); True, wenn HA es angenommen hat."""
+    if not _token():
+        return False
+    req = urllib.request.Request(f"{BASE}/core/api/events/{event_type}", data=json.dumps(data).encode(),
+                                 method="POST")
+    req.add_header("Authorization", f"Bearer {_token()}")
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=10):
+            return True
+    except (urllib.error.URLError, OSError) as e:
+        util.log.info(f"Ereignis {event_type} an Home Assistant: {e}")
+        return False
+
+
 def self_info():
     return api("/addons/self/info") or {}
 
@@ -53,6 +70,16 @@ def set_lan_port(container_port, host_port):
     network = dict(self_info().get("network") or {})
     network[f"{container_port}/tcp"] = host_port
     return api("/addons/self/options", method="POST", body={"network": network}) is not None
+
+
+def stored_options():
+    """App-Optionen, wie der Supervisor sie gespeichert hat (samt Einträgen, die das Schema nicht mehr kennt)."""
+    return self_info().get("options") or {}
+
+
+def replace_options(options):
+    """Gespeicherte App-Optionen vollständig ersetzen; was fehlt, ist danach weg (wirkt ohne Neustart)."""
+    return api("/addons/self/options", method="POST", body={"options": options}) is not None
 
 
 def restart_self():
@@ -81,3 +108,25 @@ def mqtt():
                 "username": os.environ.get("MQTT_USER", ""), "password": os.environ.get("MQTT_PASSWORD", ""),
                 "ssl": False}
     return api("/services/mqtt")
+
+
+def home_network():
+    """Heimnetz des HA-Hosts (Haupt-Schnittstelle, höchstens /24 um seine IP), z. B. „192.168.178.0/24“, oder None."""
+    interfaces = (api("/network/info") or {}).get("interfaces") or []
+    for interface in sorted(interfaces, key=lambda i: not i.get("primary")):
+        for address in (interface.get("ipv4") or {}).get("address") or []:
+            network = _sensible_network(address)
+            if network:
+                return network
+    return os.environ.get("HOME_NETWORK") or None
+
+
+def _sensible_network(address):
+    try:
+        own = ipaddress.ip_interface(address)
+    except ValueError:
+        return None
+    if own.version != 4 or not own.is_private or own.is_loopback:
+        return None
+    prefix = max(own.network.prefixlen, 24)
+    return str(ipaddress.ip_interface(f"{own.ip}/{prefix}").network)

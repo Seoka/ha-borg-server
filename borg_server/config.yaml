@@ -1,5 +1,5 @@
 name: Borg Server
-version: "0.5.10"
+version: "0.5.11"
 slug: borg_server
 description: BorgBackup-Server (borg serve über SSH) auf einer lokal angeschlossenen Festplatte
 url: https://github.com/Seoka/ha-borg-server
@@ -32,6 +32,8 @@ apparmor: true
 
 # Supervisor-API: eigener Port, Netzwerk-Adressen, MQTT-Zugang
 hassio_api: true
+# Home-Assistant-API: Ereignis vor und nach dem Neustart eines Shellys (für Automationen)
+homeassistant_api: true
 services:
   - mqtt:want
 # Backup-Speicherort für Home Assistant: Zugang per Supervisor-Erkennung an die Integration borg_server

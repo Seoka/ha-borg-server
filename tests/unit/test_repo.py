@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import glob
 import json
 import os
 import time
@@ -100,6 +101,23 @@ def test_stale_locks(borg_repo):
             repo.clear_stale_locks()
     finally:
         r.util.borg = orig
+
+
+def test_stale_cache_lock_of_an_aborted_create_is_cleared(borg_repo):
+    src = str(make_source({"f": b"x"}))
+    borg_create("eins", src)
+    cache = glob.glob(os.path.join(util.borg_env()["BORG_CACHE_DIR"], "*", "config"))[0].rsplit("/", 1)[0]
+    os.makedirs(os.path.join(cache, "lock.exclusive"))
+    open(os.path.join(cache, "lock.exclusive", "alter-container@99999"), "w").close()
+    open(os.path.join(cache, "lock.roster"), "w").write('{"exclusive": [["alter-container", 99999, 0]]}')
+    for root, _dirs, files in os.walk(cache):
+        os.chown(root, *repo.borg_ids())
+        for f in files:
+            os.chown(os.path.join(root, f), *repo.borg_ids())
+    assert repo.clear_stale_locks() == ["alter-container@99999"]
+    assert not os.path.exists(os.path.join(cache, "lock.exclusive"))
+    r = util.borg(["create", "--lock-wait", "2", f"{borg_repo}::zwei", src], timeout=60)
+    assert r.returncode == 0, r.stderr
 
 
 def test_serve_config_and_sessions(borg_repo):

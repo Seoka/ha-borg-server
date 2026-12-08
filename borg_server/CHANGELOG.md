@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.5.11
+
+- **Shellys sichern**: Neue Client-Art „Shelly (Heimnetz)“ für Shellys Gen2
+  und neuer, je Shelly ein eigener Client `shelly-<name>` im gemeinsamen
+  Repo. Jeden Tag ohne Neustart: Einstellungen, Skripte, Zeitpläne, Webhooks
+  und KVS als JSON. Im Zeitfenster des Shellys (von–bis je Shelly, Standard
+  03:30–06:30) das volle Backup mit Neustart, aber nur bei geänderter
+  Konfiguration, nur bei Shellys, die das können, und nur, wenn seine
+  Bedingung passt (je Shelly wählbar: „alles aus“ oder „höchstens …
+  Watt“); höchstens zwei Versuche je Fenster, nie außerhalb. Adresse ist
+  nur die IP, der Port (Standard 80) steht unter „Erweitert“. Das Backup
+  holt die App verschlüsselt, legt es entpackt ins Archiv und startet den
+  Shelly danach noch einmal neu, damit er es nicht weiter anbietet. Zum
+  Wiederherstellen gibt es beim Herunterladen das Format „Shelly-Backup
+  (.zip)“. Immer ein Shelly nach dem anderen. Nicht erreichbare Shellys
+  werden übersprungen und als Fehler gezeigt. Ein Neustart der App mitten
+  im vollen Backup setzt danach wieder an. Suche im IP-Bereich unter
+  Einstellungen (leer = ganzes Heimnetz), übernommen wird nur per Klick. Das
+  volle Backup enthält WLAN-Passwörter und Zugangsdaten des Shellys (Repo
+  unverschlüsselt, siehe Doku).
+  Vor und nach den Neustarts löst die App in Home Assistant das Ereignis
+  `borg_server_shelly_neustart` aus (`phase: beginnt` / `fertig`), damit
+  eine Automation z. B. Lichter wieder so schaltet wie vorher; dafür hat die
+  App jetzt Zugriff auf die Home-Assistant-API (Beispiel in der Doku).
+- **Verwaiste Sperre im borg-Cache**: Wurde ein `borg create` der App beim
+  Stoppen abgebrochen, konnte seine Sperre im Cache liegen bleiben. Nach dem
+  Neustart wartete dann jedes weitere Schreiben der App bis zu 12 Stunden.
+  Die App hebt beim Start jetzt auch diese Sperre auf (wie schon die im
+  Repo). Beim Stoppen beginnt die Shelly-Sicherung kein Archiv mehr.
+- **Formular „Client bearbeiten“**: „Überfällig nach“ und „Erlaubt von“
+  standen versehentlich in Schreibmaschinenschrift.
+- **Alte App-Optionen werden übernommen und entfernt**: Aus Versionen vor
+  0.4.4 standen in der gespeicherten Konfiguration noch `clients`,
+  `filesystem`, `label`, `format_erase`, `format_confirm` (und ggf.
+  `mount_options`). Home Assistant meldete sie alle 15 Minuten als
+  unbekannt. Beim Start übernimmt die App alte Clients als SSH-Clients
+  (Name, Schlüssel, „Erlaubt von“, Aufbewahrung), sofern Name und Schlüssel
+  noch frei sind, und entfernt danach die alten Einträge. Die
+  Formatier-Optionen haben kein Gegenstück mehr: Dateisystem und Label
+  trägt die Platte selbst, der Dialog „Formatieren“ fragt sie jedes Mal ab.
+  Lässt sich ein alter Client nicht übernehmen, bleibt `clients` stehen und
+  das Log nennt den Grund.
+
 ## 0.5.10
 
 - **Handys und Windows-Rechner über Syncthing**: Neue Client-Art

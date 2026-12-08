@@ -50,7 +50,8 @@ class _Sup(BaseHTTPRequestHandler):
     def do_GET(self):
         assert self.headers["Authorization"] == "Bearer tok"
         data = {
-            "/addons/self/info": {"network": {"22/tcp": 2345}, "hostname": "abc-borg"},
+            "/addons/self/info": {"network": {"22/tcp": 2345}, "hostname": "abc-borg",
+                                  "options": {"maintenance_time": "05:00", "label": "borgbackup"}},
             "/network/info": {"interfaces": [
                 {"primary": False, "ipv4": {"address": ["10.0.0.2/24"]}},
                 {"primary": True, "ipv4": {"address": ["192.168.1.5/24"]}},
@@ -70,11 +71,19 @@ class _Sup(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers["Content-Length"])
         body = json.loads(self.rfile.read(n))
+        POSTED.append((self.path, self.headers["Authorization"], body))
+        if self.path.endswith("/kaputt"):
+            self.send_response(500)
+            self.end_headers()
+            return
         out = json.dumps({"data": {"echo": body}}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)
+
+
+POSTED = []
 
 
 @pytest.fixture
@@ -92,7 +101,12 @@ def test_supervisor(sup, monkeypatch):
     assert supervisor.host_addresses() == ["192.168.1.5", "10.0.0.2"]
     assert supervisor.api("/discovery", method="POST", body={"a": 1}) == {"echo": {"a": 1}}
     assert supervisor.api("/kaputt") is None
+    assert supervisor.stored_options() == {"maintenance_time": "05:00", "label": "borgbackup"}
+    assert supervisor.replace_options({"maintenance_time": "05:00"}) is True
     assert supervisor.mqtt()["host"] == "core-mosquitto"
+    assert supervisor.fire_event("borg_server_test", {"phase": "beginnt"}) is True
+    assert POSTED[-1] == ("/core/api/events/borg_server_test", "Bearer tok", {"phase": "beginnt"})
+    assert supervisor.fire_event("kaputt", {}) is False
     monkeypatch.setenv("MQTT_HOST", "mq")
     monkeypatch.setenv("MQTT_USER", "u")
     assert supervisor.mqtt() == {"host": "mq", "port": 1883, "username": "u", "password": "", "ssl": False}
@@ -101,6 +115,7 @@ def test_supervisor(sup, monkeypatch):
 def test_supervisor_without_token(monkeypatch):
     monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
     assert supervisor.api("/x") is None
+    assert supervisor.fire_event("borg_server_test", {}) is False
     monkeypatch.setenv("SSH_PORT", "2223")
     assert supervisor.ssh_port() == 2223
     assert supervisor.host_addresses() == []

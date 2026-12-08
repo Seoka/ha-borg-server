@@ -53,13 +53,14 @@
 
     <div class="card hidden" id="dl-card">
       <h2>Herunterladen: <span id="dl-name"></span></h2>
-      <div class="grid">
+      <div class="grid top">
         <label>Format
           <select id="dl-format">
             <option value="tar.gz">tar.gz</option>
             <option value="zip">zip</option>
             <option value="7z">7z</option>
             <option value="ha">HA-Backup (.tar, zum Wiederherstellen)</option>
+            <option value="shelly">Shelly-Backup (.zip, zum Wiederherstellen)</option>
           </select>
         </label>
         <label>Passwort (optional)
@@ -87,6 +88,7 @@
           <option value="ssh">Rechner/Server (SSH)</option>
           <option value="sync">Handy/Gerät (Syncthing)</option>
           <option value="ha">Home Assistant</option>
+          <option value="shelly">Shelly (Heimnetz)</option>
         </select>
         <button class="small" id="btn-add-client">Hinzufügen</button>
       </div>
@@ -105,6 +107,7 @@
             <option value="ssh">Rechner/Server (SSH)</option>
             <option value="sync">Handy/Gerät (Syncthing: Android, Windows, macOS, Linux)</option>
             <option value="ha">Home Assistant (weitere Instanz als Backup-Speicherort)</option>
+            <option value="shelly">Shelly (Gen2 und neuer, im Heimnetz)</option>
           </select>
           <small>Lässt sich später nicht ändern.</small>
         </label>
@@ -148,6 +151,50 @@
             der Aufbewahrung hier. Der Eingang ist eine zusätzliche Kopie der Dateien auf der Platte.</p>
         </div>
 
+        <div id="shelly-fields" class="hidden">
+          <label>Adresse des Shellys
+            <input name="address" placeholder="z. B. 192.168.178.70" spellcheck="false" autocapitalize="off">
+            <small>Feste IP (in der FRITZ!Box zuweisen). Kein Passwort auf dem Shelly.</small>
+          </label>
+          <details class="advanced"><summary>Erweitert</summary>
+            <label>Port
+              <input name="port" type="number" min="1" max="65535" placeholder="80">
+              <small>Normalerweise nicht ändern: Shellys antworten auf Port 80. Nur für Sonderfälle (z. B. Weiterleitung).</small>
+            </label>
+          </details>
+          <h3>Volles Backup</h3>
+          <details class="info"><summary>Was wird gesichert?</summary>
+            <p>Jeden Tag ohne Neustart: Einstellungen, Skripte, Zeitpläne, Webhooks und gespeicherte Werte (KVS).</p>
+            <p>Im Zeitfenster zusätzlich das volle Backup des Shellys, aber nur, wenn sich seit dem letzten etwas geändert
+              hat. Dafür startet der Shelly zweimal kurz neu: einmal, um das Backup zu bauen, und einmal danach, damit er es
+              nicht weiter anbietet. Das passiert nur, wenn die Bedingung unten passt; sonst versucht es die App später im
+              Zeitfenster oder am nächsten Tag, nie außerhalb.</p>
+            <p>Der Shelly gibt das Backup nur verschlüsselt heraus, den Schlüssel kennt nur die App. Im Repo liegt es
+              entpackt und enthält WLAN-Passwort und Zugangsdaten des Shellys; das Repo ist nicht verschlüsselt.</p>
+            <p>Vor dem ersten und nach dem letzten Neustart gibt die App Home Assistant Bescheid (Ereignis
+              <code>borg_server_shelly_neustart</code>). Eine Automation kann so z. B. Lichter, die beim Neustart angehen,
+              wieder ausschalten. Ein Beispiel steht in der Doku unter „Shellys“.</p>
+          </details>
+          <label class="inline"><input type="checkbox" name="reboot_allowed" checked> Volles Backup mit Neustart</label>
+          <div class="grid" id="shelly-reboot-options">
+            <label>Von
+              <input name="full_backup_from" type="time">
+            </label>
+            <label>Bis
+              <input name="full_backup_to" type="time">
+            </label>
+            <label>Neustart nur, wenn
+              <select name="reboot_condition">
+                <option value="off">alles aus ist</option>
+                <option value="watts">höchstens … Watt fließen</option>
+              </select>
+            </label>
+            <label id="reboot-watts-label">Höchstens Watt
+              <input name="reboot_max_watts" type="number" min="0" step="any" placeholder="5">
+            </label>
+          </div>
+        </div>
+
         <div id="sync-device" class="hidden">
           <h3>Gerät</h3>
           <div id="sync-device-body"></div>
@@ -187,7 +234,7 @@ cat ~/.ssh/borg_ha.pub</pre>
             <input type="number" min="0" max="2160" name="overdue_hours" value="26">
             <small>0 = nie melden</small>
           </label>
-          <label>Erlaubt von
+          <label id="allowed-label">Erlaubt von
             <select name="allowed_mode">
               <option value="any">überall</option>
               <option value="detected">erkannt (erste Verbindung)</option>
@@ -329,6 +376,21 @@ cat ~/.ssh/borg_ha.pub</pre>
       </details>
       <div id="mqtt-brokers"></div>
       <div class="actions"><button type="button" class="ghost small" id="btn-add-broker">+ Broker</button></div>
+
+      <h2>Shellys</h2>
+      <label>Suchen im Bereich
+        <input name="shelly_range" placeholder="leer = ganzes Heimnetz" spellcheck="false">
+        <small>z. B. 192.168.178.70-89 oder 192.168.178.0/24</small>
+      </label>
+      <div class="actions"><button type="button" class="ghost small" id="btn-shelly-scan">Shellys suchen</button></div>
+      <div id="shelly-scan"></div>
+      <details class="info"><summary>Wie funktioniert das?</summary>
+        <p>Die Suche fragt jede Adresse im Bereich und zeigt, wo ein Shelly antwortet. Leer lassen, um das ganze Heimnetz
+          von Home Assistant abzusuchen. Übernommen wird nur, was du anklickst; jeder Shelly wird ein eigener Client
+          <code>shelly-…</code>. Zeitfenster und Neustart-Bedingung stellst du je Shelly unter „Bearbeiten“ ein.</p>
+        <p>Die vollen Backups enthalten WLAN-Passwörter, Cloud-Zugang und Matter-Schlüssel der Shellys. Das Repo ist nicht
+          verschlüsselt: Wer die Platte hat, kann sie lesen.</p>
+      </details>
 
       <h2>Prüfung des Repos</h2>
       <div class="grid">

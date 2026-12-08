@@ -27,6 +27,7 @@ from borgsrv import (
     web,
 )
 from conftest import borg_create, make_source
+from fakeshelly import FakeShelly
 
 MiB = 1024 * 1024
 
@@ -585,3 +586,50 @@ def test_removing_a_sync_client_removes_its_inbox(app, monkeypatch):
     os.makedirs(os.path.join(inbox_dir, "Kamera"))
     assert api(app, "DELETE", "/api/clients/handy")[0] == 200
     assert not os.path.exists(inbox_dir)
+
+
+def test_legacy_options_are_migrated_at_start_and_logged(app, ssh_key, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="borg")
+    stored = {"maintenance_time": "04:30", "label": "borgbackup", "format_erase": False,
+              "clients": [{"name": "alt", "public_key": ssh_key, "prune": False},
+                          {"name": "kaputt", "public_key": "x", "prune": False}]}
+    monkeypatch.setattr(main.legacyoptions.supervisor, "stored_options", lambda: stored)
+    monkeypatch.setattr(main.legacyoptions.supervisor, "replace_options", lambda options: False)
+    app._migrate_legacy_options()
+    assert app.store.get("alt")["retention"] == "alle"
+    assert "Clients aus der alten App-Konfiguration übernommen: alt." in caplog.text
+    assert "Client „kaputt“ aus der alten App-Konfiguration nicht übernommen" in caplog.text
+    assert "Alte App-Optionen ließen sich nicht entfernen: label, format_erase." in caplog.text
+    caplog.clear()
+    stored["clients"] = [{"name": "alt", "public_key": ssh_key}]
+    monkeypatch.setattr(main.legacyoptions.supervisor, "replace_options", lambda options: True)
+    app._migrate_legacy_options()
+    assert "Clients aus der alten App-Konfiguration gibt es schon: alt." in caplog.text
+    assert "Alte App-Optionen entfernt: clients, label, format_erase." in caplog.text
+
+
+def test_shellys_via_ui(app, monkeypatch, request):
+    device = FakeShelly()
+    request.addfinalizer(device.stop)
+    st, c, _ = api(app, "POST", "/api/clients", {"name": "kueche", "kind": "shelly", "address": device.address})
+    assert st == 200 and c["name"] == "shelly-kueche" and "nichts einzurichten" in c["setup"]["script"]
+    state = api(app, "GET", "/api/state")[1]
+    assert "shelly-kueche" in state["shelly"]["clients"] and state["shelly"]["running"] is None
+    in_range = web.shelly.addresses_in_range
+    monkeypatch.setattr(web.shelly, "addresses_in_range", lambda text: [device.address] if text else [])
+    st, r, _ = api(app, "POST", "/api/shelly/scan", {"range": "egal"})
+    assert st == 200 and r["found"][0]["client"] == "shelly-kueche"
+    monkeypatch.delenv("HOME_NETWORK", raising=False)
+    assert api(app, "POST", "/api/shelly/scan", {})[0] == 400, "Heimnetz unbekannt und kein Bereich"
+    monkeypatch.setenv("HOME_NETWORK", "192.168.178.0/24")
+    st, r, _ = api(app, "POST", "/api/shelly/scan", {})
+    assert st == 200 and r["whole_network"] and r["range"] == "192.168.178.0/24"
+    monkeypatch.setattr(web.shelly, "addresses_in_range", in_range)
+    assert api(app, "POST", "/api/shelly/scan", {"range": "kaputt"})[0] == 400
+    assert api(app, "POST", "/api/clients/shelly-kueche/shelly-now", {})[0] == 200
+    assert "shelly-kueche" in app.shellys.requested
+    assert api(app, "POST", "/api/clients/homeassistant/shelly-now", {})[0] == 400
+    os.makedirs(web.shellybackup.work_dir("shelly-kueche"))
+    assert api(app, "DELETE", "/api/clients/shelly-kueche")[0] == 200
+    assert not os.path.exists(web.shellybackup.work_dir("shelly-kueche"))
+    assert json.dumps(state).count("geheim") == 0

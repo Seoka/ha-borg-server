@@ -26,6 +26,8 @@ from . import (
     inflow,
     mqttbrokers,
     naming,
+    shelly,
+    shellybackup,
     sshd,
     store,
     supervisor,
@@ -59,6 +61,8 @@ def _client_view(app, c, token=None):
         v["setup"] = ha_setup_info(app, c, token)
     elif store.is_sync(c):
         v["setup"] = sync_setup_info(app, c)
+    elif store.is_shelly(c):
+        v["setup"] = shelly_setup_info(app, c)
     else:
         v["setup"] = setup_info(app, c)
     return v
@@ -87,6 +91,30 @@ def sync_setup_info(app, c):
         "   Die App nimmt geteilte Ordner selbst an und sichert sie nach dem Abgleich als Archiv.",
     ]
     return {"script": "\n".join(lines), "server_id": server_id, "address": address}
+
+
+def shelly_setup_info(app, c):
+    """Was die App mit einer Shelly macht: nichts auf der Shelly einzurichten."""
+    options = store.shelly_options(c)
+    lines = [
+        f"Auf dem Shelly ist nichts einzurichten. Die App fragt ihn unter http://{store.shelly_endpoint(c)}/rpc ab.",
+        f"Jeden Tag ab {options['full_backup_from']}: Einstellungen, Skripte, Zeitpläne, Webhooks und KVS (ohne Neustart).",
+        f"Zwischen {options['full_backup_from']} und {options['full_backup_to']}: " + shelly_full_backup_rule(options),
+    ]
+    return {"script": "\n".join(lines)}
+
+
+def shelly_full_backup_rule(options):
+    """Die Neustart-Bedingungen einer Shelly in einem Satz."""
+    if not options["reboot_allowed"]:
+        return "kein volles Backup (Neustart ausgeschaltet)."
+    conditions = ["sich etwas geändert hat"]
+    if options["reboot_only_when_off"]:
+        conditions.append("nichts eingeschaltet ist")
+    elif options["reboot_max_watts"] is not None:
+        conditions.append(f"höchstens {options['reboot_max_watts']} W fließen")
+    joined = conditions[0] if len(conditions) == 1 else ", ".join(conditions[:-1]) + " und " + conditions[-1]
+    return f"volles Backup mit Neustart, nur wenn {joined}."
 
 
 def ha_setup_info(app, c, token=None):
@@ -272,6 +300,7 @@ def _state(app, request):
         "lan_port": supervisor.lan_port(haapi.PORT),
         "sync_port": supervisor.lan_port(syncthing.CONTAINER_PORT),
         "sync": app.inbox.view(),
+        "shelly": app.shellys.view(),
         "disk_value": app.disk_value,
         "maintenance_time": app.opts.get("maintenance_time") or "05:00",
         "ha_backups": {**(app.ha_status or {}), "receiving": haagent.receiving()},
@@ -401,6 +430,7 @@ def _save_settings(app, request):
 def _after_client_change(app):
     app.apply_clients()
     app.inbox.wake.set()
+    app.shellys.wake.set()
     app.refresh_status()
 
 
@@ -417,6 +447,8 @@ def _create_client(app, request):
         util.log.info(f"Home-Assistant-Client '{client['name']}' angelegt.")
     elif store.is_sync(client):
         util.log.info(f"Syncthing-Client '{client['name']}' angelegt.")
+    elif store.is_shelly(client):
+        util.log.info(f"Shelly-Client '{client['name']}' angelegt ({client['address']}).")
     else:
         util.log.info(f"Client '{client['name']}' angelegt ({store.fingerprint(client['public_key'])}).")
     _after_client_change(app)
@@ -498,6 +530,34 @@ def _delete_client(app, request):
     util.log.info(f"Zugang für Client '{name}' entfernt (seine Archive bleiben im Repo).")
     if store.is_sync(client) and util.is_mounted() and syncthing.remove_inbox(name):
         util.log.info(f"[{name}] Syncthing-Eingang gelöscht.")
+    if store.is_shelly(client) and util.is_mounted() and shellybackup.remove_work_dir(name):
+        util.log.info(f"[{name}] Letzter Stand der Shelly gelöscht.")
+    return {"ok": True}
+
+
+def _scan_shellys(app, request):
+    text = str(request.body.get("range") or app.store.settings().get("shelly_range") or "").strip()
+    whole_network = not text
+    if whole_network:
+        text = supervisor.home_network() or ""
+    if not text:
+        raise ApiError(400, "Heimnetz nicht erkannt. Bitte einen Bereich angeben, z. B. 192.168.178.70-89.")
+    try:
+        addresses = shelly.addresses_in_range(text)
+    except ValueError as e:
+        raise ApiError(400, str(e)) from e
+    known = app.store.shelly_addresses()
+    found = shelly.scan(addresses)
+    for device in found:
+        device["client"] = known.get(device["address"])
+    return {"range": text, "whole_network": whole_network, "searched": len(addresses), "found": found}
+
+
+def _back_up_shelly_now(app, request):
+    name = request.params[0]
+    if not store.is_shelly(_existing_client(app, name)):
+        raise ApiError(400, "Nur Shelly-Clients.")
+    app.shellys.request(name)
     return {"ok": True}
 
 
@@ -570,6 +630,8 @@ ROUTES = (
     ("POST", ("clients", ANY, "backup-key"), _set_backup_key),
     ("DELETE", ("clients", ANY, "backup-key"), _remove_backup_keys),
     ("POST", ("clients", ANY, "device"), _pair_device),
+    ("POST", ("clients", ANY, "shelly-now"), _back_up_shelly_now),
+    ("POST", ("shelly", "scan"), _scan_shellys),
     ("POST", ("run",), _run),
     ("POST", ("format",), _start_format),
 )
