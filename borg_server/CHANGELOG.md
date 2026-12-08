@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.5.11
 
 - **Shellys sichern**: Neue Client-Art „Shelly (Heimnetz)“ für Shellys Gen2
   und neuer, je Shelly ein eigener Client `shelly-<name>` im gemeinsamen
@@ -8,8 +8,9 @@
   und KVS als JSON. Im Zeitfenster des Shellys (von–bis je Shelly, Standard
   03:30–06:30) das volle Backup mit Neustart, aber nur bei geänderter
   Konfiguration, nur bei Shellys, die das können, und nur, wenn seine
-  Bedingung passt (je Shelly wählbar: „alles aus“ oder „höchstens … Watt“); höchstens zwei Versuche je Fenster, nie außerhalb. Adresse
-  ist nur die IP, der Port (Standard 80) steht unter „Erweitert“. Das Backup
+  Bedingung passt (je Shelly wählbar: „alles aus“ oder „höchstens …
+  Watt“); höchstens zwei Versuche je Fenster, nie außerhalb. Adresse ist
+  nur die IP, der Port (Standard 80) steht unter „Erweitert“. Das Backup
   holt die App verschlüsselt, legt es entpackt ins Archiv und startet den
   Shelly danach noch einmal neu, damit er es nicht weiter anbietet. Zum
   Wiederherstellen gibt es beim Herunterladen das Format „Shelly-Backup
@@ -30,7 +31,6 @@
   Repo). Beim Stoppen beginnt die Shelly-Sicherung kein Archiv mehr.
 - **Formular „Client bearbeiten“**: „Überfällig nach“ und „Erlaubt von“
   standen versehentlich in Schreibmaschinenschrift.
-
 - **Alte App-Optionen werden übernommen und entfernt**: Aus Versionen vor
   0.4.4 standen in der gespeicherten Konfiguration noch `clients`,
   `filesystem`, `label`, `format_erase`, `format_confirm` (und ggf.
