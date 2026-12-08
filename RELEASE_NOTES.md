@@ -1,5 +1,58 @@
 # Release Notes
 
+## 0.5.11 – Shellys sichern
+
+### Neu
+
+- **Shellys im Heimnetz sichern (Gen2 und neuer).** Neue Client-Art
+  „Shelly (Heimnetz)“, je Shelly ein eigener Client `shelly-<name>`. Die
+  App fragt die Shellys selbst ab, auf dem Shelly ist nichts einzurichten.
+- **Jeden Tag ohne Neustart:** Einstellungen, Skripte, Zeitpläne, Webhooks
+  und gespeicherte Werte (KVS) als JSON.
+- **Volles Backup mit Neustart, nur wenn es passt:** nur im Zeitfenster des
+  Shellys (von–bis je Shelly, Standard 03:30–06:30), nur wenn sich etwas
+  geändert hat, nur wenn die Bedingung passt („alles aus“ oder „höchstens
+  … Watt“, je Shelly), höchstens zwei Versuche je Fenster. Der Neustart
+  lässt sich je Shelly ganz abschalten.
+- **Backup bleibt nicht auf dem Shelly liegen:** Die App holt es
+  verschlüsselt (Schlüssel nur in der App) und startet den Shelly danach
+  noch einmal neu, damit er die ZIP nicht mehr anbietet.
+- **Entpackt im Archiv, als ZIP zum Herunterladen:** Im Repo liegt das
+  Backup entpackt (borg dedupliziert besser); beim Herunterladen gibt es
+  das Format „Shelly-Backup (.zip)“ zum Zurückspielen.
+- **Home Assistant bekommt Bescheid:** Vor dem ersten und nach dem letzten
+  Neustart löst die App das Ereignis `borg_server_shelly_neustart` aus
+  (`phase: beginnt` / `fertig`). Eine Automation kann so z. B. Lichter,
+  die beim Neustart angehen, wieder so schalten wie vorher (Beispiel in
+  der Doku).
+- **Shellys suchen** unter Einstellungen: frei wählbarer Adressbereich,
+  leer = ganzes Heimnetz; übernommen wird nur per Klick.
+
+### Behoben
+
+- **Verwaiste Sperre im borg-Cache:** Nach einem abgebrochenen
+  `borg create` konnte jedes weitere Schreiben der App bis zu 12 Stunden
+  warten. Die App hebt die Sperre beim Start jetzt auf.
+- **Alte App-Optionen aus Versionen vor 0.4.4** werden beim Start
+  übernommen und entfernt; Home Assistant meldet sie nicht mehr alle
+  15 Minuten als unbekannt.
+- „Überfällig nach“ und „Erlaubt von“ im Client-Formular nicht mehr in
+  Schreibmaschinenschrift.
+
+### Update von 0.5.10
+
+Die App bekommt eine neue Berechtigung: Zugriff auf die
+Home-Assistant-API (nur für das Ereignis beim Shelly-Neustart). Sonst
+nichts zu tun, die App startet neu. Shellys trägt man unter „Client
+hinzufügen“ → „Shelly (Heimnetz)“ ein oder über „Shellys suchen“.
+
+### Gut zu wissen
+
+- Das volle Shelly-Backup enthält WLAN-Passwort und Zugangsdaten des
+  Shellys. Das Repo ist (bewusst) nicht verschlüsselt.
+- Shellys ohne Backup-Funktion (z. B. Plus RGBW PM) werden nur täglich
+  als JSON gesichert.
+
 ## 0.5.10 – Handys und Windows-Rechner über Syncthing
 
 ### Neu
