@@ -1,5 +1,15 @@
 # Release Notes
 
+## 0.5.12 – Syncthing-Einrichtung zeigt die Geräte-ID von selbst
+
+### Behoben
+
+- **Geräte-ID und QR-Code erscheinen von selbst.** Beim ersten
+  Syncthing-Client blieb im Fenster „Einrichtung auf dem Client“ der Hinweis
+  „erscheint, sobald Syncthing läuft“ stehen, weil Syncthing erst kurz nach
+  dem Anlegen startet. Das Fenster fragt jetzt alle paar Sekunden nach und
+  zeigt ID und QR-Code, sobald Syncthing bereit ist.
+
 ## 0.5.11 – Shellys sichern
 
 ### Neu
