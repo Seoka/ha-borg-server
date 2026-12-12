@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.5.12
 
 - **Syncthing-Einrichtung**: Das Fenster „Einrichtung auf dem Client“ holt die
   Geräte-ID und den QR-Code des Servers jetzt selbst nach, sobald Syncthing
