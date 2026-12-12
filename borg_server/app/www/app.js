@@ -583,12 +583,26 @@ $("#btn-copy-setup").addEventListener("click", (e) => copyText($("#setup-script"
 $("#btn-copy-sync-id").addEventListener("click", (e) => copyText($("#sync-server-id").textContent, e.target));
 $("#btn-copy-sync-address").addEventListener("click", (e) => copyText($("#sync-address").textContent, e.target));
 
+let syncSetupTimer = null;
+
 function renderSyncSetup(name, setup) {
+  clearTimeout(syncSetupTimer);
   $("#sync-server-id").textContent = setup.server_id || "erscheint, sobald Syncthing läuft (einige Sekunden)";
   $("#sync-address").textContent = setup.address || "erst den Port festlegen";
   $("#sync-qr").classList.toggle("hidden", !setup.server_id);
   if (setup.server_id) $("#sync-qr").src = "api/sync/qr?t=" + Date.now();
   renderPending($("#sync-pending"), name);
+  if (!setup.server_id) syncSetupTimer = setTimeout(() => refreshSyncSetup(name), 3000);
+}
+
+async function refreshSyncSetup(name) {
+  if ($("#setup-card").classList.contains("hidden") || $("#setup-name").textContent !== `„${name}“`) return;
+  try {
+    const c = await api("clients/" + encodeURIComponent(name));
+    renderSyncSetup(name, c.setup);
+  } catch (e) {
+    syncSetupTimer = setTimeout(() => refreshSyncSetup(name), 10000);
+  }
 }
 
 function pendingHtml(name) {

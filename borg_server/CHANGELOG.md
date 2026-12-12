@@ -1,5 +1,12 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Syncthing-Einrichtung**: Das Fenster „Einrichtung auf dem Client“ holt die
+  Geräte-ID und den QR-Code des Servers jetzt selbst nach, sobald Syncthing
+  läuft. Bisher blieb beim ersten Syncthing-Client „erscheint, sobald
+  Syncthing läuft“ stehen, bis man das Fenster neu öffnete.
+
 ## 0.5.11
 
 - **Shellys sichern**: Neue Client-Art „Shelly (Heimnetz)“ für Shellys Gen2
