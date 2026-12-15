@@ -76,6 +76,12 @@ gefiltert. Jedes Archiv lässt sich herunterladen:
 | tar.gz | wird beim Herunterladen erzeugt |
 | zip, 7z | wird vorher auf der Platte gebaut, optional mit **Passwort** (AES-256; bei 7z sind auch die Dateinamen verschlüsselt) |
 | HA-Backup (.tar) | nur für Archive von Home Assistant: wieder zusammengebautes Backup zum Hochladen und Wiederherstellen in HA |
+| HA-Backup mit neuem Schlüssel (.tar) | wie HA-Backup, aber mit einem frisch erzeugten Schlüssel verschlüsselt (nur für verschlüsselt angekommene Backups, siehe „Verschlüsselt übertragen“) |
+| Shelly-Backup (.zip) | nur für Archive von Shellys: volles Backup zum Einspielen am Shelly (siehe „Shellys“) |
+| Fritzbox-Sicherung mit neuem Kennwort (.export) | nur für entschlüsselt abgelegte Sicherungen von Fritzboxen (siehe „Fritzboxen“) |
+
+Neuer Schlüssel und neues Kennwort erscheinen **nur einmal** unter dem
+Download; die App speichert sie nicht. Gleich in den Passwortmanager.
 
 Vorbereitete Dateien bleiben 24 Stunden bzw. bis zum Neustart der App
 liegen. Für zip und 7z braucht die App vorübergehend etwa doppelt so viel
@@ -349,6 +355,12 @@ der Inhalt der Backups trotzdem nur verschlüsselt durchs Netz.
   Backup wieder mit demselben Schlüssel und derselben SecureTar-Version.
   Home Assistant bekommt also ein gültiges verschlüsseltes Backup und fragt
   beim Wiederherstellen wie gewohnt nach dem Schlüssel.
+- **Mit neuem Schlüssel herunterladen**: Format „HA-Backup mit neuem
+  Schlüssel“. Die App verschlüsselt das Backup dann mit einem frisch
+  erzeugten Schlüssel im Format von Home Assistant (sieben Vierergruppen) und
+  zeigt ihn einmal an. Praktisch, wenn der alte Schlüssel nicht mehr
+  weitergegeben werden soll. Geht nur für Backups, die verschlüsselt ankamen
+  und entschlüsselt abgelegt sind.
 - **Schlüssel gewechselt**: Den neuen einfach hinterlegen. Der alte bleibt
   gespeichert, damit ältere Backups weiter zurückgebaut werden können (die
   Karte zeigt „dazu N ältere“). „Backup-Schlüssel entfernen“ löscht alle
@@ -359,8 +371,8 @@ der Inhalt der Backups trotzdem nur verschlüsselt durchs Netz.
   aber unverändert gespeichert (keine Deduplizierung). Das Log nennt es, und
   die Client-Karte zählt solche Backups.
 
-Die Schlüssel stehen nur in `/data/ha_backup_keys.json` (Rechte 0600) und mit
-der Identität auf der Platte, nie im Log, in der Oberfläche oder in der API.
+Die Schlüssel stehen nur im Tresor `keys.kdbx` (siehe „Tresor“), nie im Log,
+in der Oberfläche oder in der API.
 
 ### Löschen in Home Assistant
 
@@ -565,6 +577,88 @@ neu. Einen Knopf dafür hat die App noch nicht. Die
 Dateien unter `json/` zeigen die Einstellungen auch zum Nachsehen oder für
 einen Shelly ohne volles Backup.
 
+## Fritzboxen
+
+Eine FRITZ!Box kann ihre Einstellungen selbst per Mail verschicken: Der
+Push-Service **„Einstellungen sichern“** schickt die Sicherungsdatei vor
+jedem FRITZ!OS-Update und vor dem Zurücksetzen auf Werkseinstellungen. Die
+App hat dafür einen kleinen **Briefkasten** (Mail-Empfang, SMTP) und legt
+jede Sicherung als Archiv im gemeinsamen Repo ab. Jede Fritzbox ist ein
+eigener Client `fritzbox-<name>`.
+
+So läuft es:
+
+- Die App nimmt Mails nur aus **privaten Netzen** an (Heimnetz, VPN) und nur
+  von den Adressen, die beim Client unter „Erlaubt von“ stehen. Am besten
+  dort die feste Adresse der Fritzbox eintragen (z. B. `192.168.178.1`).
+- Die Fritzbox meldet sich mit **Benutzername** (Name des Clients) und
+  **Kennwort** an. Das Kennwort erzeugt die App beim Anlegen und zeigt es
+  **nur einmal**; gespeichert ist nur sein Hash. Vergessen? Unter Clients
+  „Neues Kennwort“, dann in der Fritzbox eintragen.
+- Die Verbindung ist nicht verschlüsselt (SSL aus). Die Sicherungsdatei
+  selbst ist mit dem Kennwort verschlüsselt, das man in der Fritzbox beim
+  Push-Service vergibt. **Dieses Kennwort gehört in den Passwortmanager**:
+  ohne es lässt sich die Sicherung nicht wieder einspielen.
+- Eine Mail mit Anhang schreibt die App zuerst auf die Platte und bestätigt
+  sie erst dann; danach wird daraus ein Archiv mit der Sicherungsdatei, dem
+  Mailtext (`mail.txt`) und `mail.json` (Betreff, Datum, Anhänge). Mails ohne
+  Anhang (z. B. die Testmail) erscheinen nur als „letzte Mail“.
+- Ist die Platte gerade nicht bereit, lehnt die App die Mail vorläufig ab
+  (die Fritzbox kann es später erneut versuchen). Klappt das Archivieren
+  nicht, versucht es die App alle 10 Minuten erneut und zeigt den Fehler.
+- „Überfällig“ ist für Fritzboxen standardmäßig aus und die Aufbewahrung
+  „Alles behalten“, weil Sicherungen nur selten kommen (bei jedem Update).
+
+Einrichten:
+
+1. Clients → Client hinzufügen → **Fritzbox (Push-Service)**. Ist noch kein
+   Port festgelegt, fragt die App zuerst danach (z. B. 2525) und startet neu.
+2. Name (z. B. `7520`, wird zu `fritzbox-7520`), Anzeigename und „Erlaubt
+   von“ wählen, speichern. Die App zeigt die Werte für die Fritzbox und das
+   Kennwort.
+3. In der Fritzbox unter **System → Push Service → Absender**: E-Mail-Adresse
+   (frei wählbar, die App zeigt einen Vorschlag), Benutzername, Kennwort und
+   als SMTP-Server `<Adresse von Home Assistant>:<Port>` eintragen, SSL aus.
+   Beim Übernehmen schickt die Box eine Testmail; sie erscheint in der
+   Übersicht beim Client.
+4. Unter **System → Push Service** den Dienst **„Einstellungen sichern“**
+   einschalten, als Empfänger dieselbe Adresse eintragen und ein Kennwort für
+   die Sicherungsdatei vergeben.
+
+Wiederherstellen: unter „Backups“ das Archiv herunterladen (zip), die Datei
+`….export` entpacken und in der Fritzbox unter **System → Sicherung →
+Wiederherstellen** mit dem Kennwort der Sicherungsdatei einspielen.
+
+### Entschlüsselt ablegen (optional)
+
+In der Sicherungsdatei sind Kennwörter und Schlüssel einzeln verschlüsselt.
+Wer sie im Archiv lesen oder mit einem neuen Kennwort weitergeben will,
+trägt beim Client das **Kennwort der Sicherungsdatei** ein (das aus dem
+Push-Service; es liegt im Tresor) und schaltet **„Entschlüsselt ablegen“**
+ein. Standard ist aus.
+
+- Beim Ankommen entschlüsselt die App die Werte und prüft vorher, dass das
+  Wiederverschlüsseln mit demselben Kennwort und denselben Zufallswerten
+  **bitgleich** die angekommene Datei ergibt. Nur dann legt sie ab:
+  `….export` lesbar (Prüfsumme angepasst), dazu `….export.vorlage` und
+  `….export.werte.json`, aus denen sie die Datei wieder baut.
+- Passt das Kennwort nicht oder ist die Datei nicht bitgleich herstellbar,
+  bleibt sie unverändert verschlüsselt im Archiv; die Übersicht nennt den
+  Grund beim Client.
+- Download „Fritzbox-Sicherung mit neuem Kennwort (.export)“: die App
+  verschlüsselt die Werte mit einem frisch erzeugten Kennwort, berechnet die
+  Prüfsumme neu und zeigt das Kennwort einmal an. Diese Datei in der
+  Fritzbox mit dem neuen Kennwort einspielen.
+- Das Repo ist nicht verschlüsselt: Mit „Entschlüsselt ablegen“ kann jeder,
+  der an die Platte kommt, WLAN- und Zugangskennwörter der Fritzbox lesen.
+- Das Format der Sicherungsdatei ist nicht offiziell beschrieben; die App
+  folgt dem, was das Projekt fritzdecode herausgefunden hat. Das Einspielen
+  einer neu verschlüsselten Datei vorher einmal ausprobieren.
+
+Eine Fritzbox, die keine FRITZ!OS-Updates mehr bekommt, schickt von selbst
+keine Sicherung mehr; sie einmal von Hand sichern (System → Sicherung) und
+die Datei z. B. über einen Syncthing-Ordner hierher bringen.
+
 ## Puffer
 
 Auf der Platte reserviert die App einmalig eine Datei fester Größe am Stück
@@ -607,14 +701,53 @@ nicht mehr selbst prunen; `borg prune`/`borg delete` in Client-Skripten
 schlagen fehl und gehören entfernt. Speicherlimit und Passphrase je
 Client gibt es nicht mehr.
 
+## Tresor
+
+Alle Geheimnisse der App liegen verschlüsselt in **`keys.kdbx`**, einer
+echten KeePass-Datei (KDBX 4, AES-256, Schlüsselableitung Argon2id): die
+privaten SSH-Host-Keys, das Token des HA-Speicherorts, die Backup-Schlüssel
+der HA-Clients, die Passwörter eigener MQTT-Broker, der Schlüssel von
+Syncthing (die Geräte-ID) und die Einmalschlüssel laufender
+Shelly-Sicherungen. Kennwörter und Tokens, die Clients bei der App
+vorzeigen, speichert die App ohnehin nur als Prüfsumme.
+
+- Der **Hauptschlüssel** ist eine KeePass-Schlüsseldatei mit 256
+  Zufallsbits. Er liegt nur im Datenordner der App und ist von ihren
+  Home-Assistant-Backups ausgenommen. Ein HA-Backup allein öffnet die
+  Geheimnisse also nicht, ebenso wenig die Kopie auf der Platte.
+- Entschlüsselt sind die Geheimnisse nur im Arbeitsspeicher. sshd und
+  Syncthing lesen ihre Schlüssel aus `/dev/shm`, nie aus dem Datenordner.
+- Unter **Einstellungen → Tresor → Hauptschlüssel anzeigen** zeigt die App
+  den Schlüssel nach einer Rückfrage an (64 Zeichen) und bietet die
+  Schlüsseldatei zum Herunterladen an. **Bitte einmal aufschreiben oder im
+  eigenen Passwort-Manager ablegen.** Mit dieser Datei öffnen auch
+  KeePassXC und KeePassDX die `keys.kdbx`: je Bereich eine Gruppe, je
+  Geheimnis ein Eintrag mit dem Inhalt als Anhang.
+- **Nach einer Wiederherstellung aus einem HA-Backup oder an einem neuen
+  Host** fehlt der Hauptschlüssel. Die App startet dann nur die Oberfläche
+  und fragt oben nach dem Schlüssel (eintippen oder Schlüsseldatei wählen).
+  Bis dahin nimmt sie keine Backups an.
+- Ist der Schlüssel verloren, bleibt **„Ohne Schlüssel neu anfangen“**: Die
+  App legt einen leeren Tresor an (die alte Datei bleibt als
+  `keys.kdbx.alt` liegen) und erzeugt neue Host-Keys (Clients müssen den
+  neuen Host-Key bestätigen), ein neues Token für Home Assistant und eine
+  neue Syncthing-Geräte-ID (Handys neu koppeln). Backup-Schlüssel der
+  HA-Clients und MQTT-Passwörter sind neu einzutragen. Die Archive bleiben
+  unberührt.
+
+Beim ersten Start einer Version mit Tresor übernimmt die App die bisherigen
+Klartext-Dateien in den Tresor und löscht sie, im Datenordner wie auf der
+Platte.
+
 ## Umzug an einen anderen Host (z. B. Raspberry Pi)
 
 Die Platte trägt alles, was die App braucht: Repo, Puffer, Belegung und
 seit 0.5.7 auch die **Identität** der App unter `.borgsrv/identity`
-(SSH-Host-Keys, Clients mit ihren Public-Keys und Einschränkungen,
-Einstellungen samt Namensschema, Token des HA-Speicherorts, seit 0.5.10
-auch Schlüssel und Zertifikat von Syncthing, also die Geräte-ID; Ordner nur
-für root lesbar). Gekoppelte Syncthing-Geräte verbinden sich nach dem
+(öffentliche SSH-Host-Keys, Clients mit ihren Public-Keys und
+Einschränkungen, Einstellungen samt Namensschema, Zertifikat von Syncthing
+und der verschlüsselte Tresor `keys.kdbx` mit allen Geheimnissen; Ordner
+nur für root lesbar). Den **Hauptschlüssel** des Tresors trägt die Platte
+nicht: Vorher unter Einstellungen → Tresor anzeigen lassen. Gekoppelte Syncthing-Geräte verbinden sich nach dem
 Umzug wieder, sobald bei ihnen die neue Adresse eingetragen ist. Die App gleicht sie bei jedem Start und jeder Änderung ab.
 
 1. Auf dem neuen Host Home Assistant OS installieren, dieses Repository
@@ -623,7 +756,9 @@ Umzug wieder, sobald bei ihnen die neue Adresse eingetragen ist. Die App gleicht
 2. Alte App stoppen, Platte abziehen, am neuen Host anstecken.
 3. In der App-Konfiguration die Platte auswählen (Home Assistant gibt der
    App nur die gewählte Platte frei), Wartungszeit und Spindown nach Bedarf,
-   App starten. Im Log steht „Identität von der Platte übernommen“.
+   App starten. Im Log steht „Identität von der Platte übernommen“. Die
+   Oberfläche fragt nach dem Hauptschlüssel des Tresors; nach der Eingabe
+   startet der Rest der App.
 4. Bei den Clients nur die **Adresse** im Repo-URL ändern. Host-Key und
    Zugang sind dieselben; `known_hosts` passt, wenn der Eintrag über
    `HostKeyAlias` oder einen festen Namen geht, sonst die neue Adresse mit
@@ -648,7 +783,7 @@ welche Identität gelten soll.
 ## Netzwerk
 
 Der SSH-Port (Standard 2222) gehört nicht ins Internet, ebenso wenig der
-Port für Syncthing. Externe Clients verbinden sich über ein VPN (z. B.
+Port für Syncthing oder für Fritzbox-Mails. Externe Clients verbinden sich über ein VPN (z. B.
 WireGuard der FritzBox) und werden über „Erlaubte Adressen“ auf ihre
 VPN-Adresse beschränkt.
 
@@ -664,9 +799,9 @@ VPN-Adresse beschränkt.
 - Was zwei Clients gleichzeitig sichern, liegt bis zur Übertragung doppelt
   im Puffer; im Repo wird es dedupliziert.
 - Gepufferte Archive lassen sich erst nach der Übertragung herunterladen.
-- Wer Zugriff auf die Platte selbst hat, kann alles lesen (unverschlüsselt),
-  auch den privaten SSH-Host-Key, das Token und die HA-Backup-Schlüssel unter
-  `.borgsrv/identity`.
+- Wer Zugriff auf die Platte selbst hat, kann die Archive lesen
+  (unverschlüsselt). Die Geheimnisse der App unter `.borgsrv/identity` sind
+  dagegen nur mit dem Hauptschlüssel lesbar (siehe „Tresor“).
 - Volle Shelly-Backups enthalten WLAN-Passwörter und Zugangsdaten (siehe
   „Shellys“) und liegen wie alles andere unverschlüsselt im Repo.
 - Der Wächter arbeitet mit Borg 1.4 und unverschlüsselten Repos. Die App ist

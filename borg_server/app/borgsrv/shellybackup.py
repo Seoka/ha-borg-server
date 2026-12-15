@@ -5,7 +5,7 @@
   Einstellungen, Skripte, Zeitpläne, Webhooks und KVS als JSON-Dateien (``shelly.configuration``).
 * Stufe 2, nur in diesem Zeitfenster, nur bei Shellys mit Backup-Funktion
   und nur, wenn sich ``cfg_rev`` seit der letzten Vollsicherung geändert hat: Backup anfordern, neu
-  starten, warten, ``backup.zip`` (AES, Schlüssel nur in der App) holen, entpackt unter ``backup/`` ablegen
+  starten, warten, ``backup.zip`` (AES, Schlüssel nur im Tresor der App) holen, entpackt unter ``backup/`` ablegen
   und den Shelly noch einmal neu starten, damit er die ZIP nicht mehr anbietet. Neu gestartet wird nur,
   wenn der Client es erlaubt und seine Bedingungen passen (``shelly.busy_reason``), höchstens
   ``MAX_REBOOTS_PER_NIGHT`` Versuche je Nacht; sonst später im Fenster oder in der nächsten Nacht, nie tagsüber.
@@ -29,9 +29,10 @@ import subprocess
 import threading
 import zipfile
 
-from . import repo, shelly, store, supervisor, util
+from . import repo, shelly, store, supervisor, util, vault
 
 MAX_REBOOTS_PER_NIGHT = 2
+KEYS_SECRET = "shelly_backup_keys.json"
 RETRY_MINUTES = int(os.environ.get("SHELLY_RETRY_MINUTES", "30"))
 TICK_SECONDS = int(os.environ.get("SHELLY_TICK_SECONDS", "60"))
 REBOOT_TIMEOUT_SECONDS = int(os.environ.get("SHELLY_REBOOT_TIMEOUT_SECONDS", "300"))
@@ -158,6 +159,19 @@ def _hand_to_borg(path):
 def _remove_if_exists(path):
     if os.path.exists(path):
         os.unlink(path)
+
+
+def _remember_key(client, key):
+    keys = vault.read_json(KEYS_SECRET, {})
+    if key:
+        keys[client] = key
+    elif keys.pop(client, None) is None:
+        return
+    vault.write_json(KEYS_SECRET, keys)
+
+
+def _pending_key(client, pending):
+    return vault.read_json(KEYS_SECRET, {}).get(client) or pending.get("key")
 
 
 def unpack_backup(data, target, key=None):
@@ -369,7 +383,7 @@ class Shellys:
         pending = memory.get("pending")
         backup = status.get("backup") or {}
         if pending and _new_backup(backup, pending):
-            self._fetch(client, memory, backup, pending.get("key"))
+            self._fetch(client, memory, backup, _pending_key(client["name"], pending))
             self._clear_device(client, memory, status)
             return
         if not in_night(now, window):
@@ -395,11 +409,11 @@ class Shellys:
         memory["reboots"] = {"night": util.iso(window_start(now, window)),
                              "count": self._reboots_tonight(memory, now, window) + 1}
         self._save()
-        memory["pending"]["key"] = shelly.create_backup(address).get("key")
-        self._save()
+        _remember_key(client["name"], shelly.create_backup(address).get("key"))
         self._reboot(client, "Vollsicherung")
         util.log.info(f"[{client['name']}] Shelly startet für die Vollsicherung neu ({address}).")
-        self._fetch(client, memory, self._wait_for_new_backup(address, memory["pending"]), memory["pending"]["key"])
+        self._fetch(client, memory, self._wait_for_new_backup(address, memory["pending"]),
+                    _pending_key(client["name"], memory["pending"]))
         self._clear_device(client, memory, shelly.system_status(address))
 
     @staticmethod
@@ -510,6 +524,7 @@ class Shellys:
         memory.pop("pending", None)
         memory.pop("waiting", None)
         memory.pop("try_again", None)
+        _remember_key(name, None)
         util.log.info(f"[{name}] Vollsicherung geholt ({len(data)} Bytes, cfg_rev {cfg_rev}).")
 
     def errors(self):

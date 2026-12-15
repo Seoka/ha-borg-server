@@ -3,14 +3,17 @@
 
 /data gehört der App und ist in ihren Home-Assistant-Backups enthalten.
 
-Es gibt vier Arten von Clients: ``ssh`` (Borg über SSH mit Public-Key),
+Es gibt fünf Arten von Clients: ``ssh`` (Borg über SSH mit Public-Key),
 ``ha`` (eine Home-Assistant-Instanz über den Backup-Speicherort, mit Token),
 ``sync`` (ein Gerät, das seine Dateien per Syncthing in den Eingang schickt, mit
-seiner Geräte-ID; siehe ``syncthing`` und ``inbox``) und ``shelly`` (eine Shelly im
-Heimnetz mit ihrer IP, die App holt ihre Einstellungen selbst; siehe ``shellybackup``).
+seiner Geräte-ID; siehe ``syncthing`` und ``inbox``), ``shelly`` (eine Shelly im
+Heimnetz mit ihrer IP, die App holt ihre Einstellungen selbst; siehe ``shellybackup``)
+und ``fritzbox`` (eine FRITZ!Box, die ihre Sicherung per Push-Service-Mail schickt;
+siehe ``fritzmail``).
 Den HA-Client ``homeassistant`` (das HA, in dem die App läuft) gibt es immer;
 sein Token kommt über die Supervisor-Erkennung. Von den Tokens weiterer
-HA-Clients steht nur der SHA-256-Hash in ``clients.json``.
+HA-Clients und vom Mail-Kennwort der Fritzbox-Clients steht nur der SHA-256-Hash in
+``clients.json``.
 """
 
 import functools
@@ -24,10 +27,12 @@ import subprocess
 import tempfile
 import threading
 
-from . import identity, mqttbrokers, naming, shelly, util
+from . import identity, mqttbrokers, naming, shelly, util, vault
 
 CLIENTS_FILE = os.path.join(util.DATA_DIR, "clients.json")
 SETTINGS_FILE = os.path.join(util.DATA_DIR, "settings.json")
+MQTT_SECRET = "mqtt_passwords.json"
+EXPORT_PASSWORDS_SECRET = "fritzbox_passwords.json"
 AUTH_FILE = os.environ.get("AUTH_FILE", "/etc/ssh/authorized_keys/borg")
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -67,13 +72,17 @@ KIND_SSH = "ssh"
 KIND_HA = "ha"
 KIND_SYNC = "sync"
 KIND_SHELLY = "shelly"
-KINDS = (KIND_SSH, KIND_HA, KIND_SYNC, KIND_SHELLY)
+KIND_FRITZBOX = "fritzbox"
+KINDS = (KIND_SSH, KIND_HA, KIND_SYNC, KIND_SHELLY, KIND_FRITZBOX)
 SHELLY_PREFIX = "shelly-"
+FRITZBOX_PREFIX = "fritzbox-"
+FRITZBOX_PASSWORD_LENGTH = 24
+FRITZBOX_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
 SHELLY_ADDRESS_RE = re.compile(r"^(?P<host>[A-Za-z0-9.\-]{1,253})(:(?P<port>[0-9]{1,5}))?$")
 TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 LOCAL_HA = "homeassistant"
 RESERVED = (LOCAL_HA,)
-HA_ONLY_FIELDS = ("token_hash",)
+HIDDEN_FIELDS = ("token_hash", "mail_password_hash")
 SSH_ONLY_FIELDS = ("public_key",)
 SYNC_DEVICE_ID_RE = re.compile(r"^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$")
 ALLOWED_ANY, ALLOWED_STATIC, ALLOWED_RANGE, ALLOWED_DETECTED = "any", "static", "range", "detected"
@@ -171,6 +180,11 @@ def shelly_options(client):
     return options
 
 
+def is_fritzbox(client):
+    """Ist der Client eine FRITZ!Box, die ihre Sicherung per Mail schickt?"""
+    return client.get("kind") == KIND_FRITZBOX
+
+
 def is_ssh(client):
     """Sichert der Client selbst mit borg über SSH?"""
     return (client.get("kind") or KIND_SSH) == KIND_SSH
@@ -183,7 +197,7 @@ def local_ha_client():
 
 
 def hash_token(token):
-    """SHA-256 eines HA-Tokens (nur der Hash wird gespeichert)."""
+    """SHA-256 eines HA-Tokens oder Fritzbox-Kennworts (nur der Hash wird gespeichert)."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -382,6 +396,26 @@ def _validate_shelly(client, existing):
     return client
 
 
+def _validate_fritzbox(client, existing):
+    client = {k: v for k, v in client.items() if k not in SSH_ONLY_FIELDS}
+    if not existing and not str(client.get("name", "")).startswith(FRITZBOX_PREFIX):
+        client["name"] = FRITZBOX_PREFIX + str(client.get("name", "")).strip()
+    client["name"] = _validated_name(client, existing)
+    client["kind"] = KIND_FRITZBOX
+    _apply_common(client, existing)
+    if existing and existing.get("mail_password_hash"):
+        client["mail_password_hash"] = existing["mail_password_hash"]
+    client["store_decrypted"] = bool(client.get("store_decrypted"))
+    client.pop("export_password", None)
+    client.setdefault("created_at", util.iso(util.now()))
+    return client
+
+
+def new_mail_password():
+    """Zufälliges Kennwort für den Push-Service einer Fritzbox (ohne leicht verwechselbare Zeichen)."""
+    return "".join(secrets.choice(FRITZBOX_PASSWORD_ALPHABET) for _ in range(FRITZBOX_PASSWORD_LENGTH))
+
+
 def _validated_time(value):
     at = str(value or "").strip()
     if not TIME_RE.match(at):
@@ -437,7 +471,7 @@ def validate(data, existing=None):
     client = dict(DEFAULT_CLIENT)
     if existing:
         client.update(existing)
-    client.update({k: v for k, v in data.items() if v is not None and k not in HA_ONLY_FIELDS})
+    client.update({k: v for k, v in data.items() if v is not None and k not in HIDDEN_FIELDS})
     client = _without_old_fields(client)
     if kind == KIND_HA:
         return _validate_ha(client, existing)
@@ -445,6 +479,8 @@ def validate(data, existing=None):
         return _validate_sync(client, existing)
     if kind == KIND_SHELLY:
         return _validate_shelly(client, existing)
+    if kind == KIND_FRITZBOX:
+        return _validate_fritzbox(client, existing)
     client.pop("kind", None)
 
     client["name"] = _validated_name(client, existing)
@@ -462,8 +498,8 @@ def _key_since(client, existing):
 
 
 def public_view(c):
-    """Client für die Oberfläche (ohne Token-Hash)."""
-    v = {k: val for k, val in c.items() if k not in HA_ONLY_FIELDS}
+    """Client für die Oberfläche (ohne Token- und Kennwort-Hash)."""
+    v = {k: val for k, val in c.items() if k not in HIDDEN_FIELDS}
     v["kind"] = c.get("kind") or KIND_SSH
     if is_ha(c):
         v["local"] = c["name"] == LOCAL_HA
@@ -474,6 +510,9 @@ def public_view(c):
         v.update(shelly_options(c))
         v["address"], v["port"] = shelly_host_port(c)
         v["endpoint"] = shelly_endpoint(c)
+    elif is_fritzbox(c):
+        v["has_password"] = bool(c.get("mail_password_hash"))
+        v["export_password_set"] = bool(export_password(c["name"]))
     else:
         v["fingerprint"] = fingerprint(c["public_key"])
         v["key_since"] = c.get("key_since") or c.get("created_at")
@@ -603,7 +642,7 @@ class Store:
                         c.update(allowed_from=legacy_from, allowed_mode=ALLOWED_RANGE)
                         moved.append(c["name"])
                 self._save(clients)
-            util.write_json(SETTINGS_FILE, {k: v for k, v in stored.items() if k not in LEGACY_LAN_SETTINGS})
+            _write_settings({k: v for k, v in stored.items() if k not in LEGACY_LAN_SETTINGS})
             return moved
 
     def has_name_or_key(self, name, public_key):
@@ -647,6 +686,17 @@ class Store:
             self._save([c for c in self.clients() if c["name"] != name] + [{**client, "token_hash": hash_token(token)}])
             return token
 
+    def new_mail_password(self, name):
+        """Neues Kennwort für einen Fritzbox-Client (das alte gilt danach nicht mehr); liefert es im Klartext."""
+        with self.lock:
+            client = self.get(name)
+            if not client or not is_fritzbox(client):
+                raise ValidationError(f"„{name}“ ist kein Fritzbox-Client.")
+            password = new_mail_password()
+            self._save([c for c in self.clients() if c["name"] != name]
+                       + [{**client, "mail_password_hash": hash_token(password)}])
+            return password
+
     def _save(self, clients):
         local = [c for c in clients if c["name"] == LOCAL_HA]
         others = sorted((c for c in clients if c["name"] != LOCAL_HA), key=lambda x: x["name"])
@@ -671,6 +721,8 @@ class Store:
                 self._ensure_device_unused(clients, client)
             if is_shelly(client):
                 self._ensure_address_unused(clients, client)
+            if is_fritzbox(client):
+                _remember_export_password(client["name"], data.get("export_password"))
             self._save([x for x in clients if x["name"] != client["name"]] + [client])
             return client
 
@@ -700,6 +752,8 @@ class Store:
                 raise ValidationError("Ein Home-Assistant-Client hat keinen Schlüssel, sondern ein Token („Neues Token“).")
             if is_sync(existing):
                 raise ValidationError("Ein Syncthing-Client hat keinen SSH-Schlüssel, sondern eine Geräte-ID.")
+            if not is_ssh(existing):
+                raise ValidationError("Nur Clients mit SSH haben einen Schlüssel.")
             new_key = _validated_public_key({"public_key": public_key})
             if _key_body(new_key) == _key_body(existing["public_key"]):
                 raise ValidationError("Das ist der bisherige Schlüssel, nichts geändert.")
@@ -754,6 +808,8 @@ class Store:
                 raise ValidationError(f"Client '{name}' gibt es nicht.")
             if name == LOCAL_HA:
                 raise ValidationError("Den Client des eigenen Home Assistant gibt es immer; er lässt sich nicht entfernen.")
+            if any(c["name"] == name and is_fritzbox(c) for c in clients):
+                _remember_export_password(name, "-")
             self._save([c for c in clients if c["name"] != name])
 
     def settings(self):
@@ -762,7 +818,18 @@ class Store:
         s.update(util.read_json(SETTINGS_FILE, {}))
         if s.get("archive_template") == naming.OLD_DEFAULT:
             s["archive_template"] = naming.DEFAULT_TEMPLATE
-        return mqttbrokers.migrate(s)
+        return _with_mqtt_passwords(mqttbrokers.migrate(s))
+
+    def move_secrets_to_vault(self):
+        """Bis 0.5.12 standen MQTT-Passwörter in settings.json; sie wandern in den Tresor. Ergebnis: verschoben?"""
+        with self.lock:
+            stored = util.read_json(SETTINGS_FILE, {})
+            brokers = stored.get("mqtt_brokers") or []
+            if not stored.get("mqtt_password") and not any(b.get(mqttbrokers.SECRET) for b in brokers):
+                return False
+            _write_settings(self.settings())
+            mirror()
+            return True
 
     def set_settings(self, data):
         """Geänderte Einstellungen prüfen und speichern; fehlende Felder bleiben, wie sie sind."""
@@ -775,9 +842,48 @@ class Store:
             _apply_buffer_size(s, data)
             _apply_shelly(s, data)
             _apply_mqtt_brokers(s, data)
-            util.write_json(SETTINGS_FILE, s)
+            _write_settings(s)
             mirror()
             return s
+
+
+def export_password(name):
+    """Kennwort der Sicherungsdateien einer Fritzbox (aus dem Tresor) oder ""."""
+    return vault.read_json(EXPORT_PASSWORDS_SECRET, {}).get(name, "")
+
+
+def _remember_export_password(name, password):
+    passwords = vault.read_json(EXPORT_PASSWORDS_SECRET, {})
+    password = str(password or "")
+    if password == "-":
+        if passwords.pop(name, None) is None:
+            return
+    elif not password or passwords.get(name) == password:
+        return
+    else:
+        if len(password) > 128 or any(ord(ch) < 32 for ch in password):
+            raise ValidationError("Kennwort der Sicherungsdatei: höchstens 128 Zeichen, keine Steuerzeichen.")
+        passwords[name] = password
+    vault.write_json(EXPORT_PASSWORDS_SECRET, passwords)
+
+
+def _with_mqtt_passwords(settings):
+    passwords = vault.read_json(MQTT_SECRET, {})
+    for broker in settings.get("mqtt_brokers") or []:
+        if broker.get("source") == mqttbrokers.SOURCE_OWN and not broker.get(mqttbrokers.SECRET):
+            broker[mqttbrokers.SECRET] = passwords.get(broker["id"], "") if broker.get("user") else ""
+    return settings
+
+
+def _write_settings(settings):
+    brokers = settings.get("mqtt_brokers")
+    if brokers is not None:
+        passwords = {b["id"]: b[mqttbrokers.SECRET] for b in brokers if b.get(mqttbrokers.SECRET)}
+        if passwords != vault.read_json(MQTT_SECRET, {}):
+            vault.write_json(MQTT_SECRET, passwords)
+        settings = {**settings, "mqtt_brokers": [{k: v for k, v in b.items() if k != mqttbrokers.SECRET}
+                                                 for b in brokers]}
+    util.write_json(SETTINGS_FILE, settings)
 
 
 def authorized_keys_line(c):

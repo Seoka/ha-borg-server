@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.5.13
+
+- **Mit neuem Schlüssel herunterladen**: Verschlüsselt angekommene
+  HA-Backups lassen sich als „HA-Backup mit neuem Schlüssel“ laden; die App
+  erzeugt den Schlüssel und zeigt ihn einmal an.
+- **Fritzbox-Sicherungen entschlüsselt ablegen** (optional, je Client):
+  Mit dem Kennwort der Sicherungsdatei (liegt im Tresor) entschlüsselt die
+  App die Werte beim Ankommen, aber nur, wenn das Wiederverschlüsseln
+  bitgleich die angekommene Datei ergibt; sonst bleibt sie verschlüsselt und
+  die Übersicht nennt den Grund. Download „Fritzbox-Sicherung mit neuem
+  Kennwort“ zum Einspielen in die Box.
+
+- **Tresor für Geheimnisse**: Host-Keys, Token, HA-Backup-Schlüssel,
+  MQTT-Passwörter, der Syncthing-Schlüssel und Shelly-Einmalschlüssel
+  liegen jetzt verschlüsselt in `keys.kdbx`, einer KeePass-Datei (KDBX 4,
+  AES-256, Argon2id). Der Hauptschlüssel ist nicht in den
+  Home-Assistant-Backups; die Oberfläche zeigt ihn nach einer Rückfrage an
+  und fragt nach ihm, wenn er fehlt (Wiederherstellung, neuer Host). Auf der
+  Platte liegt nur noch die verschlüsselte Datei. Bestehende Klartext-Dateien
+  übernimmt die App beim ersten Start und löscht sie. **Vor einem Umzug den
+  Hauptschlüssel notieren.**
+
+- **Fritzboxen sichern**: Neue Client-Art „Fritzbox (Push-Service)“, je
+  Fritzbox ein eigener Client `fritzbox-<name>`. Die App hat dafür einen
+  kleinen Mail-Empfang (Port im LAN frei wählbar, z. B. 2525): Der
+  Push-Service „Einstellungen sichern“ der Fritzbox schickt die
+  Sicherungsdatei vor jedem FRITZ!OS-Update dorthin, die App legt sie als
+  Archiv ab. Nur aus privaten Netzen, nur von den erlaubten Adressen des
+  Clients und nur mit Kennwort; das Kennwort erzeugt die App und speichert
+  nur seinen Hash. Die Übersicht zeigt die letzte Mail der Box (auch die
+  Testmail beim Einrichten).
+
 ## 0.5.12
 
 - **Syncthing-Einrichtung**: Das Fenster „Einrichtung auf dem Client“ holt die

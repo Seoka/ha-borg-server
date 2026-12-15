@@ -613,7 +613,9 @@ phone_backs_up_via_syncthing() {
     [[ "$(http_status)" == "200" ]] || fail "Gerät übernehmen"
     wait_for 120 handy_archives >/dev/null || fail "Eingang des Handys nicht gesichert"
     [[ "$(docker exec "$srv" ls /backup-disk/eingang/handy/Kamera | tr '\n' ' ')" == "a.jpg b.jpg " ]] || fail "Eingang: falscher Inhalt"
-    docker exec "$srv" test -f /backup-disk/.borgsrv/identity/syncthing/key.pem || fail "Syncthing-Schlüssel nicht auf der Platte"
+    docker exec "$srv" test -f /backup-disk/.borgsrv/identity/syncthing/cert.pem || fail "Syncthing-Zertifikat nicht auf der Platte"
+    docker exec "$srv" test ! -e /backup-disk/.borgsrv/identity/syncthing/key.pem || fail "Syncthing-Schlüssel im Klartext auf der Platte"
+    [[ "$(api GET state | jq -r '.vault.entries | index("Geräteschlüssel")')" != null ]] || fail "Syncthing-Schlüssel nicht im Tresor"
     [[ "$(srvlog)" == *"Syncthing-Eingang gesichert"* ]] || fail "Archiv nicht im Log"
     pass "Handy per Syncthing: koppeln, Ordner angenommen, Eingang als Archiv gesichert"
 
@@ -626,15 +628,64 @@ phone_backs_up_via_syncthing() {
 }
 phone_backs_up_via_syncthing
 
+fritzbox_archives() { api GET archives | jq -r '.archives[].name | select(startswith("fritzbox-flur-"))'; }
+
+send_fritzbox_mail() {   # send_fritzbox_mail PASSWORT [ANHANG]
+    docker run --rm --network "$net" --entrypoint python3 "${TAG}-client" -c '
+import smtplib, sys
+from email.message import EmailMessage
+m = EmailMessage()
+m["From"] = m["To"] = "fritzbox-flur@borg-server.lan"
+m["Subject"] = "FRITZ!Box Flur: Sicherung"
+m.set_content("Sicherung der Einstellungen")
+if len(sys.argv) > 3:
+    m.add_attachment(sys.argv[3].encode(), maintype="application", subtype="octet-stream", filename="FRITZ.Box 7520.export")
+with smtplib.SMTP(sys.argv[1], 2525, timeout=20) as s:
+    s.login("fritzbox-flur", sys.argv[2])
+    s.send_message(m)
+' "$srv" "$@"
+}
+
+fritzbox_mails_its_settings() {
+    start_srv "$(jq -n --arg d "$loop" '{disk: $d, hdd_idle_minutes: 0, maintenance_time: "05:00"}')" \
+        --network "$net" --privileged -v /dev:/dev -e LAN_PORT_2525=2525 -e FRITZ_MAIL_TICK_SECONDS=2
+    local password
+    password="$(api POST clients '{"name":"flur","kind":"fritzbox","title":"Fritzbox Flur"}' | jq -r .setup.password)"
+    [[ "$(http_status)" == "200" && ${#password} -eq 24 ]] || fail "Fritzbox-Client anlegen"
+    send_fritzbox_mail "$password" >/dev/null || fail "Testmail ohne Anhang abgelehnt"
+    if send_fritzbox_mail falsch "x" >/dev/null 2>&1; then fail "falsches Kennwort angenommen"; fi
+    send_fritzbox_mail "$password" "**** FRITZ!Box CONFIGURATION EXPORT" >/dev/null || fail "Sicherung abgelehnt"
+    wait_for 60 fritzbox_archives >/dev/null || fail "Fritzbox-Sicherung nicht archiviert"
+    [[ "$(fritzbox_archives | wc -l)" == "1" ]] || fail "Testmail ohne Anhang wurde archiviert"
+    [[ "$(api GET state | jq -r '.fritzbox.clients["fritzbox-flur"].last_mail.attachments[0]')" == "FRITZ.Box 7520.export" ]] \
+        || fail "letzte Mail nicht in der Übersicht"
+    [[ "$(srvlog)" != *"$password"* ]] || fail "Kennwort im Log"
+    pass "Fritzbox per Push-Service-Mail: Anmeldung, Testmail, Sicherung als Archiv"
+    api DELETE clients/fritzbox-flur >/dev/null
+}
+fritzbox_mails_its_settings
+
 identity_moves_with_disk_to_new_host() {
     hk_before="$(api GET state | jq -r .host_key)"
-    docker exec "$srv" test -f /backup-disk/.borgsrv/identity/ssh/ssh_host_ed25519_key || fail "Host-Key nicht auf der Platte"
+    docker exec "$srv" test -f /backup-disk/.borgsrv/identity/keys.kdbx || fail "Tresor nicht auf der Platte"
+    docker exec "$srv" test ! -e /backup-disk/.borgsrv/identity/ssh/ssh_host_ed25519_key || fail "privater Host-Key im Klartext auf der Platte"
+    [[ ! -e "$work/data/ssh/ssh_host_ed25519_key" && ! -e "$work/data/ha_agent_token" ]] || fail "Geheimnisse im Klartext in /data"
+    docker exec "$srv" test -f /dev/shm/borgsrv/ssh/ssh_host_ed25519_key || fail "Host-Key nicht im Arbeitsspeicher"
     [[ "$(docker exec "$srv" stat -c %a /backup-disk/.borgsrv/identity)" == "700" ]] || fail "Identität auf der Platte nicht 0700"
+    api POST vault/master-key '{}' | grep -q Bestätigung || fail "Hauptschlüssel ohne Bestätigung gezeigt"
+    master="$(api POST vault/master-key '{"confirm": true}' | jq -r .key)"
+    [[ "${#master}" == 71 ]] || fail "Hauptschlüssel nicht angezeigt"
     echo "borg-alt $(cut -d' ' -f1,2 "$work/data/ssh/ssh_host_ed25519_key.pub")" >"$work/client/known_hosts"
     docker rm -f "$srv" >/dev/null
     mv "$work/data" "$work/data-before-move" && mkdir "$work/data"
     start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5 "${BUF[@]}"
     wait_log "Identität von der Platte übernommen" || fail "Identität nicht übernommen"
+    wait_log "wartet, bis in der Oberfläche der Hauptschlüssel" || fail "Start wartet nicht auf den Hauptschlüssel"
+    [[ "$(api GET state | jq -r .vault.status)" == "locked" ]] || fail "Tresor nicht als zu gemeldet"
+    [[ "$(srvlog)" != *"sshd läuft"* ]] || fail "sshd ohne Hauptschlüssel gestartet"
+    api POST vault/unlock '{"key": "0000000000000000000000000000000000000000000000000000000000000000"}' | grep -q "passt nicht" \
+        || fail "falscher Hauptschlüssel angenommen"
+    api POST vault/unlock "$(jq -n --arg k "$master" '{key: $k}')" | jq -e '.status == "open"' >/dev/null || fail "Tresor nicht geöffnet"
     wait_log "sshd läuft" || fail "sshd nach Umstecken"
     [[ "$(api GET state | jq -r .host_key)" == "$hk_before" ]] || fail "Host-Key nach Umstecken anders"
     [[ "$(api GET state | jq -r '[.clients[].name] | join(",")')" == "homeassistant,seoka" ]] || fail "Clients nach Umstecken"
@@ -642,8 +693,8 @@ identity_moves_with_disk_to_new_host() {
         -e BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes -e BORG_BASE_DIR=/tmp/borg-good "$cli" borg list --short "$R" >/dev/null \
         || fail "Login mit altem known_hosts nach Umstecken"
     [[ "$(api GET settings | jq -r .archive_template)" == "$(jq -r .archive_template "$work/data-before-move/settings.json")" ]] || fail "Einstellungen nach Umstecken"
-    [[ "$(jq -r .token "$work/data/ha_agent_token")" == "$(jq -r .token "$work/data-before-move/ha_agent_token")" ]] || fail "Token nach Umstecken"
-    pass "Umstecken: neue Installation übernimmt Host-Key, Clients, Einstellungen und Token von der Platte"
+    [[ "$(api GET state | jq -r '.vault.entries | index("Token des Backup-Speicherorts")')" != null ]] || fail "Token nach Umstecken"
+    pass "Umstecken: neue Installation übernimmt Host-Key, Clients, Einstellungen und Tresor (nach Eingabe des Hauptschlüssels)"
 }
 identity_moves_with_disk_to_new_host
 

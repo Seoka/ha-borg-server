@@ -18,6 +18,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from . import (
     disks,
     downloads,
+    fritzmail,
     haagent,
     haapi,
     hakeys,
@@ -34,6 +35,7 @@ from . import (
     syncthing,
     transfer,
     util,
+    vault,
 )
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
@@ -59,6 +61,8 @@ def _client_view(app, c, token=None):
     v = _public_client(c)
     if store.is_ha(c):
         v["setup"] = ha_setup_info(app, c, token)
+    elif store.is_fritzbox(c):
+        v["setup"] = fritzbox_setup_info(app, c, token)
     elif store.is_sync(c):
         v["setup"] = sync_setup_info(app, c)
     elif store.is_shelly(c):
@@ -91,6 +95,33 @@ def sync_setup_info(app, c):
         "   Die App nimmt geteilte Ordner selbst an und sichert sie nach dem Abgleich als Archiv.",
     ]
     return {"script": "\n".join(lines), "server_id": server_id, "address": address}
+
+
+def _lan_host(app):
+    return app.store.settings().get("client_host") or (supervisor.host_addresses() or ["<ha-adresse>"])[0]
+
+
+def fritzbox_setup_info(app, c, password=None):
+    """Einrichtung des Push-Service einer Fritzbox: Absender-Daten und (nur direkt nach dem Erzeugen) das Kennwort."""
+    port = supervisor.lan_port(fritzmail.CONTAINER_PORT)
+    server = f"{_lan_host(app)}:{port}" if port else "<erst den Port festlegen>"
+    address = f"{c['name']}@borg-server.lan"
+    lines = [
+        "In der Fritzbox, die gesichert werden soll:",
+        "1. System → Push Service → Absender:",
+        f"   E-Mail-Adresse:  {address}",
+        f"   Benutzername:    {c['name']}",
+        f"   Kennwort:        {password or '<nur direkt nach dem Erzeugen sichtbar; sonst „Neues Kennwort“>'}",
+        f"   SMTP-Server:     {server}",
+        "   „Dieser Server unterstützt eine sichere Verbindung (SSL)“: aus",
+        "   Übernehmen: Die Box schickt eine Testmail, sie erscheint hier in der Übersicht beim Client.",
+        "2. System → Push Service → „Einstellungen sichern“ einschalten:",
+        f"   Empfänger:       {address}",
+        "   Kennwort für die Sicherungsdatei vergeben und im Passwortmanager ablegen",
+        "   (ohne dieses Kennwort lässt sich die Sicherung nicht wieder einspielen).",
+        "Ab dann schickt die Box ihre Einstellungen vor jedem FRITZ!OS-Update und vor dem Zurücksetzen hierher.",
+    ]
+    return {"script": "\n".join(lines), "password": password, "server": server, "address": address}
 
 
 def shelly_setup_info(app, c):
@@ -299,12 +330,15 @@ def _state(app, request):
         "port": supervisor.ssh_port(),
         "lan_port": supervisor.lan_port(haapi.PORT),
         "sync_port": supervisor.lan_port(syncthing.CONTAINER_PORT),
+        "mail_port": supervisor.lan_port(fritzmail.CONTAINER_PORT),
         "sync": app.inbox.view(),
+        "fritzbox": app.fritzbox.view(),
         "shelly": app.shellys.view(),
         "disk_value": app.disk_value,
         "maintenance_time": app.opts.get("maintenance_time") or "05:00",
         "ha_backups": {**(app.ha_status or {}), "receiving": haagent.receiving()},
         "identity": identity.status(),
+        "vault": vault.status(),
     }
 
 
@@ -364,22 +398,29 @@ def _ha_agent(app, request):
             "lan_hosts": supervisor.host_addresses(), "client_host": settings.get("client_host") or ""}
 
 
+LAN_CONTAINER_PORTS = (haapi.PORT, syncthing.CONTAINER_PORT, fritzmail.CONTAINER_PORT)
+
+
 def _set_lan_port(app, request):
-    return _set_port(haapi.PORT, request.body.get("port"), "HA-Backups aus dem LAN", syncthing.CONTAINER_PORT)
+    return _set_port(haapi.PORT, request.body.get("port"), "HA-Backups aus dem LAN")
 
 
 def _set_sync_port(app, request):
-    return _set_port(syncthing.CONTAINER_PORT, request.body.get("port"), "Syncthing-Geräte", haapi.PORT)
+    return _set_port(syncthing.CONTAINER_PORT, request.body.get("port"), "Syncthing-Geräte")
 
 
-def _set_port(container_port, value, purpose, other_container_port):
+def _set_mail_port(app, request):
+    return _set_port(fritzmail.CONTAINER_PORT, request.body.get("port"), "Fritzbox-Sicherungen per Mail")
+
+
+def _set_port(container_port, value, purpose):
     try:
         port = int(value)
     except (TypeError, ValueError) as e:
         raise ApiError(400, "Port: Zahl von 1024 bis 65535.") from e
     if not 1024 <= port <= 65535 or port == supervisor.ssh_port():
         raise ApiError(400, "Port: 1024 bis 65535, nicht der SSH-Port.")
-    if port == supervisor.lan_port(other_container_port):
+    if any(port == supervisor.lan_port(other) for other in LAN_CONTAINER_PORTS if other != container_port):
         raise ApiError(400, "Diesen Port nutzt die App schon für etwas anderes.")
     if not supervisor.set_lan_port(container_port, port):
         raise ApiError(502, "Der Supervisor hat den Port nicht übernommen.")
@@ -397,6 +438,35 @@ def _resolve_identity(app, request):
     except RuntimeError as e:
         raise ApiError(409, str(e)) from e
     return identity.status()
+
+
+def _unlock_vault(app, request):
+    try:
+        app.unlock_vault(str(request.body.get("key") or ""))
+    except vault.InvalidKey as e:
+        raise ApiError(400, str(e)) from e
+    return vault.status()
+
+
+def _start_vault_over(app, request):
+    if request.body.get("confirm") != "NEU":
+        raise ApiError(400, "Zur Bestätigung NEU eintragen.")
+    try:
+        app.start_vault_over()
+    except vault.InvalidKey as e:
+        raise ApiError(409, str(e)) from e
+    return vault.status()
+
+
+def _show_master_key(app, request):
+    if request.body.get("confirm") is not True:
+        raise ApiError(400, "Den Hauptschlüssel gibt es nur nach ausdrücklicher Bestätigung.")
+    try:
+        shown = vault.master_key()
+    except vault.Locked as e:
+        raise ApiError(409, str(e)) from e
+    util.log.info("Hauptschlüssel des Tresors in der Oberfläche angezeigt.")
+    return shown
 
 
 def _refresh(app, request):
@@ -439,12 +509,18 @@ def _create_client(app, request):
         raise ApiError(400, "Für ein weiteres Home Assistant erst den Port festlegen (Client hinzufügen → Home Assistant).")
     if request.body.get("kind") == store.KIND_SYNC and not supervisor.lan_port(syncthing.CONTAINER_PORT):
         raise ApiError(400, "Für Syncthing-Geräte erst den Port festlegen (Client hinzufügen → Syncthing).")
+    if request.body.get("kind") == store.KIND_FRITZBOX and not supervisor.lan_port(fritzmail.CONTAINER_PORT):
+        raise ApiError(400, "Für Fritzboxen erst den Port festlegen (Client hinzufügen → Fritzbox).")
     client = app.store.upsert(request.body)
     token = None
     if store.is_ha(client):
         token = app.store.new_ha_token(client["name"])
         client = app.store.get(client["name"])
         util.log.info(f"Home-Assistant-Client '{client['name']}' angelegt.")
+    elif store.is_fritzbox(client):
+        token = app.store.new_mail_password(client["name"])
+        client = app.store.get(client["name"])
+        util.log.info(f"Fritzbox-Client '{client['name']}' angelegt.")
     elif store.is_sync(client):
         util.log.info(f"Syncthing-Client '{client['name']}' angelegt.")
     elif store.is_shelly(client):
@@ -461,6 +537,15 @@ def _new_client_token(app, request):
     token = app.store.new_ha_token(name)
     util.log.info(f"Neues Token für Home-Assistant-Client '{name}' erzeugt (das alte gilt nicht mehr).")
     return _client_view(app, app.store.get(name), token)
+
+
+def _new_mail_password(app, request):
+    name = request.params[0]
+    if not store.is_fritzbox(_existing_client(app, name)):
+        raise ApiError(400, "Nur Fritzbox-Clients haben ein Mail-Kennwort.")
+    password = app.store.new_mail_password(name)
+    util.log.info(f"Neues Mail-Kennwort für Fritzbox-Client '{name}' erzeugt (das alte gilt nicht mehr).")
+    return _client_view(app, app.store.get(name), password)
 
 
 def _existing_client(app, name):
@@ -532,6 +617,8 @@ def _delete_client(app, request):
         util.log.info(f"[{name}] Syncthing-Eingang gelöscht.")
     if store.is_shelly(client) and util.is_mounted() and shellybackup.remove_work_dir(name):
         util.log.info(f"[{name}] Letzter Stand der Shelly gelöscht.")
+    if store.is_fritzbox(client) and util.is_mounted() and fritzmail.remove_work_dir(name):
+        util.log.info(f"[{name}] Noch nicht archivierte Fritzbox-Sicherungen gelöscht.")
     return {"ok": True}
 
 
@@ -615,8 +702,12 @@ ROUTES = (
     ("GET", ("ha-agent",), _ha_agent),
     ("POST", ("identity",), _resolve_identity),
     ("POST", ("refresh",), _refresh),
+    ("POST", ("vault", "unlock"), _unlock_vault),
+    ("POST", ("vault", "start-over"), _start_vault_over),
+    ("POST", ("vault", "master-key"), _show_master_key),
     ("POST", ("ha-port",), _set_lan_port),
     ("POST", ("sync-port",), _set_sync_port),
+    ("POST", ("mail-port",), _set_mail_port),
     ("GET", ("sync", "qr"), _sync_qr),
     ("GET", ("disks",), _disks),
     ("GET", ("settings",), _settings),
@@ -626,6 +717,7 @@ ROUTES = (
     ("POST", ("clients", ANY), _update_client),
     ("DELETE", ("clients", ANY), _delete_client),
     ("POST", ("clients", ANY, "token"), _new_client_token),
+    ("POST", ("clients", ANY, "mail-password"), _new_mail_password),
     ("POST", ("clients", ANY, "key"), _replace_client_key),
     ("POST", ("clients", ANY, "backup-key"), _set_backup_key),
     ("DELETE", ("clients", ANY, "backup-key"), _remove_backup_keys),

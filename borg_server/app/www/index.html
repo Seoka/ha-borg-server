@@ -60,7 +60,9 @@
             <option value="zip">zip</option>
             <option value="7z">7z</option>
             <option value="ha">HA-Backup (.tar, zum Wiederherstellen)</option>
+            <option value="ha-newkey">HA-Backup mit neuem Schlüssel (.tar, zum Wiederherstellen)</option>
             <option value="shelly">Shelly-Backup (.zip, zum Wiederherstellen)</option>
+            <option value="fritzbox">Fritzbox-Sicherung mit neuem Kennwort (.export, zum Einspielen)</option>
           </select>
         </label>
         <label>Passwort (optional)
@@ -69,6 +71,11 @@
         </label>
       </div>
       <div class="muted" id="dl-status"></div>
+      <div class="note hidden" id="dl-secret">
+        <p id="dl-secret-text"></p>
+        <code id="dl-secret-value"></code>
+        <button class="small ghost" id="btn-dl-secret-copy" type="button">Kopieren</button>
+      </div>
       <div class="error hidden" id="dl-error"></div>
       <div class="actions">
         <button id="btn-dl-start">Herunterladen</button>
@@ -89,6 +96,7 @@
           <option value="sync">Handy/Gerät (Syncthing)</option>
           <option value="ha">Home Assistant</option>
           <option value="shelly">Shelly (Heimnetz)</option>
+          <option value="fritzbox">Fritzbox (Push-Service)</option>
         </select>
         <button class="small" id="btn-add-client">Hinzufügen</button>
       </div>
@@ -108,6 +116,7 @@
             <option value="sync">Handy/Gerät (Syncthing: Android, Windows, macOS, Linux)</option>
             <option value="ha">Home Assistant (weitere Instanz als Backup-Speicherort)</option>
             <option value="shelly">Shelly (Gen2 und neuer, im Heimnetz)</option>
+            <option value="fritzbox">Fritzbox (schickt ihre Sicherung per Push-Service-Mail)</option>
           </select>
           <small>Lässt sich später nicht ändern.</small>
         </label>
@@ -195,6 +204,24 @@
           </div>
         </div>
 
+        <div id="fritzbox-fields" class="hidden">
+          <label>Kennwort der Sicherungsdatei
+            <input name="export_password" type="password" autocomplete="new-password" spellcheck="false">
+            <small id="export-password-hint">Das Kennwort aus dem Push-Service (System → Push Service → „Einstellungen
+              sichern“). Leer lassen behält das gespeicherte, „-“ löscht es. Es liegt im Tresor.</small>
+          </label>
+          <label class="inline"><input type="checkbox" name="store_decrypted"> Entschlüsselt ablegen</label>
+          <details class="info"><summary>Was heißt das?</summary>
+            <p>Die Fritzbox verschlüsselt Kennwörter in ihrer Sicherungsdatei. Ist der Schalter an, entschlüsselt die App
+              sie beim Ankommen und legt sie lesbar ins Archiv. Vorher prüft sie, dass sich die Datei mit demselben
+              Kennwort wieder bitgleich herstellen lässt; klappt das nicht, bleibt die Datei verschlüsselt und die App
+              meldet es.</p>
+            <p>Beim Herunterladen gibt es dann „Fritzbox-Sicherung mit neuem Kennwort“: die App verschlüsselt die Datei
+              mit einem frisch erzeugten Kennwort, das sie einmal anzeigt. Damit lässt sie sich in der Fritzbox wieder
+              einspielen. Das Repo ist nicht verschlüsselt; wer an die Platte kommt, kann die Kennwörter dann lesen.</p>
+          </details>
+        </div>
+
         <div id="sync-device" class="hidden">
           <h3>Gerät</h3>
           <div id="sync-device-body"></div>
@@ -260,6 +287,8 @@ cat ~/.ssh/borg_ha.pub</pre>
       <p id="setup-hint-sync" class="hidden">So koppelst du das Gerät mit diesem Server.</p>
       <p id="setup-hint-ha" class="hidden">So verbindest du das andere Home Assistant.
         <b id="setup-token-note" class="hidden">Das Token ist nur jetzt sichtbar. Gespeichert wird nur sein Hash.</b></p>
+      <p id="setup-hint-fritzbox" class="hidden">So richtest du den Push-Service der Fritzbox ein.
+        <b id="setup-password-note" class="hidden">Das Kennwort ist nur jetzt sichtbar. Gespeichert wird nur sein Hash.</b></p>
       <div id="setup-sync" class="hidden">
         <div class="sync-pair">
           <img id="sync-qr" alt="QR-Code mit der Geräte-ID dieses Servers" width="180" height="180">
@@ -416,6 +445,25 @@ cat ~/.ssh/borg_ha.pub</pre>
       <div class="error hidden" id="settings-error"></div>
       <button type="submit">Speichern</button>
     </form>
+    <div class="card" id="vault-card">
+      <h2>Tresor</h2>
+      <p>Alle Geheimnisse der App (Host-Keys, Token, Backup-Schlüssel, MQTT-Passwörter, Syncthing-Schlüssel) liegen
+        verschlüsselt in <code>keys.kdbx</code>, einer KeePass-Datei. Der Hauptschlüssel steht nur in dieser App und
+        ist nicht in den Backups von Home Assistant. Nach einer Wiederherstellung aus einem HA-Backup oder an einem
+        neuen Host fragt die App nach ihm: Bitte aufschreiben oder die Schlüsseldatei sicher aufbewahren
+        (zum Beispiel im eigenen Passwort-Manager).</p>
+      <dl id="vault-info"></dl>
+      <button type="button" class="ghost" id="vault-show">Hauptschlüssel anzeigen …</button>
+      <div class="hidden" id="vault-key">
+        <p><b>Hauptschlüssel</b> (64 Zeichen, Leerzeichen sind egal):</p>
+        <p><code id="vault-key-text"></code></p>
+        <div class="row" style="justify-content:flex-start;gap:8px">
+          <a class="button ghost" id="vault-key-file" download="borg-server-master.keyx">Schlüsseldatei herunterladen</a>
+          <button type="button" class="ghost" id="vault-hide">Ausblenden</button>
+        </div>
+        <p><small>Mit dieser Schlüsseldatei öffnen auch KeePassXC und KeePassDX die keys.kdbx.</small></p>
+      </div>
+    </div>
     <div class="card">
       <h2>Server</h2>
       <dl id="server-info"></dl>

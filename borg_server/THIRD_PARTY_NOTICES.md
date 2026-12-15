@@ -14,7 +14,10 @@ Diese Lizenzen gelten für die jeweilige Software unverändert weiter.
 | BorgBackup 1.4 | `borg serve`, Wartung; der Wächter (`serve.py`, `readview.py`, `manifest.py`, `merge.py`, `repoinfo.py`, `usage.py`, `borgro.py`) nutzt borg-Module direkt | BSD-3-Clause | https://github.com/borgbackup/borg |
 | Eclipse Paho MQTT Python Client 2.2 | MQTT-Geräte in Home Assistant | EPL-2.0 oder EDL-1.0 (BSD-3-Clause); die App nutzt es unter EDL-1.0 | https://github.com/eclipse-paho/paho.mqtt.python |
 | securetar 2026.10 | verschlüsselte HA-Backups (SecureTar v2/v3) entschlüsseln und wieder verschlüsseln | Apache-2.0 | https://github.com/pvizeli/securetar |
+| pykeepass 4.2 | Tresor keys.kdbx im KeePass-Format (KDBX 4) lesen und schreiben | GPL-3.0 | https://github.com/libkeepass/pykeepass |
+| argon2-cffi, construct, lxml, pycryptodomex (Alpine-Pakete); pyotp, importlib-metadata, zipp, lazy-importer (pip) | Abhängigkeiten von pykeepass | argon2-cffi MIT, construct MIT, lxml BSD-3-Clause, pycryptodomex BSD-2-Clause und Public Domain, pyotp MIT, importlib-metadata Apache-2.0, zipp MIT, lazy-importer Apache-2.0 | https://github.com/hynek/argon2-cffi, https://github.com/construct/construct, https://github.com/lxml/lxml, https://github.com/Legrandin/pycryptodome, https://github.com/pyauth/pyotp, https://github.com/python/importlib_metadata, https://github.com/jaraco/zipp, https://pypi.org/project/lazy-importer/ |
 | cryptography, PyNaCl (libsodium) | Verschlüsselung für securetar (Alpine-Pakete) | Apache-2.0 oder BSD-3-Clause; PyNaCl Apache-2.0, libsodium ISC | https://github.com/pyca/cryptography, https://github.com/pyca/pynacl |
+| fritzdecode (nur das beschriebene Verfahren und zwei Testwerte, kein Code) | Aufbau und Verschlüsselung der Fritzbox-Sicherungsdateien (`fritzexport.py`, `tests/unit/test_fritzexport.py`) | AGPL-3.0-or-later | https://gitlab.com/xiretza/fritzdecode |
 | Python 3.14 | Laufzeit | PSF-2.0 | https://www.python.org |
 | msgpack (über borg) | Datenformat von borg | Apache-2.0 | https://github.com/msgpack/msgpack-python |
 | OpenSSH | SSH-Zugang der Clients | SSH-OpenSSH (BSD-artig) | https://www.openssh.com |

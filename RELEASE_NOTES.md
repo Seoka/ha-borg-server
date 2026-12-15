@@ -1,5 +1,27 @@
 # Release Notes
 
+## 0.5.13 – Fritzbox-Sicherungen, Tresor für Geheimnisse, neue Schlüssel beim Herunterladen
+
+### Neu
+
+- **Fritzboxen sichern.** Neue Client-Art „Fritzbox (Push-Service)“. Die
+  App hat einen kleinen Mail-Empfang im LAN (Port frei wählbar, z. B. 2525);
+  der Push-Service „Einstellungen sichern“ der Fritzbox schickt die
+  Sicherungsdatei vor jedem FRITZ!OS-Update dorthin, die App legt sie als
+  Archiv ab. Nur aus privaten Netzen, nur von erlaubten Adressen, nur mit
+  Kennwort.
+- **Tresor für alle Geheimnisse.** Host-Keys, Token, HA-Backup-Schlüssel,
+  MQTT-Passwörter, der Syncthing-Schlüssel und die Shelly-Einmalschlüssel
+  liegen verschlüsselt in `keys.kdbx` (KeePass-Format KDBX 4, AES-256,
+  Argon2id). Der Hauptschlüssel ist nicht in den Home-Assistant-Backups; die
+  Oberfläche zeigt ihn nach Rückfrage an (Einstellungen → Tresor).
+  **Nach dem Update den Hauptschlüssel in den Passwortmanager übernehmen.**
+- **Fritzbox-Sicherungen optional entschlüsselt ablegen** und mit neuem
+  Kennwort herunterladen. Abgelegt wird nur, wenn das Wiederverschlüsseln
+  bitgleich die angekommene Datei ergibt.
+- **HA-Backup mit neuem Schlüssel herunterladen** (für verschlüsselt
+  angekommene Backups).
+
 ## 0.5.12 – Syncthing-Einrichtung zeigt die Geräte-ID von selbst
 
 ### Behoben
