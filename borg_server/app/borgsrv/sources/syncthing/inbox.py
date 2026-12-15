@@ -17,16 +17,16 @@ Welche Ordnerstände schon gesichert sind, steht auf der Platte (``.borgsrv/inbo
 """
 
 import os
-import subprocess
 import threading
 
-from . import repo, store, syncthing, util
+from ... import repo, store, util
+from . import syncthing
 
 QUIET_SECONDS = int(os.environ.get("INBOX_QUIET_SECONDS", "300"))
 MIN_INTERVAL_SECONDS = int(os.environ.get("INBOX_MIN_INTERVAL_SECONDS", "3600"))
 HEARTBEAT_SECONDS = 24 * 3600
 TICK_SECONDS = int(os.environ.get("INBOX_TICK_SECONDS", "30"))
-COMPRESSION = "auto,zstd,3"
+KIND = "sync"
 EXCLUDES = ("*/.stfolder", "*/.stversions", "*/.syncthing.*.tmp", "*/~syncthing~*.tmp")
 SYNCED_STATES = ("idle",)
 
@@ -80,34 +80,21 @@ def reason_to_archive(memory, view, now):
     return None
 
 
-def create_archive(client_name, folders, template, clients, now):
-    """Eingang eines Clients als Archiv ins Repo schreiben (Aufrufer hält ``repo.write_lock``); liefert den Namen."""
+def create_archive(core, client_name, folders, now):
+    """Eingang eines Clients als Archiv ins Repo schreiben (Aufrufer hält ``core.repo_turn``); liefert den Namen."""
     base = syncthing.inbox(client_name)
     dirs = sorted(os.path.basename(f["path"]) for f in folders if os.path.isdir(f["path"]))
     if not dirs:
         raise RuntimeError("Eingang ist leer.")
-    name = repo.new_archive_name(template, client_name, clients, now)
-    excludes = [arg for pattern in EXCLUDES for arg in ("--exclude", pattern)]
     comment = "Syncthing: " + ", ".join(f["label"] for f in folders)
-    cmd = ["su-exec", util.BORG_USER, "borg", "create", "--lock-wait", repo.LOCK_WAIT, "--compression", COMPRESSION,
-           "--comment", comment, *excludes, f"{repo.REPO}::{name}", *dirs]
-    r = subprocess.run(cmd, cwd=base, capture_output=True, text=True, env={**os.environ, **util.borg_env()},
-                       timeout=24 * 3600)
-    if r.returncode not in (0, 1):
-        raise RuntimeError(f"borg create: {repo.short_error(r)}")
-    return name
+    return core.create_archive(client_name, base, dirs, comment, now, excludes=EXCLUDES, timeout=24 * 3600)
 
 
 class Inbox:
     """Hintergrund-Thread: Syncthing steuern, Zustand für die Oberfläche sammeln, Eingänge sichern."""
 
-    def __init__(self, st, template_fn, client_names_fn, on_change, repo_turn, disk_lock):
-        self.store = st
-        self.template = template_fn
-        self.client_names = client_names_fn
-        self.on_change = on_change
-        self.repo_turn = repo_turn
-        self.disk_lock = disk_lock
+    def __init__(self, core):
+        self.core = core
         self.syncthing = syncthing.Syncthing()
         self.views = {}
         self.pending = []
@@ -118,7 +105,7 @@ class Inbox:
 
     def clients(self):
         """Alle Syncthing-Clients."""
-        return [c for c in self.store.clients() if store.is_sync(c)]
+        return self.core.clients(KIND)
 
     def start(self, stopping):
         """Hintergrund-Thread starten; endet mit ``stopping``."""
@@ -126,13 +113,13 @@ class Inbox:
 
     def _loop(self, stopping):
         while not stopping.is_set():
-            if self.disk_lock.acquire(blocking=False):
+            if self.core.disk_lock.acquire(blocking=False):
                 try:
                     self.tick()
                 except Exception as e:
                     self._fail(e)
                 finally:
-                    self.disk_lock.release()
+                    self.core.disk_lock.release()
             self.wake.wait(TICK_SECONDS)
             self.wake.clear()
         self.syncthing.stop()
@@ -142,12 +129,12 @@ class Inbox:
         if message != self.error:
             util.log.warning(f"Syncthing-Eingang: {message}")
             self.error = message
-            self.on_change()
+            self.core.changed()
 
     def tick(self):
         """Ein Durchlauf: Syncthing starten oder stoppen, abgleichen, Zustand lesen, fällige Eingänge sichern."""
         clients = self.clients()
-        if not clients or not util.is_mounted() or not repo.exists():
+        if not clients or not self.core.ready():
             self.syncthing.stop()
             self.views, self.pending, self.error = {}, [], None
             return
@@ -182,21 +169,21 @@ class Inbox:
         name = client["name"]
         folders = view["folders"]
         self.archiving = {"client": name, "since": util.iso(util.now())}
-        self.on_change()
+        self.core.changed()
         try:
-            with self.repo_turn():
+            with self.core.repo_turn():
                 when = util.now()
-                archive = create_archive(name, folders, self.template(), self.client_names(), when)
+                archive = create_archive(self.core, name, folders, when)
         finally:
             self.archiving = None
-        repo.invalidate()
+        self.core.archives_changed()
         memories = util.read_json(state_file(), {})
         memory = _memory_of(memories, name)
         memory["archived"] = {f["id"]: f["sequence"] for f in folders}
         memory["last_archive"] = util.iso(when)
         util.write_json(state_file(), memories)
         util.log.info(f"[{name}] Syncthing-Eingang gesichert ({reason}): {archive}")
-        self.on_change()
+        self.core.changed()
 
     def stop(self):
         """Syncthing beenden (zum Aushängen oder Formatieren der Platte)."""

@@ -13,15 +13,18 @@ from contextlib import contextmanager
 import pytest
 from borgsrv import (
     archivestatus,
+    core,
     downloads,
     naming,
     repo,
-    shelly,
-    shellybackup,
+    sources,
     store,
     supervisor,
     util,
 )
+from borgsrv.sources import shelly as shelly_source
+from borgsrv.sources import ssh
+from borgsrv.sources.shelly import options, shelly, shellybackup
 from conftest import as_borg
 from fakeshelly import FakeShelly, seven_zip
 
@@ -68,8 +71,8 @@ def worker(borg_repo, clock, monkeypatch):
         with repo.write_lock:
             yield
 
-    w = shellybackup.Shellys(st, lambda: naming.DEFAULT_TEMPLATE, st.client_names, lambda: changes.append(1),
-                             repo_turn, threading.Lock())
+    w = shellybackup.Shellys(core.Core(st, lambda: naming.DEFAULT_TEMPLATE, st.client_names,
+                                       lambda: changes.append(1), repo_turn, threading.Lock()))
     w.changes = changes
     return w
 
@@ -86,7 +89,7 @@ def events(monkeypatch, device):
 
 
 def _add(worker, device, name="kueche", **extra):
-    return worker.store.upsert({"name": name, "kind": "shelly", "address": device.address, **extra})
+    return worker.core.store.upsert({"name": name, "kind": "shelly", "address": device.address, **extra})
 
 
 def _archives(name):
@@ -148,19 +151,19 @@ def test_store_validates_shelly_clients():
     st = store.Store()
     c = st.upsert({"name": "kueche", "kind": "shelly", "address": "192.168.178.70"})
     assert c["name"] == "shelly-kueche" and c["reboot_allowed"] is True and c["kind"] == "shelly"
-    assert store.is_shelly(c) and not store.is_ssh(c)
+    assert c["kind"] == "shelly" and not ssh.is_ssh(c)
     assert store.public_view(c)["reboot_allowed"] is True
     assert (c["full_backup_from"], c["full_backup_to"], c["reboot_only_when_off"], c["reboot_max_watts"]) == \
         ("03:30", "06:30", True, 5)
     custom = st.upsert({**c, "full_backup_from": "22:00", "full_backup_to": "00:30", "reboot_only_when_off": False,
                         "reboot_max_watts": ""}, original_name="shelly-kueche")
-    assert store.shelly_window(custom) == ("22:00", "00:30") and custom["reboot_max_watts"] is None
-    assert store.shelly_options({"kind": "shelly"})["reboot_max_watts"] == 5, "alte Clients: Standardwerte"
-    assert (c["address"], c["port"]) == ("192.168.178.70", 80) and store.shelly_endpoint(c) == "192.168.178.70"
+    assert options.window(custom) == ("22:00", "00:30") and custom["reboot_max_watts"] is None
+    assert options.options({"kind": "shelly"})["reboot_max_watts"] == 5, "alte Clients: Standardwerte"
+    assert (c["address"], c["port"]) == ("192.168.178.70", 80) and options.endpoint(c) == "192.168.178.70"
     other_port = st.upsert({**c, "port": "8080"}, original_name="shelly-kueche")
-    assert other_port["port"] == 8080 and store.shelly_endpoint(other_port) == "192.168.178.70:8080"
+    assert other_port["port"] == 8080 and options.endpoint(other_port) == "192.168.178.70:8080"
     old_style = {"kind": "shelly", "address": "10.0.0.5:18081"}
-    assert store.shelly_host_port(old_style) == ("10.0.0.5", 18081), "alte Clients: Port in der Adresse"
+    assert options.host_port(old_style) == ("10.0.0.5", 18081), "alte Clients: Port in der Adresse"
     assert store.public_view({**old_style, "name": "shelly-alt"})["endpoint"] == "10.0.0.5:18081"
     split = st.upsert({"name": "flur", "kind": "shelly", "address": "10.0.0.6:81"})
     assert (split["address"], split["port"]) == ("10.0.0.6", 81), "Port aus der Adresse wird abgetrennt"
@@ -180,11 +183,11 @@ def test_store_validates_shelly_clients():
             st.upsert({"name": "x", "kind": "shelly", "address": wrong})
     with pytest.raises(store.ValidationError, match="gehört schon zu „shelly-kueche“"):
         st.upsert({"name": "doppelt", "kind": "shelly", "address": "192.168.178.70"})
-    assert st.shelly_addresses() == {"192.168.178.70": "shelly-kueche", "192.168.178.71": "shelly-bad"}
+    assert _source(st, "shelly").addresses() == {"192.168.178.70": "shelly-kueche", "192.168.178.71": "shelly-bad"}
     edited = st.upsert({**c, "title": "Küche"}, original_name="shelly-kueche")
     assert edited["name"] == "shelly-kueche" and edited["title"] == "Küche"
-    store.write_authorized_keys(st.clients(), True)
-    assert open(store.AUTH_FILE).read() == ""
+    ssh.write_authorized_keys(st.clients(), True)
+    assert open(ssh.AUTH_FILE).read() == ""
 
 
 def test_settings_for_shellys():
@@ -312,7 +315,7 @@ def test_unreachable_shelly_is_skipped_and_shown_as_error(worker, device, clock)
         errors = worker.errors()
         assert list(errors) == ["shelly-bad"] and errors["shelly-bad"].startswith("Der Shelly antwortet nicht.")
         assert "Errno" not in errors["shelly-bad"]
-        status = archivestatus.ArchiveStatus(worker.store, device_errors=worker.errors).refresh()
+        status = archivestatus.ArchiveStatus(worker.core.store, device_errors=worker.errors).refresh()
         assert status["shelly-bad"]["state"] == "fehler" and status["shelly-kueche"]["state"] == "ok"
 
         other.start()
@@ -510,12 +513,12 @@ def test_download_as_shelly_backup(worker, device, tmp_path):
         assert sorted(z.namelist()) == sorted(device.backup_files())
         assert json.loads(z.read("manifest.json"))["encrypt"] is False, "wieder ohne Schlüssel einspielbar"
         assert z.read("conf9.json").decode() == device.backup_files()["conf9.json"]
-    with pytest.raises(downloads.DownloadError, match="kein volles Backup"):
-        downloads._pack_shelly_backup(str(tmp_path / "leer"), str(out))
+    with pytest.raises(store.ValidationError, match="kein volles Backup"):
+        shelly_source._build_shelly_download(None, str(tmp_path / "leer"), str(out), lambda: None)
     old = tmp_path / "alt"
     old.mkdir()
     (old / "backup.zip").write_bytes(b"PK alt")
-    downloads._pack_shelly_backup(str(old), str(out))
+    shelly_source._build_shelly_download(None, str(old), str(out), lambda: None)
     assert out.read_bytes() == b"PK alt", "Archive vor 0.5.11 enthalten die ZIP selbst"
     found = [{"name": archive, "checkpoint": False, "client": "shelly-kueche"},
              {"name": "pc-1", "checkpoint": False, "client": "pc"}]
@@ -599,3 +602,7 @@ def test_no_restart_event_by_day(worker, device, clock, events):
     _add(worker, device)
     worker.tick()
     assert events == []
+
+
+def _source(st, kind):
+    return sources.Sources(core.Core(st)).get(kind)

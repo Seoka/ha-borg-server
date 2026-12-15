@@ -11,7 +11,9 @@ import urllib.request
 from contextlib import contextmanager
 
 import pytest
-from borgsrv import inbox, naming, repo, store, syncthing, util, vault
+from borgsrv import core, naming, repo, sources, store, util, vault
+from borgsrv.sources import ssh
+from borgsrv.sources.syncthing import inbox, syncthing
 
 PHONE_GUI = "127.0.0.1:8385"
 PHONE_KEY = "phone-test-key"
@@ -99,26 +101,26 @@ def test_store_validates_sync_clients():
     c = st.upsert({"name": "handy", "kind": "sync", "public_key": "ignored", "allowed_mode": "range",
                    "allowed_from": "192.168.1.0/24"})
     assert c["kind"] == "sync" and c["device_id"] == "" and "public_key" not in c
-    assert store.is_sync(c) and not store.is_ssh(c) and not store.is_ha(c)
-    assert st.sync_clients() == [c] and st.ssh_clients() == []
+    assert c["kind"] == "sync" and not ssh.is_ssh(c)
+    assert _source(st, "sync").core.clients("sync") == [c] and not [x for x in st.clients() if ssh.is_ssh(x)]
     with pytest.raises(store.ValidationError):
         st.upsert({"name": "h2", "kind": "sync", "allowed_mode": "range", "allowed_from": "192.168.*"})
     with pytest.raises(store.ValidationError):
         st.upsert({"name": "h3", "kind": "sync", "allowed_mode": "detected"})
     with pytest.raises(store.ValidationError):
         st.upsert({"name": "h4", "kind": "sync", "device_id": "kaputt"})
-    assert st.pair_device("handy", OTHER_ID)["device_id"] == OTHER_ID
+    assert _source(st, "sync").pair_device("handy", OTHER_ID)["device_id"] == OTHER_ID
     st.upsert({"name": "tablet", "kind": "sync"})
     with pytest.raises(store.ValidationError, match="handy"):
-        st.pair_device("tablet", OTHER_ID)
+        _source(st, "sync").pair_device("tablet", OTHER_ID)
     with pytest.raises(store.ValidationError):
-        st.pair_device("homeassistant", OTHER_ID)
+        _source(st, "sync").pair_device("homeassistant", OTHER_ID)
     with pytest.raises(store.ValidationError, match="Geräte-ID"):
-        st.replace_key("handy", "ssh-ed25519 AAAA")
+        ssh.replace_key(st, "handy", "ssh-ed25519 AAAA")
     assert store.public_view(st.get("handy"))["device_id"] == OTHER_ID
-    assert st.pair_device("handy", "")["device_id"] == ""
-    store.write_authorized_keys(st.clients(), True)
-    assert open(store.AUTH_FILE).read() == ""
+    assert _source(st, "sync").pair_device("handy", "")["device_id"] == ""
+    ssh.write_authorized_keys(st.clients(), True)
+    assert open(ssh.AUTH_FILE).read() == ""
 
 
 def _api(address, key, method, path, body=None):
@@ -190,7 +192,8 @@ def worker(borg_repo, monkeypatch):
             yield
 
     template = naming.DEFAULT_TEMPLATE
-    w = inbox.Inbox(st, lambda: template, st.client_names, lambda: changes.append(1), repo_turn, threading.Lock())
+    w = inbox.Inbox(core.Core(st, lambda: template, st.client_names, lambda: changes.append(1), repo_turn,
+                                threading.Lock()))
     yield w
     w.stop()
 
@@ -199,7 +202,7 @@ def test_phone_pairs_shares_a_folder_and_the_inbox_becomes_an_archive(worker, tm
     os.chmod(util.DATA_DIR, 0o700)
     worker.tick()
     assert not worker.syncthing.running, "ohne Syncthing-Client läuft kein Syncthing"
-    worker.store.upsert({"name": "handy", "kind": "sync"})
+    worker.core.store.upsert({"name": "handy", "kind": "sync"})
     worker.tick()
     assert worker.syncthing.running and worker.syncthing.device_id()
     assert os.stat(util.DATA_DIR).st_mode & 0o777 == 0o710, "borg kommt nur hindurch, liest /data nicht"
@@ -220,7 +223,7 @@ def test_phone_pairs_shares_a_folder_and_the_inbox_becomes_an_archive(worker, tm
         assert worker.pending[0]["device_id"] == phone_id
         assert worker.view()["clients"]["handy"]["paired"] is False
 
-        worker.store.pair_device("handy", phone_id)
+        _source(worker.core.store, "sync").pair_device("handy", phone_id)
         _wait(lambda: worker.tick() or _archives("handy"), "Ordner angenommen, abgeglichen und gesichert")
         folder_dir = os.path.join(syncthing.inbox("handy"), "Kamera")
         assert sorted(os.listdir(folder_dir)) == [".stfolder", "IMG_0001.jpg", "IMG_0002.jpg"]
@@ -240,7 +243,7 @@ def test_phone_pairs_shares_a_folder_and_the_inbox_becomes_an_archive(worker, tm
         assert _archive_files(_archives("handy")[-1]) == ["Kamera/IMG_0001.jpg", "Kamera/IMG_0003.jpg"]
         assert "Kamera/IMG_0002.jpg" in _archive_files(first[0]), "älteres Archiv behält Gelöschtes"
 
-        worker.store.delete("handy")
+        worker.core.store.delete("handy")
         worker.tick()
         assert not worker.syncthing.running
     assert syncthing.remove_inbox("handy") and not os.path.exists(syncthing.inbox("handy"))
@@ -248,7 +251,7 @@ def test_phone_pairs_shares_a_folder_and_the_inbox_becomes_an_archive(worker, tm
 
 
 def test_reconcile_drops_devices_and_folders_of_removed_clients(worker):
-    worker.store.upsert({"name": "handy", "kind": "sync", "device_id": OTHER_ID})
+    worker.core.store.upsert({"name": "handy", "kind": "sync", "device_id": OTHER_ID})
     worker.tick()
     st = worker.syncthing
     assert [d["deviceID"] for d in st.api("GET", "rest/config/devices") if d["deviceID"] != st.device_id()] == [OTHER_ID]
@@ -256,12 +259,12 @@ def test_reconcile_drops_devices_and_folders_of_removed_clients(worker):
                                                 "devices": [{"deviceID": SERVER_ID}]})
     st.reconcile(worker.clients(), store.display_name)
     assert [f["id"] for f in st.api("GET", "rest/config/folders")] == []
-    worker.store.upsert({"name": "handy", "title": "Mein Handy", "allowed_mode": "static",
+    worker.core.store.upsert({"name": "handy", "title": "Mein Handy", "allowed_mode": "static",
                          "allowed_from": "192.168.1.7"}, original_name="handy")
     worker.tick()
     device = st.api("GET", f"rest/config/devices/{OTHER_ID}")
     assert device["name"] == "Mein Handy" and device["allowedNetworks"] == ["192.168.1.7/32"]
-    worker.store.pair_device("handy", "")
+    _source(worker.core.store, "sync").pair_device("handy", "")
     worker.tick()
     assert [d["deviceID"] for d in st.api("GET", "rest/config/devices")] == [st.device_id()]
     assert worker.view()["clients"]["handy"] == {"paired": False, "connected": False, "address": "",
@@ -269,17 +272,17 @@ def test_reconcile_drops_devices_and_folders_of_removed_clients(worker):
 
 
 def test_folder_id_of_another_client_is_not_taken(worker, caplog):
-    worker.store.upsert({"name": "a", "kind": "sync", "device_id": OTHER_ID})
-    worker.store.upsert({"name": "b", "kind": "sync", "device_id": SERVER_ID})
+    worker.core.store.upsert({"name": "a", "kind": "sync", "device_id": OTHER_ID})
+    worker.core.store.upsert({"name": "b", "kind": "sync", "device_id": SERVER_ID})
     st = worker.syncthing
     st._my_id = "SELF"
-    st._warn_taken("cam", worker.store.get("b"), {"id": "cam", "devices": [{"deviceID": OTHER_ID}]},
-                   {OTHER_ID: worker.store.get("a"), SERVER_ID: worker.store.get("b")})
+    st._warn_taken("cam", worker.core.store.get("b"), {"id": "cam", "devices": [{"deviceID": OTHER_ID}]},
+                   {OTHER_ID: worker.core.store.get("a"), SERVER_ID: worker.core.store.get("b")})
     assert "gehört schon zu „a“" in caplog.text
 
 
 def test_tick_without_disk_stops_syncthing(worker, monkeypatch):
-    worker.store.upsert({"name": "handy", "kind": "sync"})
+    worker.core.store.upsert({"name": "handy", "kind": "sync"})
     worker.tick()
     assert worker.syncthing.running
     monkeypatch.setattr(util, "is_mounted", lambda: False)
@@ -309,3 +312,7 @@ def _archive_files(name):
     r = util.borg(["list", "--format", "{path}{NL}", f"{repo.REPO}::{name}"])
     assert r.returncode == 0, r.stderr
     return sorted(p for p in r.stdout.splitlines() if p.endswith(".jpg"))
+
+
+def _source(st, kind):
+    return sources.Sources(core.Core(st)).get(kind)

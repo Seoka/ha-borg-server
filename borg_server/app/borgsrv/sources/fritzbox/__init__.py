@@ -1,0 +1,146 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Herkunftsart Fritzbox: die Box schickt ihre Sicherung per Push-Service-Mail an den Briefkasten der App.
+
+Module: ``fritzmail`` (SMTP-Empfänger und Archivieren), ``fritzexport`` (Sicherungsdatei ent- und
+verschlüsseln), ``passwords`` (Mail-Kennwort und Kennwort der Sicherungsdatei).
+"""
+
+import os
+
+from ... import store, util
+from ..base import Download, Route, Source
+from . import fritzexport, fritzmail, passwords
+
+
+def _check_fritzbox_download(archive):
+    if not str(archive.get("client") or "").startswith(FritzboxSource.name_prefix):
+        raise store.ValidationError("Mit neuem Kennwort lassen sich nur Sicherungen von Fritzboxen herunterladen.")
+
+
+def _build_fritzbox_download(archive, tmp, out, extract):
+    extract()
+    names = sorted(f[:-len(fritzexport.TEMPLATE_SUFFIX)] for f in os.listdir(tmp)
+                   if f.endswith(fritzexport.TEMPLATE_SUFFIX))
+    if not names:
+        raise store.ValidationError("Diese Sicherung liegt verschlüsselt im Archiv (kein Kennwort hinterlegt oder "
+                                    "Entschlüsseln aus); sie lässt sich so, wie sie ist, als zip oder tar.gz laden.")
+    template, values = fritzexport.load_decrypted(tmp, names[0])
+    password = fritzexport.new_password()
+    with open(out, "wb") as f:
+        f.write(fritzexport.with_new_password(template, values, password))
+    return password
+
+
+class FritzboxSource(Source):
+    """FRITZ!Boxen, die ihre Einstellungen per Mail schicken."""
+
+    kind = "fritzbox"
+    label = "Fritzbox"
+    name_prefix = "fritzbox-"
+    container_port = fritzmail.CONTAINER_PORT
+    port_route = "mail-port"
+    port_state_key = "mail_port"
+    port_purpose = "Fritzbox-Sicherungen per Mail"
+    port_missing = "Für Fritzboxen erst den Port festlegen (Client hinzufügen → Fritzbox)."
+    hidden_fields = ("mail_password_hash",)
+    status_key = "fritzbox"
+    downloads = {
+        "fritzbox": Download("-neues-kennwort", "export", 2, _check_fritzbox_download, _build_fritzbox_download),
+    }
+
+    def __init__(self, core):
+        super().__init__(core)
+        self.mailbox = fritzmail.Mailbox(core)
+
+    @classmethod
+    def validate(cls, client, existing):
+        """Mail-Kennwort behalten, Schalter „entschlüsselt ablegen“; das Kennwort der Datei geht in den Tresor."""
+        if existing and existing.get("mail_password_hash"):
+            client["mail_password_hash"] = existing["mail_password_hash"]
+        client["store_decrypted"] = bool(client.get("store_decrypted"))
+        client.pop("export_password", None)
+        return client
+
+    @classmethod
+    def public_fields(cls, client):
+        """Ob Mail-Kennwort und Kennwort der Sicherungsdatei gesetzt sind."""
+        return {"has_password": bool(client.get("mail_password_hash")),
+                "export_password_set": bool(passwords.export_password(client["name"]))}
+
+    @classmethod
+    def on_saving(cls, client, data):
+        """Kennwort der Sicherungsdatei (falls eingegeben) im Tresor merken."""
+        passwords.remember_export_password(client["name"], data.get("export_password"))
+
+    @classmethod
+    def on_removing(cls, client):
+        """Kennwort der Sicherungsdatei aus dem Tresor löschen."""
+        passwords.remember_export_password(client["name"], passwords.FORGET)
+
+    def new_mail_password(self, name):
+        """Neues Kennwort für einen Fritzbox-Client (das alte gilt danach nicht mehr); liefert es im Klartext."""
+        password = passwords.new_mail_password()
+        changed = self.core.store.modify(name, lambda c: {**c, "mail_password_hash": store.hash_token(password)},
+                                         self.kind)
+        if changed is None:
+            raise store.ValidationError(f"„{name}“ ist kein Fritzbox-Client.")
+        return password
+
+    def on_created(self, client):
+        """Neue Fritzbox bekommt gleich ihr Mail-Kennwort."""
+        return self.new_mail_password(client["name"])
+
+    def setup_info(self, client, secret=None):
+        """Einrichtung des Push-Service: Absender-Daten und (nur direkt nach dem Erzeugen) das Kennwort."""
+        port = self.core.lan_port(fritzmail.CONTAINER_PORT)
+        server = f"{self.core.lan_host()}:{port}" if port else "<erst den Port festlegen>"
+        address = f"{client['name']}@borg-server.lan"
+        lines = [
+            "In der Fritzbox, die gesichert werden soll:",
+            "1. System → Push Service → Absender:",
+            f"   E-Mail-Adresse:  {address}",
+            f"   Benutzername:    {client['name']}",
+            f"   Kennwort:        {secret or '<nur direkt nach dem Erzeugen sichtbar; sonst „Neues Kennwort“>'}",
+            f"   SMTP-Server:     {server}",
+            "   „Dieser Server unterstützt eine sichere Verbindung (SSL)“: aus",
+            "   Übernehmen: Die Box schickt eine Testmail, sie erscheint hier in der Übersicht beim Client.",
+            "2. System → Push Service → „Einstellungen sichern“ einschalten:",
+            f"   Empfänger:       {address}",
+            "   Kennwort für die Sicherungsdatei vergeben und im Passwortmanager ablegen",
+            "   (ohne dieses Kennwort lässt sich die Sicherung nicht wieder einspielen).",
+            "Ab dann schickt die Box ihre Einstellungen vor jedem FRITZ!OS-Update und vor dem Zurücksetzen hierher.",
+        ]
+        return {"script": "\n".join(lines), "password": secret, "server": server, "address": address}
+
+    def on_deleted(self, client):
+        """Noch nicht archivierte Lieferungen löschen (die Archive bleiben)."""
+        if util.is_mounted() and fritzmail.remove_work_dir(client["name"]):
+            return f"[{client['name']}] Noch nicht archivierte Fritzbox-Sicherungen gelöscht."
+        return None
+
+    def start(self, stopping):
+        """Briefkasten öffnen und Lieferungen im Hintergrund archivieren."""
+        self.mailbox.start(stopping)
+
+    def wake(self):
+        """Sofort einen Durchlauf machen."""
+        self.mailbox.wake.set()
+
+    def errors(self):
+        """Fehler je Fritzbox-Client."""
+        return self.mailbox.errors()
+
+    def view(self):
+        """Je Client letzte Mail, letztes Archiv, wartende Lieferungen, Fehler."""
+        return self.mailbox.view()
+
+    def routes(self):
+        """Neues Mail-Kennwort."""
+        return (Route("POST", ("clients", "*", "mail-password"), self._new_mail_password),)
+
+    def _new_mail_password(self, request):
+        name = request.params[0]
+        self.core.existing_client(name, self.kind, "Nur Fritzbox-Clients haben ein Mail-Kennwort.")
+        password = self.new_mail_password(name)
+        util.log.info(f"Neues Mail-Kennwort für Fritzbox-Client '{name}' erzeugt (das alte gilt nicht mehr).")
+        return self.core.client_view(self.core.client(name), password)

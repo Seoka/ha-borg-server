@@ -33,7 +33,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import util, vault
+from ... import util, vault
 
 CONFIG_DIR = os.path.join(util.DATA_DIR, "syncthing")
 KEY_SECRET = "syncthing/key.pem"

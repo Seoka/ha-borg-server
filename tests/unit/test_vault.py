@@ -8,7 +8,8 @@ import threading
 
 import pykeepass
 import pytest
-from borgsrv import mqttbrokers, shellybackup, store, util, vault
+from borgsrv import mqttbrokers, store, util, vault
+from borgsrv.sources.shelly import shellybackup
 from conftest import reset_vault
 
 

@@ -10,9 +10,9 @@ from . import maintenance, naming, repo, store, transfer, usage, util
 class ArchiveStatus:
     """Archivliste des Repos und Zustand je Client; liest die Liste nur nach einem neuen Commit neu."""
 
-    def __init__(self, st: store.Store, ha_status=None, device_errors=None):
+    def __init__(self, st: store.Store, client_status=None, device_errors=None):
         self.store = st
-        self.ha_status = ha_status or (lambda: {})
+        self.client_status = client_status or (lambda client, entry: False)
         self.device_errors = device_errors or (lambda: {})
         self.error = None
         self.size = None
@@ -49,7 +49,6 @@ class ArchiveStatus:
         space = self._space_per_client()
         active = repo.sessions()
         buffered = self._buffer_status()
-        ha = self.ha_status() or {}
         device_errors = self.device_errors() or {}
         out = {}
         for client in self.store.clients():
@@ -57,9 +56,7 @@ class ArchiveStatus:
             entry = self._archive_status(name)
             entry.update(maintenance=last_maintenance.get(name), active=active.get(name),
                          transferring=buffered.get("transferring") == name, space=space.get(name))
-            if store.is_ha(client):
-                _apply_ha(entry, name, ha)
-            else:
+            if not self.client_status(client, entry):
                 self._apply_buffered(entry, buffered["clients"].get(name) or {})
             if device_errors.get(name):
                 entry.update(state="fehler", error=device_errors[name])
@@ -107,26 +104,6 @@ class ArchiveStatus:
         if buffered_at and (not last_in_repo or buffered_at > last_in_repo):
             entry.update(last_backup=util.iso(buffered_at), last_archive=name, last_buffered=True,
                          state="ok" if not self.error else entry["state"])
-
-
-def _apply_ha(entry, name, ha):
-    own = (ha.get("per_client") or {}).get(name) or {}
-    receiving = next((r for r in ha.get("receiving") or [] if r.get("client") == name), None)
-    importing = ha.get("importing") or {}
-    entry["buffered"] = None
-    entry["ha"] = {"pending": own.get("pending", 0), "backups": own.get("backups", 0),
-                   "importing": importing.get("client", store.LOCAL_HA) == name if importing else False}
-    entry["transferring"] = bool(entry["ha"]["importing"] and not importing.get("waiting"))
-    if receiving:
-        entry["active"] = {"state": "sichert", "since": receiving.get("since"), "bytes": receiving.get("bytes"),
-                           "size": receiving.get("size"), "mode": "puffer"}
-    if own.get("pending"):
-        entry["buffered"] = {"archives": own["pending"], "checkpoints": 0, "bytes": 0, "names": []}
-    pending_date = util.parse_time(own.get("last_backup")) if own.get("pending") else None
-    last_in_repo = util.parse_time(entry["last_backup"]) if entry["last_backup"] else None
-    if pending_date and (not last_in_repo or pending_date > last_in_repo):
-        entry.update(last_backup=util.iso(pending_date), last_buffered=True,
-                     state="ok" if entry["state"] == "leer" else entry["state"])
 
 
 def overdue(c, e):

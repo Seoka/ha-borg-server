@@ -16,7 +16,8 @@ import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import haagent, repo, supervisor, util, vault
+from ... import repo, supervisor, util, vault
+from . import haagent
 
 PORT = int(os.environ.get("HA_AGENT_PORT", "8775"))
 TOKEN_SECRET = "ha_agent_token"

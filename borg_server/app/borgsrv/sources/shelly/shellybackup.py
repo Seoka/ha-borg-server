@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Shellys ins gemeinsame Repo sichern, eine nach der anderen, nie mehrere gleichzeitig.
 
-* Stufe 1, jeden Tag ab dem Beginn des Zeitfensters des Shellys (``store.shelly_window``), ohne Neustart:
+* Stufe 1, jeden Tag ab dem Beginn des Zeitfensters des Shellys (``options.window``), ohne Neustart:
   Einstellungen, Skripte, Zeitpläne, Webhooks und KVS als JSON-Dateien (``shelly.configuration``).
 * Stufe 2, nur in diesem Zeitfenster, nur bei Shellys mit Backup-Funktion
   und nur, wenn sich ``cfg_rev`` seit der letzten Vollsicherung geändert hat: Backup anfordern, neu
@@ -29,7 +29,8 @@ import subprocess
 import threading
 import zipfile
 
-from . import repo, shelly, store, supervisor, util, vault
+from ... import repo, supervisor, util, vault
+from . import options, shelly
 
 MAX_REBOOTS_PER_NIGHT = 2
 KEYS_SECRET = "shelly_backup_keys.json"
@@ -38,7 +39,7 @@ TICK_SECONDS = int(os.environ.get("SHELLY_TICK_SECONDS", "60"))
 REBOOT_TIMEOUT_SECONDS = int(os.environ.get("SHELLY_REBOOT_TIMEOUT_SECONDS", "300"))
 POLL_SECONDS = float(os.environ.get("SHELLY_POLL_SECONDS", "5"))
 RESTART_TOLERANCE_SECONDS = 2
-COMPRESSION = "auto,zstd,3"
+KIND = "shelly"
 ARCHIVE_PARTS = ("json", "backup", "backup-info.json")
 BACKUP_DIR = "backup"
 MAX_BACKUP_BYTES = 64 * 2**20
@@ -231,30 +232,18 @@ def pack_backup(source, entries, out_path):
                 archive.write(path, name, compress_type=method)
 
 
-def create_archive(client_name, template, clients, now, comment):
-    """Letzten Stand einer Shelly als Archiv ins Repo schreiben (Aufrufer hält ``repo.write_lock``)."""
+def create_archive(core, client_name, now, comment):
+    """Letzten Stand einer Shelly als Archiv ins Repo schreiben (Aufrufer hält ``core.repo_turn``)."""
     path = work_dir(client_name)
     parts = [p for p in ARCHIVE_PARTS if os.path.exists(os.path.join(path, p))]
-    name = repo.new_archive_name(template, client_name, clients, now)
-    cmd = ["su-exec", util.BORG_USER, "borg", "create", "--lock-wait", repo.LOCK_WAIT, "--compression", COMPRESSION,
-           "--comment", comment, f"{repo.REPO}::{name}", *parts]
-    r = subprocess.run(cmd, cwd=path, capture_output=True, text=True, env={**os.environ, **util.borg_env()},
-                       timeout=3600)
-    if r.returncode not in (0, 1):
-        raise RuntimeError(f"borg create: {repo.short_error(r)}")
-    return name
+    return core.create_archive(client_name, path, parts, comment, now)
 
 
 class Shellys:
     """Hintergrund-Thread: fällige Shellys nacheinander abfragen, voll sichern und archivieren."""
 
-    def __init__(self, st, template_fn, client_names_fn, on_change, repo_turn, disk_lock):
-        self.store = st
-        self.template = template_fn
-        self.client_names = client_names_fn
-        self.on_change = on_change
-        self.repo_turn = repo_turn
-        self.disk_lock = disk_lock
+    def __init__(self, core):
+        self.core = core
         self.memories = {}
         self.running = None
         self.requested = set()
@@ -265,7 +254,7 @@ class Shellys:
 
     def clients(self):
         """Alle Shelly-Clients."""
-        return [c for c in self.store.clients() if store.is_shelly(c)]
+        return self.core.clients(KIND)
 
     def start(self, stopping):
         """Hintergrund-Thread starten; endet mit ``stopping``."""
@@ -279,26 +268,26 @@ class Shellys:
 
     def _loop(self):
         while not self.stopping.is_set():
-            if self.disk_lock.acquire(blocking=False):
+            if self.core.disk_lock.acquire(blocking=False):
                 try:
                     self.tick()
                 except Exception as e:
                     util.log.warning(f"Shelly-Sicherung: {e}")
                 finally:
-                    self.disk_lock.release()
+                    self.core.disk_lock.release()
             self.wake.wait(TICK_SECONDS)
             self.wake.clear()
 
     def tick(self):
         """Ein Durchlauf: jede fällige Shelly nacheinander sichern."""
         clients = self.clients()
-        if not clients or not util.is_mounted() or not repo.exists():
+        if not clients or not self.core.ready():
             return
         self.memories = util.read_json(state_file(), {})
         for client in clients:
             if self.stopping.is_set():
                 return
-            window = store.shelly_window(client)
+            window = options.window(client)
             memory = self.memories.setdefault(client["name"], {})
             by_hand = client["name"] in self.requested
             self.requested.discard(client["name"])
@@ -314,16 +303,16 @@ class Shellys:
         name = client["name"]
         now = util.now()
         self.running = name
-        self.on_change()
+        self.core.changed()
         try:
             self._back_up(client, memory, now, window, reason, by_hand)
         finally:
             self.running = None
             self._save()
-            self.on_change()
+            self.core.changed()
 
     def _back_up(self, client, memory, now, window, reason, by_hand):
-        name, address = client["name"], store.shelly_endpoint(client)
+        name, address = client["name"], options.endpoint(client)
         memory["attempt_at"] = util.iso(now)
         try:
             files = shelly.configuration(address)
@@ -370,16 +359,16 @@ class Shellys:
     def _archive(self, name, memory, reason, info, address):
         _hand_to_borg(work_dir(name))
         comment = f"Shelly {info.get('model') or ''} {address}, cfg_rev {memory.get('cfg_rev')}"
-        with self.repo_turn():
+        with self.core.repo_turn():
             when = util.now()
-            archive = create_archive(name, self.template(), self.client_names(), when, comment)
-        repo.invalidate()
+            archive = create_archive(self.core, name, when, comment)
+        self.core.archives_changed()
         memory["archived_at"] = util.iso(when)
         memory.pop("zip_not_archived", None)
         util.log.info(f"[{name}] Shelly gesichert ({reason}): {archive}")
 
     def _full_backup(self, client, memory, status, now, window):
-        address = store.shelly_endpoint(client)
+        address = options.endpoint(client)
         pending = memory.get("pending")
         backup = status.get("backup") or {}
         if pending and _new_backup(backup, pending):
@@ -422,7 +411,7 @@ class Shellys:
         return reboots.get("count", 0) if reboots.get("night") == util.iso(window_start(now, window)) else 0
 
     def _reboot_refusal(self, client, memory, now, window):
-        if not store.shelly_options(client)["reboot_allowed"]:
+        if not options.options(client)["reboot_allowed"]:
             return "Neustart für diesen Shelly ausgeschaltet, keine Vollsicherung", False
         if self._reboots_tonight(memory, now, window) >= MAX_REBOOTS_PER_NIGHT:
             return "Vollsicherung heute Nacht schon zweimal versucht, nächste Nacht wieder", False
@@ -431,13 +420,13 @@ class Shellys:
 
     @staticmethod
     def _busy(client):
-        options = store.shelly_options(client)
-        only_when_off = options["reboot_only_when_off"]
-        return shelly.busy_reason(shelly.device_status(store.shelly_endpoint(client)), only_when_off,
-                                  None if only_when_off else options["reboot_max_watts"])
+        values = options.options(client)
+        only_when_off = values["reboot_only_when_off"]
+        return shelly.busy_reason(shelly.device_status(options.endpoint(client)), only_when_off,
+                                  None if only_when_off else values["reboot_max_watts"])
 
     def _clear_device(self, client, memory, status):
-        if not store.shelly_options(client)["reboot_allowed"]:
+        if not options.options(client)["reboot_allowed"]:
             memory["waiting"] = "Der Shelly bietet noch ein altes volles Backup an (Neustart ausgeschaltet)"
             memory.pop("clear_device", None)
             return
@@ -450,7 +439,7 @@ class Shellys:
         self._save()
         self._reboot(client, "Backup vom Shelly entfernen")
         util.log.info(f"[{client['name']}] Shelly startet neu, damit er das Backup nicht mehr anbietet.")
-        self._wait_until_cleared(store.shelly_endpoint(client), status.get("uptime"), util.now())
+        self._wait_until_cleared(options.endpoint(client), status.get("uptime"), util.now())
         memory.pop("clear_device", None)
         memory.pop("waiting", None)
         memory.pop("try_again", None)
@@ -459,7 +448,7 @@ class Shellys:
         if not self.restart_announced:
             self.restart_announced = why
             self._fire_restart_event(client, "beginnt", grund=why)
-        shelly.reboot(store.shelly_endpoint(client))
+        shelly.reboot(options.endpoint(client))
 
     def _announce_restart_done(self, client, finished):
         if self.restart_announced:
@@ -468,8 +457,8 @@ class Shellys:
 
     @staticmethod
     def _fire_restart_event(client, phase, **details):
-        data = {"shelly": client["name"].removeprefix(store.SHELLY_PREFIX), "client": client["name"],
-                "adresse": store.shelly_endpoint(client), "phase": phase, **details}
+        data = {"shelly": client["name"].removeprefix(options.PREFIX), "client": client["name"],
+                "adresse": options.endpoint(client), "phase": phase, **details}
         if not supervisor.fire_event(RESTART_EVENT, data):
             util.log.info(f"[{client['name']}] Ereignis „{phase}“ konnte nicht an Home Assistant gehen.")
 
@@ -509,7 +498,7 @@ class Shellys:
         raise shelly.ShellyError(f"nach {REBOOT_TIMEOUT_SECONDS // 60} min kein neues Backup")
 
     def _fetch(self, client, memory, backup, key):
-        address, name = store.shelly_endpoint(client), client["name"]
+        address, name = options.endpoint(client), client["name"]
         data = shelly.download_backup(address)
         if not data:
             raise shelly.ShellyError("backup.zip fehlt")

@@ -18,6 +18,7 @@ eine Bedeutung hat, und entfernt danach die alten Einträge:
 from dataclasses import dataclass, field
 
 from . import store, supervisor
+from .sources import ssh
 
 CLIENTS = "clients"
 FORMAT_OPTIONS = ("filesystem", "label", "mount_options", "format_erase", "format_confirm")
@@ -56,7 +57,7 @@ def import_clients(client_store, old_clients, result):
     """Alte Clients in den Store übernehmen; schon vorhandene (gleicher Name oder Schlüssel) bleiben unverändert."""
     for old in old_clients:
         name = str(old.get("name", ""))
-        if client_store.has_name_or_key(name, old.get("public_key")):
+        if ssh.has_name_or_key(client_store, name, old.get("public_key")):
             result.already_present.append(name)
             continue
         try:

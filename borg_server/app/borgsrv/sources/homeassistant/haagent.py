@@ -34,7 +34,8 @@ import tarfile
 import threading
 import time
 
-from . import buffer, hacrypt, hatar, inflow, naming, repo, transfer, util
+from ... import buffer, inflow, naming, repo, transfer, util
+from . import hacrypt, hatar
 
 CLIENT = "homeassistant"
 COMPRESSION = "auto,zstd,10"
