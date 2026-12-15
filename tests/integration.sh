@@ -626,6 +626,43 @@ phone_backs_up_via_syncthing() {
 }
 phone_backs_up_via_syncthing
 
+fritzbox_archives() { api GET archives | jq -r '.archives[].name | select(startswith("fritzbox-flur-"))'; }
+
+send_fritzbox_mail() {   # send_fritzbox_mail PASSWORT [ANHANG]
+    docker run --rm --network "$net" --entrypoint python3 "${TAG}-client" -c '
+import smtplib, sys
+from email.message import EmailMessage
+m = EmailMessage()
+m["From"] = m["To"] = "fritzbox-flur@borg-server.lan"
+m["Subject"] = "FRITZ!Box Flur: Sicherung"
+m.set_content("Sicherung der Einstellungen")
+if len(sys.argv) > 3:
+    m.add_attachment(sys.argv[3].encode(), maintype="application", subtype="octet-stream", filename="FRITZ.Box 7520.export")
+with smtplib.SMTP(sys.argv[1], 2525, timeout=20) as s:
+    s.login("fritzbox-flur", sys.argv[2])
+    s.send_message(m)
+' "$srv" "$@"
+}
+
+fritzbox_mails_its_settings() {
+    start_srv "$(jq -n --arg d "$loop" '{disk: $d, hdd_idle_minutes: 0, maintenance_time: "05:00"}')" \
+        --network "$net" --privileged -v /dev:/dev -e LAN_PORT_2525=2525 -e FRITZ_MAIL_TICK_SECONDS=2
+    local password
+    password="$(api POST clients '{"name":"flur","kind":"fritzbox","title":"Fritzbox Flur"}' | jq -r .setup.password)"
+    [[ "$(http_status)" == "200" && ${#password} -eq 24 ]] || fail "Fritzbox-Client anlegen"
+    send_fritzbox_mail "$password" >/dev/null || fail "Testmail ohne Anhang abgelehnt"
+    if send_fritzbox_mail falsch "x" >/dev/null 2>&1; then fail "falsches Kennwort angenommen"; fi
+    send_fritzbox_mail "$password" "**** FRITZ!Box CONFIGURATION EXPORT" >/dev/null || fail "Sicherung abgelehnt"
+    wait_for 60 fritzbox_archives >/dev/null || fail "Fritzbox-Sicherung nicht archiviert"
+    [[ "$(fritzbox_archives | wc -l)" == "1" ]] || fail "Testmail ohne Anhang wurde archiviert"
+    [[ "$(api GET state | jq -r '.fritzbox.clients["fritzbox-flur"].last_mail.attachments[0]')" == "FRITZ.Box 7520.export" ]] \
+        || fail "letzte Mail nicht in der Übersicht"
+    [[ "$(srvlog)" != *"$password"* ]] || fail "Kennwort im Log"
+    pass "Fritzbox per Push-Service-Mail: Anmeldung, Testmail, Sicherung als Archiv"
+    api DELETE clients/fritzbox-flur >/dev/null
+}
+fritzbox_mails_its_settings
+
 identity_moves_with_disk_to_new_host() {
     hk_before="$(api GET state | jq -r .host_key)"
     docker exec "$srv" test -f /backup-disk/.borgsrv/identity/ssh/ssh_host_ed25519_key || fail "Host-Key nicht auf der Platte"

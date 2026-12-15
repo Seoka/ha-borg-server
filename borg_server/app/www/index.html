@@ -89,6 +89,7 @@
           <option value="sync">Handy/Gerät (Syncthing)</option>
           <option value="ha">Home Assistant</option>
           <option value="shelly">Shelly (Heimnetz)</option>
+          <option value="fritzbox">Fritzbox (Push-Service)</option>
         </select>
         <button class="small" id="btn-add-client">Hinzufügen</button>
       </div>
@@ -108,6 +109,7 @@
             <option value="sync">Handy/Gerät (Syncthing: Android, Windows, macOS, Linux)</option>
             <option value="ha">Home Assistant (weitere Instanz als Backup-Speicherort)</option>
             <option value="shelly">Shelly (Gen2 und neuer, im Heimnetz)</option>
+            <option value="fritzbox">Fritzbox (schickt ihre Sicherung per Push-Service-Mail)</option>
           </select>
           <small>Lässt sich später nicht ändern.</small>
         </label>
@@ -260,6 +262,8 @@ cat ~/.ssh/borg_ha.pub</pre>
       <p id="setup-hint-sync" class="hidden">So koppelst du das Gerät mit diesem Server.</p>
       <p id="setup-hint-ha" class="hidden">So verbindest du das andere Home Assistant.
         <b id="setup-token-note" class="hidden">Das Token ist nur jetzt sichtbar. Gespeichert wird nur sein Hash.</b></p>
+      <p id="setup-hint-fritzbox" class="hidden">So richtest du den Push-Service der Fritzbox ein.
+        <b id="setup-password-note" class="hidden">Das Kennwort ist nur jetzt sichtbar. Gespeichert wird nur sein Hash.</b></p>
       <div id="setup-sync" class="hidden">
         <div class="sync-pair">
           <img id="sync-qr" alt="QR-Code mit der Geräte-ID dieses Servers" width="180" height="180">

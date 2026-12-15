@@ -3,14 +3,17 @@
 
 /data gehört der App und ist in ihren Home-Assistant-Backups enthalten.
 
-Es gibt vier Arten von Clients: ``ssh`` (Borg über SSH mit Public-Key),
+Es gibt fünf Arten von Clients: ``ssh`` (Borg über SSH mit Public-Key),
 ``ha`` (eine Home-Assistant-Instanz über den Backup-Speicherort, mit Token),
 ``sync`` (ein Gerät, das seine Dateien per Syncthing in den Eingang schickt, mit
-seiner Geräte-ID; siehe ``syncthing`` und ``inbox``) und ``shelly`` (eine Shelly im
-Heimnetz mit ihrer IP, die App holt ihre Einstellungen selbst; siehe ``shellybackup``).
+seiner Geräte-ID; siehe ``syncthing`` und ``inbox``), ``shelly`` (eine Shelly im
+Heimnetz mit ihrer IP, die App holt ihre Einstellungen selbst; siehe ``shellybackup``)
+und ``fritzbox`` (eine FRITZ!Box, die ihre Sicherung per Push-Service-Mail schickt;
+siehe ``fritzmail``).
 Den HA-Client ``homeassistant`` (das HA, in dem die App läuft) gibt es immer;
 sein Token kommt über die Supervisor-Erkennung. Von den Tokens weiterer
-HA-Clients steht nur der SHA-256-Hash in ``clients.json``.
+HA-Clients und vom Mail-Kennwort der Fritzbox-Clients steht nur der SHA-256-Hash in
+``clients.json``.
 """
 
 import functools
@@ -67,13 +70,17 @@ KIND_SSH = "ssh"
 KIND_HA = "ha"
 KIND_SYNC = "sync"
 KIND_SHELLY = "shelly"
-KINDS = (KIND_SSH, KIND_HA, KIND_SYNC, KIND_SHELLY)
+KIND_FRITZBOX = "fritzbox"
+KINDS = (KIND_SSH, KIND_HA, KIND_SYNC, KIND_SHELLY, KIND_FRITZBOX)
 SHELLY_PREFIX = "shelly-"
+FRITZBOX_PREFIX = "fritzbox-"
+FRITZBOX_PASSWORD_LENGTH = 24
+FRITZBOX_PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
 SHELLY_ADDRESS_RE = re.compile(r"^(?P<host>[A-Za-z0-9.\-]{1,253})(:(?P<port>[0-9]{1,5}))?$")
 TIME_RE = re.compile(r"^([01][0-9]|2[0-3]):[0-5][0-9]$")
 LOCAL_HA = "homeassistant"
 RESERVED = (LOCAL_HA,)
-HA_ONLY_FIELDS = ("token_hash",)
+HIDDEN_FIELDS = ("token_hash", "mail_password_hash")
 SSH_ONLY_FIELDS = ("public_key",)
 SYNC_DEVICE_ID_RE = re.compile(r"^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$")
 ALLOWED_ANY, ALLOWED_STATIC, ALLOWED_RANGE, ALLOWED_DETECTED = "any", "static", "range", "detected"
@@ -171,6 +178,11 @@ def shelly_options(client):
     return options
 
 
+def is_fritzbox(client):
+    """Ist der Client eine FRITZ!Box, die ihre Sicherung per Mail schickt?"""
+    return client.get("kind") == KIND_FRITZBOX
+
+
 def is_ssh(client):
     """Sichert der Client selbst mit borg über SSH?"""
     return (client.get("kind") or KIND_SSH) == KIND_SSH
@@ -183,7 +195,7 @@ def local_ha_client():
 
 
 def hash_token(token):
-    """SHA-256 eines HA-Tokens (nur der Hash wird gespeichert)."""
+    """SHA-256 eines HA-Tokens oder Fritzbox-Kennworts (nur der Hash wird gespeichert)."""
     return hashlib.sha256(token.encode()).hexdigest()
 
 
@@ -382,6 +394,24 @@ def _validate_shelly(client, existing):
     return client
 
 
+def _validate_fritzbox(client, existing):
+    client = {k: v for k, v in client.items() if k not in SSH_ONLY_FIELDS}
+    if not existing and not str(client.get("name", "")).startswith(FRITZBOX_PREFIX):
+        client["name"] = FRITZBOX_PREFIX + str(client.get("name", "")).strip()
+    client["name"] = _validated_name(client, existing)
+    client["kind"] = KIND_FRITZBOX
+    _apply_common(client, existing)
+    if existing and existing.get("mail_password_hash"):
+        client["mail_password_hash"] = existing["mail_password_hash"]
+    client.setdefault("created_at", util.iso(util.now()))
+    return client
+
+
+def new_mail_password():
+    """Zufälliges Kennwort für den Push-Service einer Fritzbox (ohne leicht verwechselbare Zeichen)."""
+    return "".join(secrets.choice(FRITZBOX_PASSWORD_ALPHABET) for _ in range(FRITZBOX_PASSWORD_LENGTH))
+
+
 def _validated_time(value):
     at = str(value or "").strip()
     if not TIME_RE.match(at):
@@ -437,7 +467,7 @@ def validate(data, existing=None):
     client = dict(DEFAULT_CLIENT)
     if existing:
         client.update(existing)
-    client.update({k: v for k, v in data.items() if v is not None and k not in HA_ONLY_FIELDS})
+    client.update({k: v for k, v in data.items() if v is not None and k not in HIDDEN_FIELDS})
     client = _without_old_fields(client)
     if kind == KIND_HA:
         return _validate_ha(client, existing)
@@ -445,6 +475,8 @@ def validate(data, existing=None):
         return _validate_sync(client, existing)
     if kind == KIND_SHELLY:
         return _validate_shelly(client, existing)
+    if kind == KIND_FRITZBOX:
+        return _validate_fritzbox(client, existing)
     client.pop("kind", None)
 
     client["name"] = _validated_name(client, existing)
@@ -462,8 +494,8 @@ def _key_since(client, existing):
 
 
 def public_view(c):
-    """Client für die Oberfläche (ohne Token-Hash)."""
-    v = {k: val for k, val in c.items() if k not in HA_ONLY_FIELDS}
+    """Client für die Oberfläche (ohne Token- und Kennwort-Hash)."""
+    v = {k: val for k, val in c.items() if k not in HIDDEN_FIELDS}
     v["kind"] = c.get("kind") or KIND_SSH
     if is_ha(c):
         v["local"] = c["name"] == LOCAL_HA
@@ -474,6 +506,8 @@ def public_view(c):
         v.update(shelly_options(c))
         v["address"], v["port"] = shelly_host_port(c)
         v["endpoint"] = shelly_endpoint(c)
+    elif is_fritzbox(c):
+        v["has_password"] = bool(c.get("mail_password_hash"))
     else:
         v["fingerprint"] = fingerprint(c["public_key"])
         v["key_since"] = c.get("key_since") or c.get("created_at")
@@ -647,6 +681,17 @@ class Store:
             self._save([c for c in self.clients() if c["name"] != name] + [{**client, "token_hash": hash_token(token)}])
             return token
 
+    def new_mail_password(self, name):
+        """Neues Kennwort für einen Fritzbox-Client (das alte gilt danach nicht mehr); liefert es im Klartext."""
+        with self.lock:
+            client = self.get(name)
+            if not client or not is_fritzbox(client):
+                raise ValidationError(f"„{name}“ ist kein Fritzbox-Client.")
+            password = new_mail_password()
+            self._save([c for c in self.clients() if c["name"] != name]
+                       + [{**client, "mail_password_hash": hash_token(password)}])
+            return password
+
     def _save(self, clients):
         local = [c for c in clients if c["name"] == LOCAL_HA]
         others = sorted((c for c in clients if c["name"] != LOCAL_HA), key=lambda x: x["name"])
@@ -700,6 +745,8 @@ class Store:
                 raise ValidationError("Ein Home-Assistant-Client hat keinen Schlüssel, sondern ein Token („Neues Token“).")
             if is_sync(existing):
                 raise ValidationError("Ein Syncthing-Client hat keinen SSH-Schlüssel, sondern eine Geräte-ID.")
+            if not is_ssh(existing):
+                raise ValidationError("Nur Clients mit SSH haben einen Schlüssel.")
             new_key = _validated_public_key({"public_key": public_key})
             if _key_body(new_key) == _key_body(existing["public_key"]):
                 raise ValidationError("Das ist der bisherige Schlüssel, nichts geändert.")

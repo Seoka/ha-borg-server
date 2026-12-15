@@ -565,6 +565,62 @@ neu. Einen Knopf dafür hat die App noch nicht. Die
 Dateien unter `json/` zeigen die Einstellungen auch zum Nachsehen oder für
 einen Shelly ohne volles Backup.
 
+## Fritzboxen
+
+Eine FRITZ!Box kann ihre Einstellungen selbst per Mail verschicken: Der
+Push-Service **„Einstellungen sichern“** schickt die Sicherungsdatei vor
+jedem FRITZ!OS-Update und vor dem Zurücksetzen auf Werkseinstellungen. Die
+App hat dafür einen kleinen **Briefkasten** (Mail-Empfang, SMTP) und legt
+jede Sicherung als Archiv im gemeinsamen Repo ab. Jede Fritzbox ist ein
+eigener Client `fritzbox-<name>`.
+
+So läuft es:
+
+- Die App nimmt Mails nur aus **privaten Netzen** an (Heimnetz, VPN) und nur
+  von den Adressen, die beim Client unter „Erlaubt von“ stehen. Am besten
+  dort die feste Adresse der Fritzbox eintragen (z. B. `192.168.178.1`).
+- Die Fritzbox meldet sich mit **Benutzername** (Name des Clients) und
+  **Kennwort** an. Das Kennwort erzeugt die App beim Anlegen und zeigt es
+  **nur einmal**; gespeichert ist nur sein Hash. Vergessen? Unter Clients
+  „Neues Kennwort“, dann in der Fritzbox eintragen.
+- Die Verbindung ist nicht verschlüsselt (SSL aus). Die Sicherungsdatei
+  selbst ist mit dem Kennwort verschlüsselt, das man in der Fritzbox beim
+  Push-Service vergibt. **Dieses Kennwort gehört in den Passwortmanager**:
+  ohne es lässt sich die Sicherung nicht wieder einspielen.
+- Eine Mail mit Anhang schreibt die App zuerst auf die Platte und bestätigt
+  sie erst dann; danach wird daraus ein Archiv mit der Sicherungsdatei, dem
+  Mailtext (`mail.txt`) und `mail.json` (Betreff, Datum, Anhänge). Mails ohne
+  Anhang (z. B. die Testmail) erscheinen nur als „letzte Mail“.
+- Ist die Platte gerade nicht bereit, lehnt die App die Mail vorläufig ab
+  (die Fritzbox kann es später erneut versuchen). Klappt das Archivieren
+  nicht, versucht es die App alle 10 Minuten erneut und zeigt den Fehler.
+- „Überfällig“ ist für Fritzboxen standardmäßig aus und die Aufbewahrung
+  „Alles behalten“, weil Sicherungen nur selten kommen (bei jedem Update).
+
+Einrichten:
+
+1. Clients → Client hinzufügen → **Fritzbox (Push-Service)**. Ist noch kein
+   Port festgelegt, fragt die App zuerst danach (z. B. 2525) und startet neu.
+2. Name (z. B. `7520`, wird zu `fritzbox-7520`), Anzeigename und „Erlaubt
+   von“ wählen, speichern. Die App zeigt die Werte für die Fritzbox und das
+   Kennwort.
+3. In der Fritzbox unter **System → Push Service → Absender**: E-Mail-Adresse
+   (frei wählbar, die App zeigt einen Vorschlag), Benutzername, Kennwort und
+   als SMTP-Server `<Adresse von Home Assistant>:<Port>` eintragen, SSL aus.
+   Beim Übernehmen schickt die Box eine Testmail; sie erscheint in der
+   Übersicht beim Client.
+4. Unter **System → Push Service** den Dienst **„Einstellungen sichern“**
+   einschalten, als Empfänger dieselbe Adresse eintragen und ein Kennwort für
+   die Sicherungsdatei vergeben.
+
+Wiederherstellen: unter „Backups“ das Archiv herunterladen (zip), die Datei
+`….export` entpacken und in der Fritzbox unter **System → Sicherung →
+Wiederherstellen** mit dem Kennwort der Sicherungsdatei einspielen.
+
+Eine Fritzbox, die keine FRITZ!OS-Updates mehr bekommt, schickt von selbst
+keine Sicherung mehr; sie einmal von Hand sichern (System → Sicherung) und
+die Datei z. B. über einen Syncthing-Ordner hierher bringen.
+
 ## Puffer
 
 Auf der Platte reserviert die App einmalig eine Datei fester Größe am Stück
@@ -648,7 +704,7 @@ welche Identität gelten soll.
 ## Netzwerk
 
 Der SSH-Port (Standard 2222) gehört nicht ins Internet, ebenso wenig der
-Port für Syncthing. Externe Clients verbinden sich über ein VPN (z. B.
+Port für Syncthing oder für Fritzbox-Mails. Externe Clients verbinden sich über ein VPN (z. B.
 WireGuard der FritzBox) und werden über „Erlaubte Adressen“ auf ihre
 VPN-Adresse beschränkt.
 

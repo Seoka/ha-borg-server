@@ -164,7 +164,10 @@ function renderRepos() {
     const syncing = sync && (sv.folders || []).some((f) => f.state !== "idle" || f.need_bytes);
     const archiving = sync && ((state.sync || {}).archiving || {}).client === c.name;
     const shelly = c.kind === "shelly";
-    if (archiving || (shelly && (state.shelly || {}).running === c.name)) st = badge("sichert", "run");
+    const fritzbox = c.kind === "fritzbox";
+    const fv = fritzboxView(c.name);
+    if (archiving || (shelly && (state.shelly || {}).running === c.name)
+      || (fritzbox && ((state.fritzbox || {}).archiving || {}).client === c.name)) st = badge("sichert", "run");
     else if (sync && !c.device_id) st = badge("Gerät nicht gekoppelt", "warn");
     else if (syncing) st = badge("gleicht ab", "run");
     else if (act.state === "sichert") st = badge("sichert", "run");
@@ -172,14 +175,15 @@ function renderRepos() {
     else if (act.state === "verbunden") st = badge("verbunden", "info");
     else if (r.transferring) st = badge("überträgt", "run");
     else if (buf) st = badge("gepuffert", "info");
-    else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : ha ? "noch kein Backup" : sync && !(sv.folders || []).length ? "wartet auf Ordner" : "wartet auf erstes Backup", "warn");
+    else if (fritzbox && fv.waiting) st = badge("gepuffert", "info");
+    else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : ha ? "noch kein Backup" : sync && !(sv.folders || []).length ? "wartet auf Ordner" : fritzbox ? "wartet auf erste Sicherung" : "wartet auf erstes Backup", "warn");
     else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
     else if (r.overdue) st = badge("überfällig", "bad");
     else st = badge("ok", "ok");
     const haError = ha ? (state.ha_backups || {}).error : sync ? (state.sync || {}).error : "";
     const err = r.error || (m.state === "fehler" ? m.message : "") || haError;
     return `<div class="card">
-      <div class="row"><h2>${esc(clientTitle(c))} ${ha ? badge(KIND_LABEL.ha, "info") : sync ? badge("Syncthing", "info") : shelly ? badge("Shelly", "info") : ""}</h2><span>${st}</span></div>
+      <div class="row"><h2>${esc(clientTitle(c))} ${ha ? badge(KIND_LABEL.ha, "info") : sync ? badge("Syncthing", "info") : shelly ? badge("Shelly", "info") : fritzbox ? badge("Fritzbox", "info") : ""}</h2><span>${st}</span></div>
       <div class="kv">
         <div><span>Letztes Backup</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
         <div><span>Archive</span><b>${r.archives ?? 0}${r.checkpoints ? ` + ${r.checkpoints} unvollst.` : ""}${buf && buf.archives ? ` + ${buf.archives} gepuffert` : ""}</b></div>
@@ -192,6 +196,7 @@ function renderRepos() {
       ${buf && !act.state ? `<small>${r.transferring ? "Wird ins Repo übertragen" : "Im Puffer, Übertragung ins Repo folgt"}${ha ? "" : ": " + size(buf.bytes)}</small>` : ""}
       ${sync ? syncSummary(c, sv) : ""}
       ${shelly ? shellySummary(c) : ""}
+      ${fritzbox ? fritzboxSummary(fv) : ""}
       ${r.last_archive ? `<small>Letztes Archiv: <code>${esc(r.last_archive)}</code></small>` : ""}
       ${err ? `<div class="error">${esc(err)}</div>` : ""}
       <div class="actions">
@@ -225,7 +230,7 @@ $("#btn-check").addEventListener("click", () => run("check"));
 // Clients --------------------------------------------------------------
 let editing = null;
 
-const KIND_LABEL = { ssh: "Rechner/Server (SSH)", ha: "Home Assistant", sync: "Handy/Gerät (Syncthing)", shelly: "Shelly" };
+const KIND_LABEL = { ssh: "Rechner/Server (SSH)", ha: "Home Assistant", sync: "Handy/Gerät (Syncthing)", shelly: "Shelly", fritzbox: "Fritzbox" };
 
 function syncView(name) { return ((state.sync || {}).clients || {})[name] || {}; }
 
@@ -251,6 +256,23 @@ function shellySummary(c) {
   return `<small>${device}. ${full}${v.waiting ? " " + esc(v.waiting) + "." : ""}</small>`;
 }
 
+function fritzboxView(name) { return ((state.fritzbox || {}).clients || {})[name] || {}; }
+
+function fritzboxSummary(v) {
+  const m = v.last_mail;
+  if (!m) return `<small>Noch keine Mail von der Fritzbox. Push-Service einrichten: unter „Clients“ → „Einrichtung“.</small>`;
+  const what = (m.attachments || []).length ? `mit Sicherung (${esc(m.attachments.join(", "))})` : "ohne Anhang (z. B. Testmail)";
+  return `<small>Letzte Mail ${ago(m.at)}: „${esc(m.subject || "ohne Betreff")}“, ${what}.${v.waiting ? ` ${v.waiting} wartet aufs Archiv.` : ""}</small>`;
+}
+
+async function newMailPassword(name) {
+  if (!confirm(`Neues Kennwort für „${name}“ erzeugen?\n\nDas bisherige gilt sofort nicht mehr. In der Fritzbox unter System → Push Service → Absender das neue Kennwort eintragen.`)) return;
+  try {
+    const c = await api("clients/" + encodeURIComponent(name) + "/mail-password", "POST", {});
+    showSetup(c.name, c.setup, "fritzbox");
+  } catch (e) { alert(e.message); }
+}
+
 async function backUpShellyNow(name) {
   try { await api("clients/" + encodeURIComponent(name) + "/shelly-now", "POST", {}); setTimeout(load, 3000); } catch (e) { alert(e.message); }
 }
@@ -263,7 +285,16 @@ function allowedText(c) {
   return c.allowed_from;
 }
 
-function portMissing(c) { return (c.kind === "ha" && !c.local && !state.lan_port) || (c.kind === "sync" && !state.sync_port); }
+function portMissing(c) {
+  return (c.kind === "ha" && !c.local && !state.lan_port) || (c.kind === "sync" && !state.sync_port)
+    || (c.kind === "fritzbox" && !state.mail_port);
+}
+
+const PORT_MISSING_TEXT = {
+  ha: "Kein Port im LAN festgelegt: dieses Home Assistant erreicht die App nicht. Unter „Bearbeiten“ → Verbindung festlegen.",
+  sync: "Kein Port für Syncthing festgelegt: das Gerät erreicht die App nicht. Unter „Client hinzufügen“ → Handy/Gerät festlegen.",
+  fritzbox: "Kein Port für Fritzbox-Mails festgelegt: die Fritzbox erreicht die App nicht. Unter „Client hinzufügen“ → Fritzbox festlegen.",
+};
 
 function renderClients() {
   $("#client-list").innerHTML = state.clients.map((c) => {
@@ -279,21 +310,24 @@ function renderClients() {
         ${ha ? `<div><span>Zugang</span><b>${c.local ? "automatisch" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
              <div><span>Backup-Schlüssel</span><b>${keySinceText(c.backup_key && c.backup_key.set && c.backup_key.since)}</b></div>`
              : sync ? `<div><span>Gerät</span><b title="${esc(c.device_id)}">${c.device_id ? "gekoppelt: " + esc(c.device_id.slice(0, 7)) : "noch keins"}</b></div>`
+             : c.kind === "fritzbox" ? `<div><span>Zugang</span><b>${c.has_password ? "eigenes Kennwort" : "noch keins"}</b></div>`
              : c.kind === "shelly" ? `<div><span>Adresse</span><b>${esc(c.endpoint || c.address)}</b></div>
              <div><span>Volles Backup</span><b>${c.reboot_allowed ? `${esc(c.full_backup_from)}–${esc(c.full_backup_to)}, mit Neustart` : "aus (kein Neustart)"}</b></div>`
              : `<div><span>Key</span><b>${keySinceText(c.key_since)}</b></div>`}
       </div>
       ${ha ? storedEncryptedWarning(c.name) : ""}
-      ${portMissing(c) ? `<div class="error">${sync ? "Kein Port für Syncthing festgelegt: das Gerät erreicht die App nicht. Unter „Client hinzufügen“ → Handy/Gerät festlegen." : "Kein Port im LAN festgelegt: dieses Home Assistant erreicht die App nicht. Unter „Bearbeiten“ → Verbindung festlegen."}</div>` : ""}
+      ${portMissing(c) ? `<div class="error">${PORT_MISSING_TEXT[c.kind]}</div>` : ""}
       <div class="actions">
         ${c.local ? "" : `<button class="small" data-setup="${esc(c.name)}">Einrichtung</button>`}
         <button class="small ghost" data-edit="${esc(c.name)}">Bearbeiten</button>
+        ${c.kind === "fritzbox" ? `<button class="small ghost" data-mail-password="${esc(c.name)}">Neues Kennwort</button>` : ""}
         ${c.local ? "" : `<button class="small ghost" data-del="${esc(c.name)}">Zugang entfernen</button>`}
       </div></div>`;
   }).join("");
   document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openClientForm(b.dataset.edit)));
   document.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", () => showSetup(b.dataset.setup)));
   document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteClient(b.dataset.del)));
+  document.querySelectorAll("[data-mail-password]").forEach((b) => b.addEventListener("click", () => newMailPassword(b.dataset.mailPassword)));
   updateAddKind();
 }
 
@@ -393,6 +427,7 @@ function showRemoteConnection(client, agent) {
 const PORTS = {
   ha: { path: "ha-port", example: 8775, question: "für Backups anderer Home Assistants", after: "In bereits eingerichteten Home Assistants den Port in der Integration anpassen." },
   sync: { path: "sync-port", example: 22000, question: "für Syncthing-Geräte", after: "In bereits gekoppelten Geräten die Adresse dieses Servers anpassen." },
+  fritzbox: { path: "mail-port", example: 2525, question: "für Fritzbox-Mails", after: "In bereits eingerichteten Fritzboxen beim Push-Service den SMTP-Server anpassen." },
 };
 
 function renderPortField(box, port, kind = "ha") {
@@ -416,14 +451,15 @@ function updateKind() {
   const ha = form.kind.value === "ha";
   const sync = form.kind.value === "sync";
   const shelly = form.kind.value === "shelly";
+  const fritzbox = form.kind.value === "fritzbox";
   $("#ha-fields").classList.toggle("hidden", !ha || !!editing);
   $("#sync-fields").classList.toggle("hidden", !sync || !!editing);
   $("#shelly-fields").classList.toggle("hidden", !shelly);
-  $("#ssh-fields").classList.toggle("hidden", ha || sync || shelly);
+  $("#ssh-fields").classList.toggle("hidden", ha || sync || shelly || fritzbox);
   $("#allowed-label").classList.toggle("hidden", shelly);
-  form.public_key.required = !ha && !sync && !shelly;
+  form.public_key.required = !ha && !sync && !shelly && !fritzbox;
   form.address.required = shelly;
-  if (!editing) F("name").placeholder = shelly ? "z. B. kueche-schalter (wird zu shelly-…)" : "z. B. seoka";
+  if (!editing) F("name").placeholder = shelly ? "z. B. kueche-schalter (wird zu shelly-…)" : fritzbox ? "z. B. 7520 (wird zu fritzbox-…)" : "z. B. seoka";
   form.allowed_mode.querySelector('[value="detected"]').hidden = !ha;
   if (!ha && form.allowed_mode.value === "detected") form.allowed_mode.value = "any";
   updateAllowed();
@@ -485,6 +521,10 @@ function openClientForm(name, kind) {
   } else if (kind) {
     form.kind.value = kind;
   }
+  if (!editing && kind === "fritzbox") {
+    form.overdue_hours.value = 0;
+    form.retention.value = "alle";
+  }
   if (!editing) {
     form.full_backup_from.value = SHELLY_DEFAULTS.full_backup_from;
     form.full_backup_to.value = SHELLY_DEFAULTS.full_backup_to;
@@ -517,14 +557,17 @@ const ADD_KIND_TEXT = {
   ha: "Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit eigenem Token. Die Aufbewahrung regelt die App.",
   sync: "Handy (Android), Windows-Rechner oder Mac ohne borg: Das Gerät schickt Ordner mit Syncthing hierher, die App sichert sie als Archiv. Die Aufbewahrung regelt die App.",
   shelly: "Ein Shelly im Heimnetz: Die App holt jeden Tag seine Einstellungen und im Zeitfenster das volle Backup. Mehrere auf einmal: Einstellungen → Shellys suchen.",
+  fritzbox: "Eine Fritzbox schickt ihre Einstellungen per Push-Service-Mail hierher, vor jedem FRITZ!OS-Update und vor dem Zurücksetzen. Die App legt jede Sicherung als Archiv ab.",
 };
 const ADD_PORT_NOTE = {
   ha: "Dafür braucht die App einen Port im LAN, über den das andere Home Assistant sie erreicht.",
   sync: "Dafür braucht die App einen Port im LAN, über den sich die Geräte mit Syncthing verbinden (üblich: 22000).",
+  fritzbox: "Dafür braucht die App einen Port im LAN, an den die Fritzbox ihre Mails schickt (z. B. 2525).",
 };
 function updateAddKind() {
   const kind = $("#add-kind").value;
-  const needsPort = state && ((kind === "ha" && !state.lan_port) || (kind === "sync" && !state.sync_port));
+  const needsPort = state && ((kind === "ha" && !state.lan_port) || (kind === "sync" && !state.sync_port)
+    || (kind === "fritzbox" && !state.mail_port));
   $("#add-kind-text").textContent = ADD_KIND_TEXT[kind] || "";
   $("#add-port-note").textContent = ADD_PORT_NOTE[kind] || "";
   $("#btn-add-client").classList.toggle("hidden", !!needsPort);
@@ -570,6 +613,8 @@ async function showSetup(name, setup, kind) {
   $("#setup-hint-ssh").classList.toggle("hidden", kind !== "ssh");
   $("#setup-hint-ha").classList.toggle("hidden", kind !== "ha");
   $("#setup-hint-sync").classList.toggle("hidden", kind !== "sync");
+  $("#setup-hint-fritzbox").classList.toggle("hidden", kind !== "fritzbox");
+  $("#setup-password-note").classList.toggle("hidden", !setup.password);
   $("#setup-sync").classList.toggle("hidden", kind !== "sync");
   $("#setup-script").classList.toggle("hidden", kind === "sync");
   $("#btn-copy-setup").classList.toggle("hidden", kind === "sync");

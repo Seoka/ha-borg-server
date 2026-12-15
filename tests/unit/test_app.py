@@ -17,6 +17,7 @@ import pytest
 from borgsrv import (
     disks,
     downloads,
+    fritzmail,
     haagent,
     main,
     mqttbrokers,
@@ -633,3 +634,32 @@ def test_shellys_via_ui(app, monkeypatch, request):
     assert api(app, "DELETE", "/api/clients/shelly-kueche")[0] == 200
     assert not os.path.exists(web.shellybackup.work_dir("shelly-kueche"))
     assert json.dumps(state).count("geheim") == 0
+
+
+def test_fritzbox_client_via_ui(app, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="borg")
+    st, err, _ = api(app, "POST", "/api/clients", {"name": "7520", "kind": "fritzbox"})
+    assert st == 400 and "Fritzbox" in err["error"]
+    monkeypatch.setattr(web.supervisor, "set_lan_port", lambda c, h: True)
+    monkeypatch.setattr(web.threading, "Timer", lambda delay, fn: type("T", (), {"start": lambda self: None})())
+    monkeypatch.setenv("LAN_PORT_22000", "22000")
+    assert api(app, "POST", "/api/mail-port", {"port": 22000})[0] == 400, "Port schon für Syncthing vergeben"
+    assert api(app, "POST", "/api/mail-port", {"port": 2525})[1] == {"port": 2525, "restart": True}
+    monkeypatch.setenv("LAN_PORT_2525", "2525")
+    st, c, _ = api(app, "POST", "/api/clients", {"name": "7520", "kind": "fritzbox", "title": "Fritzbox Flur"})
+    password = c["setup"]["password"]
+    assert st == 200 and c["name"] == "fritzbox-7520" and c["has_password"] and password in c["setup"]["script"]
+    assert c["setup"]["server"] == "192.168.1.5:2525" and "mail_password_hash" not in c
+    assert app.fritzbox.client_for_login("fritzbox-7520", password)["name"] == "fritzbox-7520"
+    again = api(app, "GET", "/api/clients/fritzbox-7520")[1]
+    assert again["setup"]["password"] is None and password not in again["setup"]["script"]
+    st, renewed, _ = api(app, "POST", "/api/clients/fritzbox-7520/mail-password", {})
+    assert st == 200 and renewed["setup"]["password"] not in (None, password)
+    assert app.fritzbox.client_for_login("fritzbox-7520", password) is None
+    assert api(app, "POST", "/api/clients/homeassistant/mail-password", {})[0] == 400
+    state = api(app, "GET", "/api/state")[1]
+    assert state["mail_port"] == 2525 and "fritzbox-7520" in state["fritzbox"]["clients"]
+    assert password not in json.dumps(state) and password not in caplog.text
+    os.makedirs(os.path.join(fritzmail.work_dir("fritzbox-7520"), "20261215-090000-000000"))
+    assert api(app, "DELETE", "/api/clients/fritzbox-7520")[0] == 200
+    assert "Noch nicht archivierte Fritzbox-Sicherungen gelöscht" in caplog.text
