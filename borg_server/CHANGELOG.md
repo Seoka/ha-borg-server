@@ -1,5 +1,16 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Tresor verständlicher**: Die Karte „Tresor“ sagt jetzt klar, dass die
+  64 Zeichen als neuer Eintrag in den eigenen Passwort-Manager gehören. Die
+  Schlüsseldatei steht nur noch unter „Nur für Fachleute“. Neu ist ein Knopf
+  „Kopieren“.
+
+- **GitHub-Releases**: Nach jedem Release legt ein Ablauf das GitHub-Release mit
+  den Versionshinweisen an. HACS zeigt beim Update der Integration dann die
+  Versionsnummer statt einer Commit-Kennung.
+
 ## 0.5.13
 
 - **Mit neuem Schlüssel herunterladen**: Verschlüsselt angekommene
