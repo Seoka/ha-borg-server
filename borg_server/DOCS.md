@@ -718,11 +718,17 @@ vorzeigen, speichert die App ohnehin nur als Prüfsumme.
 - Entschlüsselt sind die Geheimnisse nur im Arbeitsspeicher. sshd und
   Syncthing lesen ihre Schlüssel aus `/dev/shm`, nie aus dem Datenordner.
 - Unter **Einstellungen → Tresor → Hauptschlüssel anzeigen** zeigt die App
-  den Schlüssel nach einer Rückfrage an (64 Zeichen) und bietet die
-  Schlüsseldatei zum Herunterladen an. **Bitte einmal aufschreiben oder im
-  eigenen Passwort-Manager ablegen.** Mit dieser Datei öffnen auch
-  KeePassXC und KeePassDX die `keys.kdbx`: je Bereich eine Gruppe, je
-  Geheimnis ein Eintrag mit dem Inhalt als Anhang.
+  den Schlüssel nach einer Rückfrage an (64 Zeichen). **Diese 64 Zeichen
+  sicher aufbewahren**, zum Beispiel im Passwort-Manager oder ausgedruckt an
+  einem sicheren Ort. Mehr braucht es nicht. Geht er verloren, bleiben alle
+  Archive erhalten; verloren sind nur die Zugangsdaten der App (siehe „Ohne
+  Schlüssel neu anfangen“ unten). Der Tresor ist eine eigene Datei der App; der eigene
+  Passwort-Manager wird nicht verändert.
+- **Tresor mit KeePass öffnen** (KeePassXC, KeePassDX und andere Ableger):
+  Die `keys.kdbx` hat kein Passwort; KeePass öffnet sie nur mit der
+  Schlüsseldatei, die dieselben 64 Zeichen enthält. Sie steht unter
+  „Tresor mit KeePass öffnen“ zum Herunterladen. Darin je Bereich eine
+  Gruppe, je Geheimnis ein Eintrag mit dem Inhalt als Anhang.
 - **Nach einer Wiederherstellung aus einem HA-Backup oder an einem neuen
   Host** fehlt der Hauptschlüssel. Die App startet dann nur die Oberfläche
   und fragt oben nach dem Schlüssel (eintippen oder Schlüsseldatei wählen).

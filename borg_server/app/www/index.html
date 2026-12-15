@@ -447,21 +447,39 @@ cat ~/.ssh/borg_ha.pub</pre>
     </form>
     <div class="card" id="vault-card">
       <h2>Tresor</h2>
-      <p>Alle Geheimnisse der App (Host-Keys, Token, Backup-Schlüssel, MQTT-Passwörter, Syncthing-Schlüssel) liegen
-        verschlüsselt in <code>keys.kdbx</code>, einer KeePass-Datei. Der Hauptschlüssel steht nur in dieser App und
-        ist nicht in den Backups von Home Assistant. Nach einer Wiederherstellung aus einem HA-Backup oder an einem
-        neuen Host fragt die App nach ihm: Bitte aufschreiben oder die Schlüsseldatei sicher aufbewahren
-        (zum Beispiel im eigenen Passwort-Manager).</p>
+      <p>Die App bewahrt ihre eigenen Zugangsdaten verschlüsselt auf. Zum Öffnen braucht sie den <b>Hauptschlüssel</b>.
+        Den gibt es nur hier, er ist nicht in den Backups von Home Assistant. <b>Einmal anzeigen und sicher
+        aufbewahren</b>, zum Beispiel im Passwort-Manager oder ausgedruckt an einem sicheren Ort. Geht er verloren,
+        bleiben die Backups erhalten, aber die App muss ihre Zugänge neu einrichten (siehe ⓘ).</p>
+      <details class="info"><summary>Wann brauche ich ihn, und was geht ohne ihn verloren?</summary>
+        <p>Die App fragt nach dem Hauptschlüssel, wenn du Home Assistant aus einem Backup wiederherstellst oder die
+          App auf einen anderen Rechner umziehst.</p>
+        <p><b>Ohne ihn bleibt alles Gesicherte erhalten</b>: alle Archive auf der Platte lassen sich weiter ansehen,
+          herunterladen und wiederherstellen.</p>
+        <p><b>Verloren sind nur die Zugangsdaten der App</b>, sie muss neu anfangen:</p>
+        <ul>
+          <li>Rechner, die per SSH sichern, müssen dem neuen Host-Key einmal vertrauen.</li>
+          <li>Home Assistant bekommt einen neuen Zugang zum Backup-Speicherort.</li>
+          <li>Handys mit Syncthing müssen neu gekoppelt werden.</li>
+          <li>Backup-Schlüssel von Home Assistant, Passwörter eigener MQTT-Broker und Kennwörter der
+            Fritzbox-Sicherungen müssen neu eingetragen werden.</li>
+        </ul>
+        <p>Dein eigener Passwort-Manager wird von der App nicht angefasst.</p>
+      </details>
       <dl id="vault-info"></dl>
       <button type="button" class="ghost" id="vault-show">Hauptschlüssel anzeigen …</button>
       <div class="hidden" id="vault-key">
-        <p><b>Hauptschlüssel</b> (64 Zeichen, Leerzeichen sind egal):</p>
+        <p><b>Hauptschlüssel</b>: diese 64 Zeichen sicher aufbewahren (Leerzeichen sind egal).</p>
         <p><code id="vault-key-text"></code></p>
         <div class="row" style="justify-content:flex-start;gap:8px">
-          <a class="button ghost" id="vault-key-file" download="borg-server-master.keyx">Schlüsseldatei herunterladen</a>
+          <button type="button" class="ghost" id="vault-copy">Kopieren</button>
           <button type="button" class="ghost" id="vault-hide">Ausblenden</button>
         </div>
-        <p><small>Mit dieser Schlüsseldatei öffnen auch KeePassXC und KeePassDX die keys.kdbx.</small></p>
+        <details class="advanced"><summary>Tresor mit KeePass öffnen (KeePassXC, KeePassDX …)</summary>
+          <p>Der Tresor ist die Datei <code>keys.kdbx</code> im Datenordner der App. KeePass und seine Ableger öffnen sie
+            <b>ohne Passwort, nur mit dieser Schlüsseldatei</b> (sie enthält dieselben 64 Zeichen):</p>
+          <a class="button ghost" id="vault-key-file" download="borg-server-master.keyx">Schlüsseldatei herunterladen</a>
+        </details>
       </div>
     </div>
     <div class="card">
