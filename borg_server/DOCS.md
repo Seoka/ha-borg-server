@@ -724,11 +724,11 @@ vorzeigen, speichert die App ohnehin nur als Prüfsumme.
   Archive erhalten; verloren sind nur die Zugangsdaten der App (siehe „Ohne
   Schlüssel neu anfangen“ unten). Der Tresor ist eine eigene Datei der App; der eigene
   Passwort-Manager wird nicht verändert.
-- Nur wer die `keys.kdbx` selbst mit KeePassXC oder KeePassDX öffnen will:
-  Sie ist nicht mit einem Passwort gesperrt, sondern mit einer
-  Schlüsseldatei mit denselben 64 Zeichen. Die gibt es unter „Nur für
-  Fachleute“ zum Herunterladen. Darin je Bereich eine Gruppe, je Geheimnis
-  ein Eintrag mit dem Inhalt als Anhang.
+- **Tresor mit KeePass öffnen** (KeePassXC, KeePassDX und andere Ableger):
+  Die `keys.kdbx` hat kein Passwort; KeePass öffnet sie nur mit der
+  Schlüsseldatei, die dieselben 64 Zeichen enthält. Sie steht unter
+  „Tresor mit KeePass öffnen“ zum Herunterladen. Darin je Bereich eine
+  Gruppe, je Geheimnis ein Eintrag mit dem Inhalt als Anhang.
 - **Nach einer Wiederherstellung aus einem HA-Backup oder an einem neuen
   Host** fehlt der Hauptschlüssel. Die App startet dann nur die Oberfläche
   und fragt oben nach dem Schlüssel (eintippen oder Schlüsseldatei wählen).

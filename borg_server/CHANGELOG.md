@@ -5,7 +5,7 @@
 - **Tresor verständlicher**: Die Karte „Tresor“ sagt jetzt klar, dass die
   64 Zeichen sicher aufzubewahren sind (Passwort-Manager oder ausgedruckt)
   und was ohne sie verloren geht (nur Zugangsdaten, keine Backups). Die
-  Schlüsseldatei steht nur noch unter „Nur für Fachleute“. Neu ist ein Knopf
+  Schlüsseldatei steht eingeklappt unter „Tresor mit KeePass öffnen“. Neu ist ein Knopf
   „Kopieren“.
 
 - **GitHub-Releases**: Nach jedem Release legt ein Ablauf das GitHub-Release mit

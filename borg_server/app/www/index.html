@@ -475,10 +475,9 @@ cat ~/.ssh/borg_ha.pub</pre>
           <button type="button" class="ghost" id="vault-copy">Kopieren</button>
           <button type="button" class="ghost" id="vault-hide">Ausblenden</button>
         </div>
-        <details class="advanced"><summary>Nur für Fachleute: Tresor-Datei selbst öffnen</summary>
-          <p>Der Tresor ist die Datei <code>keys.kdbx</code> im Datenordner der App, im KeePass-Format. Sie ist nicht mit
-            einem Passwort gesperrt, sondern mit einer Schlüsseldatei, die dieselben 64 Zeichen enthält. Wer sie mit
-            KeePassXC oder KeePassDX öffnen will, braucht diese Datei:</p>
+        <details class="advanced"><summary>Tresor mit KeePass öffnen (KeePassXC, KeePassDX …)</summary>
+          <p>Der Tresor ist die Datei <code>keys.kdbx</code> im Datenordner der App. KeePass und seine Ableger öffnen sie
+            <b>ohne Passwort, nur mit dieser Schlüsseldatei</b> (sie enthält dieselben 64 Zeichen):</p>
           <a class="button ghost" id="vault-key-file" download="borg-server-master.keyx">Schlüsseldatei herunterladen</a>
         </details>
       </div>
