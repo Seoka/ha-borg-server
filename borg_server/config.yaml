@@ -50,9 +50,11 @@ panel_title: Borg Backup
 
 # /data enthält Clients, Einstellungen, Status und den Tresor keys.kdbx, keine Repos.
 # Der Hauptschlüssel des Tresors bleibt draußen: Ein HA-Backup allein öffnet keys.kdbx nicht.
+# Den Schlüssel für die (nur lokale, unbenutzte) HTTPS-Oberfläche von Syncthing erzeugt Syncthing bei Bedarf neu.
 backup: hot
 backup_exclude:
   - "vault/*"
+  - "syncthing/https-key.pem"
 
 options:
   hdd_idle_minutes: 0
