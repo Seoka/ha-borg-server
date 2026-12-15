@@ -1,5 +1,21 @@
 # Release Notes
 
+## 0.5.14 – Tresor verständlicher, Versionsnummern in HACS
+
+### Neu
+
+- **Tresor-Karte verständlicher.** Sie sagt klar, dass die 64 Zeichen des
+  Hauptschlüssels sicher aufzubewahren sind (Passwort-Manager oder
+  ausgedruckt) und was ohne sie verloren geht: nur die Zugangsdaten der App,
+  nie die Backups. Die Schlüsseldatei steht eingeklappt unter „Tresor mit
+  KeePass öffnen“, neu ist ein Knopf „Kopieren“.
+- **Versionsnummern statt Commit-Kennungen in HACS.** Zu jedem Release
+  entsteht automatisch ein GitHub-Release mit diesen Hinweisen.
+
+### Geändert
+
+- Basis-Image auf Alpine 3.25.0 aktualisiert.
+
 ## 0.5.13 – Fritzbox-Sicherungen, Tresor für Geheimnisse, neue Schlüssel beim Herunterladen
 
 ### Neu

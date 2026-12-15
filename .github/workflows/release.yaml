@@ -1,0 +1,57 @@
+# Release auf GitHub: Nach jedem grünen CI-Lauf auf main (Push) legt dieser Ablauf
+# das GitHub-Release v<Version> an, wenn es noch fehlt. Version aus
+# borg_server/config.yaml, Titel und Text aus dem passenden Abschnitt von
+# RELEASE_NOTES.md. HACS zeigt dann beim Update der Integration die
+# Versionsnummer statt der Commit-Kennung.
+#
+# Versionen mit Kennung (z. B. 0.5.14-develop) bekommen kein Release.
+name: Release
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: GitHub-Release anlegen
+    if: >-
+      github.event_name == 'workflow_dispatch' || (
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+      - name: Version und Text bestimmen
+        id: info
+        run: |
+          version=$(sed -n 's/^version: *"\{0,1\}\([^" ]*\)"\{0,1\} *$/\1/p' borg_server/config.yaml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          python3 tools/release_notes.py "$version" notes.md title.txt
+          echo "title=$(cat title.txt)" >> "$GITHUB_OUTPUT"
+      - name: Release anlegen
+        if: ${{ !contains(steps.info.outputs.version, '-') }}
+        env:
+          VERSION: ${{ steps.info.outputs.version }}
+          TITLE: ${{ steps.info.outputs.title }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "Release v$VERSION gibt es schon."
+            exit 0
+          fi
+          gh release create "v$VERSION" --target "$SHA" --title "$TITLE" --notes-file notes.md
