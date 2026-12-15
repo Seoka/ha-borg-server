@@ -13,6 +13,7 @@ import threading
 import time
 
 from . import util, vault
+from .i18n import tr
 
 KEY_DIR = os.path.join(util.DATA_DIR, "ssh")
 ED25519 = os.path.join(KEY_DIR, "ssh_host_ed25519_key")
@@ -93,7 +94,7 @@ class Sshd:
                 return
             r = util.run(["/usr/sbin/sshd", "-t"])
             if r.returncode != 0:
-                raise RuntimeError(f"sshd-Konfiguration ungültig: {r.stderr.strip()}")
+                raise RuntimeError(tr("sshd-Konfiguration ungültig: {error}", error=r.stderr.strip()))
             self.wanted = True
             self.thread = threading.Thread(target=self._loop, daemon=True, name="sshd")
             self.thread.start()

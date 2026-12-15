@@ -15,6 +15,7 @@ from borg.logger import setup_logging
 from borg.repository import Repository
 
 from . import buffer, manifest
+from .i18n import tr
 
 LOCK_WAIT = 12 * 3600
 
@@ -47,7 +48,7 @@ def merge_into(repository, key, buf, metas, extra_objects=None, keep_renamed_ori
             aid = bytes.fromhex(a["id"])
             cur = archives.get(name.encode())
             if cur is not None and cur[b"id"] != aid:
-                raise MergeConflict(f"Archivname {name} ist im Repo schon vergeben.")
+                raise MergeConflict(tr("Archivname {name} ist im Repo schon vergeben.", name=name))
             archives[name.encode()] = manifest.archive_entry(a)
             added.append(name)
         for name in u.data.get("removes", []):

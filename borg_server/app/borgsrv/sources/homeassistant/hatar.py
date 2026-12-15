@@ -22,6 +22,7 @@ import tarfile
 
 from securetar import SecureTarError
 
+from ...i18n import tr
 from . import hacrypt
 
 COMMENT_PREFIX = "ha1:"
@@ -137,7 +138,7 @@ def flatten(src, lay, out, keyring=None):
                 continue
             inner, im = _open_inner(outer, m, keyring, e.get("secure"))
             if inner is None:
-                raise RuntimeError(f"{m.name} lässt sich nicht mehr öffnen.")
+                raise RuntimeError(tr("{name} lässt sich nicht mehr öffnen.", name=m.name))
             prefix = e["dir"] + "/"
             while im is not None:
                 rel = _plain(im.name)
@@ -220,7 +221,7 @@ def _add_plain(info, inner_path, out):
 
 def _add_encrypted(info, inner_path, secure, keyring, out):
     if keyring is None:
-        raise hacrypt.MissingKey("Für dieses Backup ist kein HA-Backup-Schlüssel hinterlegt.")
+        raise hacrypt.MissingKey(tr("Für dieses Backup ist kein HA-Backup-Schlüssel hinterlegt."))
     with open(inner_path, "rb") as plain, keyring.encrypted(secure["key"], secure["version"], plain,
                                                             os.path.getsize(inner_path)) as encrypted:
         info.size = encrypted.ciphertext_size
@@ -230,7 +231,7 @@ def _add_encrypted(info, inner_path, secure, keyring, out):
 def _rebuild_plain_file(entry, info, members, out):
     member = members.current
     if member is None or member.name.rstrip("/") != entry["path"]:
-        raise LayoutMismatch(f"Archiv passt nicht zum Aufbau ({entry['path']}).")
+        raise LayoutMismatch(tr("Archiv passt nicht zum Aufbau ({path}).", path=entry['path']))
     info.size = member.size
     out.addfile(info, members.tar.extractfile(member))
     members.advance()

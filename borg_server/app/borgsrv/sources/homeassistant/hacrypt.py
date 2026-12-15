@@ -20,6 +20,7 @@ from securetar import (
     SecureTarRootKeyContext,
 )
 
+from ...i18n import tr
 from . import hakeys
 
 MAGIC = b"SecureTar"
@@ -88,7 +89,7 @@ class KeyRing:
         """Klartext-Stream (read) des verschlüsselten inneren Archivs ``fileobj`` mit ``size`` Bytes."""
         header = SecureTarHeader.from_bytes(fileobj)
         if header.version not in SUPPORTED_VERSIONS:
-            raise ValueError(f"SecureTar-Version {header.version} wird nicht unterstützt.")
+            raise ValueError(tr("SecureTar-Version {version} wird nicht unterstützt.", version=header.version))
         context = self._read_context(key_fingerprint, header)
         material = context.restore_key_material(header)
         return context.stream_factory.create_decrypt_reader(fileobj, material, size - header.size,
@@ -112,7 +113,7 @@ class KeyRing:
 
     def _key(self, key_fingerprint):
         if key_fingerprint not in self._keys:
-            raise MissingKey("Für dieses Backup ist der HA-Backup-Schlüssel nicht (mehr) hinterlegt.")
+            raise MissingKey(tr("Für dieses Backup ist der HA-Backup-Schlüssel nicht (mehr) hinterlegt."))
         return self._keys[key_fingerprint]
 
 

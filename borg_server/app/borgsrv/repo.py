@@ -17,6 +17,7 @@ import threading
 from contextlib import contextmanager
 
 from . import naming, util
+from .i18n import tr
 
 REPO = os.path.join(util.MOUNT_POINT, "borg")
 WORK = os.path.join(util.MOUNT_POINT, ".borgsrv")
@@ -103,7 +104,7 @@ def short_error(r):
     """Letzte aussagekräftige Zeile (ohne borgs Fußzeilen nach einem Traceback)."""
     lines = [x for x in (r.stdout + r.stderr).strip().splitlines()
              if x.strip() and not x.strip().startswith(_FOOTER)]
-    return (lines[-1] if lines else "unbekannter Fehler")[:300]
+    return (lines[-1] if lines else tr("unbekannter Fehler"))[:300]
 
 
 def write(args, timeout=None):
@@ -170,7 +171,7 @@ def ensure(template, clients):
     r = util.borg(["init", "--encryption=none", "--make-parent-dirs", REPO], timeout=300)
     if r.returncode != 0:
         shutil.rmtree(REPO, ignore_errors=True)
-        raise RepoError(f"Repo anlegen fehlgeschlagen: {short_error(r)}")
+        raise RepoError(tr("Repo anlegen fehlgeschlagen: {error}", error=short_error(r)))
     util.log.info(f"Gemeinsames Repo angelegt: {REPO}")
 
 
@@ -193,7 +194,7 @@ def clear_stale_locks():
                       for h in os.listdir(os.path.join(d, "lock.exclusive"))})
     r = util.borg(["break-lock", REPO], timeout=120)
     if r.returncode != 0:
-        raise RepoError(f"Verwaiste Sperre ließ sich nicht aufheben: {short_error(r)}")
+        raise RepoError(tr("Verwaiste Sperre ließ sich nicht aufheben: {error}", error=short_error(r)))
     return holders or ["unbekannt"]
 
 

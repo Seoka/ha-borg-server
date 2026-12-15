@@ -10,14 +10,16 @@ alle oder nur bestimmte. Passwörter verlassen die App nicht.
 import re
 import secrets
 
+from .i18n import tr, tr_later
+
 SUPERVISOR = "homeassistant"
 SOURCE_SUPERVISOR = "supervisor"
 SOURCE_OWN = "own"
 DATA_GROUPS = {
-    "disk": "Platte & Speicher",
-    "smart": "SMART & Temperatur",
-    "maintenance": "Wartung",
-    "clients": "Clients",
+    "disk": tr_later("Platte & Speicher"),
+    "smart": tr_later("SMART & Temperatur"),
+    "maintenance": tr_later("Wartung"),
+    "clients": tr_later("Clients"),
 }
 ALL_DATA = list(DATA_GROUPS)
 ALL_CLIENTS = None
@@ -37,7 +39,7 @@ class BrokerError(ValueError):
 
 def supervisor_broker(enabled=True):
     """Der Broker des eigenen Home Assistant mit allen Daten."""
-    return {"id": SUPERVISOR, "source": SOURCE_SUPERVISOR, "name": "Home Assistant (dieser Host)",
+    return {"id": SUPERVISOR, "source": SOURCE_SUPERVISOR, "name": tr("Home Assistant (dieser Host)"),
             "enabled": enabled, "data": list(ALL_DATA), "clients": ALL_CLIENTS}
 
 
@@ -88,11 +90,11 @@ def public_view(brokers):
 def validate(entries, existing):
     """Broker-Liste aus der Oberfläche prüfen; leeres Passwort lässt das gespeicherte stehen."""
     if not isinstance(entries, list):
-        raise BrokerError("MQTT: Liste der Broker erwartet.")
+        raise BrokerError(tr("MQTT: Liste der Broker erwartet."))
     by_id = {b["id"]: b for b in existing}
     brokers = [_validated_entry(e, by_id) for e in entries]
     if sum(b["source"] == SOURCE_OWN for b in brokers) > MAX_BROKERS:
-        raise BrokerError(f"MQTT: höchstens {MAX_BROKERS} eigene Broker.")
+        raise BrokerError(tr("MQTT: höchstens {max_brokers} eigene Broker.", max_brokers=MAX_BROKERS))
     _ensure_unique(brokers)
     if not any(b["id"] == SUPERVISOR for b in brokers):
         brokers.insert(0, by_id.get(SUPERVISOR) or supervisor_broker(enabled=False))
@@ -101,7 +103,7 @@ def validate(entries, existing):
 
 def _validated_entry(entry, by_id):
     if not isinstance(entry, dict):
-        raise BrokerError("MQTT: ungültiger Eintrag.")
+        raise BrokerError(tr("MQTT: ungültiger Eintrag."))
     broker_id = str(entry.get("id") or "")
     if broker_id == SUPERVISOR:
         return _validated_supervisor(entry)
@@ -116,9 +118,9 @@ def _validated_supervisor(entry):
 def _validated_own(entry, previous):
     host = str(entry.get("host") or "").strip()
     if not host:
-        raise BrokerError("MQTT: Jeder eigene Broker braucht eine Adresse.")
+        raise BrokerError(tr("MQTT: Jeder eigene Broker braucht eine Adresse."))
     if not HOST_RE.match(host):
-        raise BrokerError(f"MQTT-Broker „{host}“: Hostname oder IP ohne Port.")
+        raise BrokerError(tr("MQTT-Broker „{host}“: Hostname oder IP ohne Port.", host=host))
     user = str(entry.get("user") or "").strip()
     password = str(entry.get(SECRET) or "") or (previous or {}).get(SECRET, "")
     return {"id": previous["id"] if previous else new_id(), "source": SOURCE_OWN,
@@ -130,7 +132,7 @@ def _validated_own(entry, previous):
 def _validated_name(entry, host):
     name = str(entry.get("name") or "").strip() or host
     if len(name) > MAX_NAME:
-        raise BrokerError(f"MQTT: Name höchstens {MAX_NAME} Zeichen.")
+        raise BrokerError(tr("MQTT: Name höchstens {max_name} Zeichen.", max_name=MAX_NAME))
     return name
 
 
@@ -138,16 +140,16 @@ def _validated_port(value, host):
     try:
         port = int(value or 1883)
     except (TypeError, ValueError) as e:
-        raise BrokerError(f"MQTT-Broker „{host}“: Port ist eine Zahl.") from e
+        raise BrokerError(tr("MQTT-Broker „{host}“: Port ist eine Zahl.", host=host)) from e
     if not 1 <= port <= 65535:
-        raise BrokerError(f"MQTT-Broker „{host}“: Port 1 bis 65535.")
+        raise BrokerError(tr("MQTT-Broker „{host}“: Port 1 bis 65535.", host=host))
     return port
 
 
 def _validated_selection(entry):
     data = entry.get("data", ALL_DATA)
     if not isinstance(data, list) or any(d not in DATA_GROUPS for d in data):
-        raise BrokerError("MQTT: unbekannte Datengruppe.")
+        raise BrokerError(tr("MQTT: unbekannte Datengruppe."))
     return {"data": [d for d in ALL_DATA if d in data], "clients": _validated_clients(entry.get("clients"))}
 
 
@@ -155,7 +157,7 @@ def _validated_clients(clients):
     if clients is ALL_CLIENTS:
         return ALL_CLIENTS
     if not isinstance(clients, list) or not all(isinstance(c, str) and CLIENT_NAME_RE.match(c) for c in clients):
-        raise BrokerError("MQTT: Clients als Liste von Namen.")
+        raise BrokerError(tr("MQTT: Clients als Liste von Namen."))
     return sorted(set(clients))
 
 
@@ -164,7 +166,7 @@ def _ensure_unique(brokers):
     for b in brokers:
         key = b["id"] if b["source"] == SOURCE_SUPERVISOR else (b["host"].lower(), b["port"])
         if key in seen:
-            raise BrokerError(f"MQTT: „{b['name']}“ steht doppelt in der Liste.")
+            raise BrokerError(tr("MQTT: „{name}“ steht doppelt in der Liste.", name=b['name']))
         seen.add(key)
 
 

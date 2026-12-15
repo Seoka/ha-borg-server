@@ -14,7 +14,8 @@ Schlüssel weiter zum Zurückbauen. Erkannt wird ein Schlüssel am Fingerabdruck
 import hashlib
 import threading
 
-from . import store, util, vault
+from ... import core, util, vault
+from ...i18n import tr
 
 KEYS_SECRET = "ha_backup_keys.json"
 MAX_LENGTH = 256
@@ -23,7 +24,7 @@ FINGERPRINT_DOMAIN = b"borg-server/ha-backup-key\0"
 _lock = threading.RLock()
 
 
-class InvalidKey(store.ValidationError):
+class InvalidKey(core.ValidationError):
     """Eingegebener Schlüssel ist ungültig; die Meldung ist für den Nutzer gedacht."""
 
 
@@ -58,11 +59,11 @@ def status(client):
 def _validated(key):
     key = (key or "").strip()
     if not key:
-        raise InvalidKey("Bitte den Schlüssel eintragen.")
+        raise InvalidKey(tr("Bitte den Schlüssel eintragen."))
     if len(key) > MAX_LENGTH:
-        raise InvalidKey(f"Der Schlüssel ist zu lang (höchstens {MAX_LENGTH} Zeichen).")
+        raise InvalidKey(tr("Der Schlüssel ist zu lang (höchstens {max_length} Zeichen).", max_length=MAX_LENGTH))
     if any(ord(ch) < 32 for ch in key):
-        raise InvalidKey("Der Schlüssel enthält Steuerzeichen.")
+        raise InvalidKey(tr("Der Schlüssel enthält Steuerzeichen."))
     return key
 
 

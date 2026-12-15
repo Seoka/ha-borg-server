@@ -41,6 +41,7 @@ from borg.remote import RepositoryServer
 from borg.repository import Repository
 
 from . import buffer, manifest, merge, naming
+from .i18n import tr
 from .readview import ReadView
 from .sessionstatus import SessionStatus
 
@@ -118,7 +119,7 @@ class GuardedServer(RepositoryServer):
              make_parent_dirs=False):
         """Repo öffnen: im Puffermodus ohne Sperre über die ReadView, sonst exklusiv gesperrt."""
         if create:
-            raise Denied("Das Repo legt die App an, borg init ist nicht nötig.")
+            raise Denied(tr("Das Repo legt die App an, borg init ist nicht nötig."))
         self.lock_wait = max(lock_wait or 0, self.lock_wait)
         if self.buf and self.buf.ready():
             self._open_buffered()
@@ -173,7 +174,7 @@ class GuardedServer(RepositoryServer):
     def _check_plaintext(self):
         cdata = self._raw_get(MANIFEST_ID)
         if cdata[0] != PLAINTEXT:
-            raise Denied("Das Repo ist verschlüsselt; der Wächter kann es nicht prüfen.")
+            raise Denied(tr("Das Repo ist verschlüsselt; der Wächter kann es nicht prüfen."))
 
     def _in_buffer(self, id):
         if self.own_unit is not None and id in self.own_unit:
@@ -297,7 +298,7 @@ class GuardedServer(RepositoryServer):
 
     def _put_manifest(self, cdata):
         if cdata[0] != PLAINTEXT:
-            raise Denied("Nur unverschlüsselte Daten.")
+            raise Denied(tr("Nur unverschlüsselte Daten."))
         d, _ = self.key.unpack_and_verify_manifest(self.key.decrypt(None, cdata))
         client_manifest = ManifestItem(internal_dict=d)
         wanted = {manifest.as_text(k): v for k, v in client_manifest.archives.items()}
@@ -322,14 +323,14 @@ class GuardedServer(RepositoryServer):
 
     def _drop_own_checkpoint(self, client_name, archives):
         if client_name not in self.repo_name_for_client_name:
-            raise Denied(f"Archive löschen, umbenennen oder ersetzen ist nicht erlaubt ({client_name}).")
+            raise Denied(tr("Archive löschen, umbenennen oder ersetzen ist nicht erlaubt ({client_name}).", client_name=client_name))
         own_checkpoint = self.repo_name_for_client_name.pop(client_name)
         archives.pop(own_checkpoint.encode(), None)
         self.new_archives.pop(own_checkpoint, None)
 
     def _add_new_archive(self, client_name, client_id, archives):
         if client_id not in self.written_ids:
-            raise Denied(f"Nur neu geschriebene Archive dürfen hinzukommen ({client_name}).")
+            raise Denied(tr("Nur neu geschriebene Archive dürfen hinzukommen ({client_name}).", client_name=client_name))
         name, archive_id, start = self._adopt_with_schema_name(client_name, client_id, archives)
         archives[name.encode()] = {b"id": archive_id, b"time": start.encode()}
         self.new_archives[name] = {"id": archive_id.hex(), "time": start}
@@ -392,14 +393,14 @@ class GuardedServer(RepositoryServer):
         try:
             self.key.decrypt(id, data)
         except IntegrityError as e:
-            raise Denied("Daten passen nicht zu ihrer ID.") from e
+            raise Denied(tr("Daten passen nicht zu ihrer ID.")) from e
 
     def put(self, id, data, wait=True):
         """Objekt speichern: nur unverschlüsselt, passend zur ID, vorhandene Objekte nie überschreiben."""
         if id == MANIFEST_ID:
             return self._put_manifest(data)
         if not data or data[0] != PLAINTEXT:
-            raise Denied("Nur unverschlüsselte Daten (das Repo ist mit --encryption=none angelegt).")
+            raise Denied(tr("Nur unverschlüsselte Daten (das Repo ist mit --encryption=none angelegt)."))
         self._verify_id_matches_data(id, data)
         if self._has(id):
             return None
@@ -457,33 +458,33 @@ class GuardedServer(RepositoryServer):
         return len(self.repository)
 
     def _deny(self, what):
-        raise Denied(f"{what} ist für Clients gesperrt; das übernimmt die App.")
+        raise Denied(tr("{what} ist für Clients gesperrt; das übernimmt die App.", what=what))
 
     def list(self, limit=None, marker=None):
         """Gesperrt."""
-        self._deny("Auflisten aller Objekte")
+        self._deny(tr("Auflisten aller Objekte"))
 
     def scan(self, limit=None, marker=None):
         """Gesperrt."""
-        self._deny("Auflisten aller Objekte")
+        self._deny(tr("Auflisten aller Objekte"))
 
     def check(self, repair=False, save_space=False, max_duration=0):
         self._deny("borg check")
 
     def destroy(self):
-        self._deny("Repo löschen")
+        self._deny(tr("Repo löschen"))
 
     def break_lock(self):
-        self._deny("Sperre brechen")
+        self._deny(tr("Sperre brechen"))
 
     def save_key(self, keydata):
-        self._deny("Schlüssel ändern")
+        self._deny(tr("Schlüssel ändern"))
 
     def get_free_nonce(self):
-        self._deny("Verschlüsselung")
+        self._deny(tr("Verschlüsselung"))
 
     def commit_nonce_reservation(self, next_unreserved, start_nonce):
-        self._deny("Verschlüsselung")
+        self._deny(tr("Verschlüsselung"))
 
     def inject_exception(self, kind):
         self._deny("Testaufruf")

@@ -13,6 +13,8 @@ import datetime as dt
 import re
 from collections import namedtuple
 
+from .i18n import tr, tr_later
+
 DEFAULT_TEMPLATE = "{clientname}-{now:YYYY-MM-DD-HH-mm-ss}"
 OLD_DEFAULT = "{clientname}-YYYY-MM-DD-HH-mm-ss"
 DEFAULT_DATE_FORMAT = "YYYY-MM-DD-HH-mm-ss"
@@ -42,44 +44,43 @@ def _one_of(words):
 
 
 DATE_TOKENS = {
-    "YYYY": DateToken("Jahr, vierstellig", lambda t: f"{t.year:04d}", r"\d{4}"),
-    "YY": DateToken("Jahr, zweistellig", lambda t: f"{t.year % 100:02d}", r"\d{2}"),
-    "Q": DateToken("Quartal 1–4", lambda t: str((t.month - 1) // 3 + 1), r"[1-4]"),
-    "MMMM": DateToken("Monatsname", lambda t: MONTHS[t.month - 1], _one_of(MONTHS)),
-    "MMM": DateToken("Monatsname kurz", lambda t: MONTHS_SHORT[t.month - 1], _one_of(MONTHS_SHORT)),
-    "MM": DateToken("Monat 01–12", lambda t: f"{t.month:02d}", r"\d{2}"),
-    "M": DateToken("Monat 1–12", lambda t: str(t.month), r"\d{1,2}"),
-    "GGGG": DateToken("Jahr der Kalenderwoche (ISO)", lambda t: f"{t.isocalendar()[0]:04d}", r"\d{4}"),
-    "WW": DateToken("Kalenderwoche 01–53 (ISO)", lambda t: f"{t.isocalendar()[1]:02d}", r"\d{2}"),
-    "W": DateToken("Kalenderwoche 1–53 (ISO)", lambda t: str(t.isocalendar()[1]), r"\d{1,2}"),
-    "DDDD": DateToken("Tag im Jahr 001–366", lambda t: f"{t.timetuple().tm_yday:03d}", r"\d{3}"),
-    "DDD": DateToken("Tag im Jahr 1–366", lambda t: str(t.timetuple().tm_yday), r"\d{1,3}"),
-    "DD": DateToken("Tag 01–31", lambda t: f"{t.day:02d}", r"\d{2}"),
-    "D": DateToken("Tag 1–31", lambda t: str(t.day), r"\d{1,2}"),
-    "dddd": DateToken("Wochentag", lambda t: DAYS[t.weekday()], _one_of(DAYS)),
-    "ddd": DateToken("Wochentag kurz", lambda t: DAYS_SHORT[t.weekday()], _one_of(DAYS_SHORT)),
-    "E": DateToken("Wochentag 1–7 (Mo = 1)", lambda t: str(t.isoweekday()), r"[1-7]"),
-    "HH": DateToken("Stunde 00–23", lambda t: f"{t.hour:02d}", r"\d{2}"),
-    "H": DateToken("Stunde 0–23", lambda t: str(t.hour), r"\d{1,2}"),
-    "mm": DateToken("Minute 00–59", lambda t: f"{t.minute:02d}", r"\d{2}"),
-    "m": DateToken("Minute 0–59", lambda t: str(t.minute), r"\d{1,2}"),
-    "ss": DateToken("Sekunde 00–59", lambda t: f"{t.second:02d}", r"\d{2}"),
-    "s": DateToken("Sekunde 0–59", lambda t: str(t.second), r"\d{1,2}"),
-    "SSSSSS": DateToken("Mikrosekunden", lambda t: f"{t.microsecond:06d}", r"\d{6}"),
-    "SSS": DateToken("Millisekunden", lambda t: f"{t.microsecond // 1000:03d}", r"\d{3}"),
-    "SS": DateToken("Hundertstel", lambda t: f"{t.microsecond // 10000:02d}", r"\d{2}"),
-    "S": DateToken("Zehntel", lambda t: str(t.microsecond // 100000), r"\d"),
-    "X": DateToken("Unix-Zeit in Sekunden", lambda t: str(int(t.timestamp())), r"\d+"),
+    "YYYY": DateToken(tr_later("Jahr, vierstellig"), lambda t: f"{t.year:04d}", r"\d{4}"),
+    "YY": DateToken(tr_later("Jahr, zweistellig"), lambda t: f"{t.year % 100:02d}", r"\d{2}"),
+    "Q": DateToken(tr_later("Quartal 1–4"), lambda t: str((t.month - 1) // 3 + 1), r"[1-4]"),
+    "MMMM": DateToken(tr_later("Monatsname"), lambda t: MONTHS[t.month - 1], _one_of(MONTHS)),
+    "MMM": DateToken(tr_later("Monatsname kurz"), lambda t: MONTHS_SHORT[t.month - 1], _one_of(MONTHS_SHORT)),
+    "MM": DateToken(tr_later("Monat 01–12"), lambda t: f"{t.month:02d}", r"\d{2}"),
+    "M": DateToken(tr_later("Monat 1–12"), lambda t: str(t.month), r"\d{1,2}"),
+    "GGGG": DateToken(tr_later("Jahr der Kalenderwoche (ISO)"), lambda t: f"{t.isocalendar()[0]:04d}", r"\d{4}"),
+    "WW": DateToken(tr_later("Kalenderwoche 01–53 (ISO)"), lambda t: f"{t.isocalendar()[1]:02d}", r"\d{2}"),
+    "W": DateToken(tr_later("Kalenderwoche 1–53 (ISO)"), lambda t: str(t.isocalendar()[1]), r"\d{1,2}"),
+    "DDDD": DateToken(tr_later("Tag im Jahr 001–366"), lambda t: f"{t.timetuple().tm_yday:03d}", r"\d{3}"),
+    "DDD": DateToken(tr_later("Tag im Jahr 1–366"), lambda t: str(t.timetuple().tm_yday), r"\d{1,3}"),
+    "DD": DateToken(tr_later("Tag 01–31"), lambda t: f"{t.day:02d}", r"\d{2}"),
+    "D": DateToken(tr_later("Tag 1–31"), lambda t: str(t.day), r"\d{1,2}"),
+    "dddd": DateToken(tr_later("Wochentag"), lambda t: DAYS[t.weekday()], _one_of(DAYS)),
+    "ddd": DateToken(tr_later("Wochentag kurz"), lambda t: DAYS_SHORT[t.weekday()], _one_of(DAYS_SHORT)),
+    "E": DateToken(tr_later("Wochentag 1–7 (Mo = 1)"), lambda t: str(t.isoweekday()), r"[1-7]"),
+    "HH": DateToken(tr_later("Stunde 00–23"), lambda t: f"{t.hour:02d}", r"\d{2}"),
+    "H": DateToken(tr_later("Stunde 0–23"), lambda t: str(t.hour), r"\d{1,2}"),
+    "mm": DateToken(tr_later("Minute 00–59"), lambda t: f"{t.minute:02d}", r"\d{2}"),
+    "m": DateToken(tr_later("Minute 0–59"), lambda t: str(t.minute), r"\d{1,2}"),
+    "ss": DateToken(tr_later("Sekunde 00–59"), lambda t: f"{t.second:02d}", r"\d{2}"),
+    "s": DateToken(tr_later("Sekunde 0–59"), lambda t: str(t.second), r"\d{1,2}"),
+    "SSSSSS": DateToken(tr_later("Mikrosekunden"), lambda t: f"{t.microsecond:06d}", r"\d{6}"),
+    "SSS": DateToken(tr_later("Millisekunden"), lambda t: f"{t.microsecond // 1000:03d}", r"\d{3}"),
+    "SS": DateToken(tr_later("Hundertstel"), lambda t: f"{t.microsecond // 10000:02d}", r"\d{2}"),
+    "S": DateToken(tr_later("Zehntel"), lambda t: str(t.microsecond // 100000), r"\d"),
+    "X": DateToken(tr_later("Unix-Zeit in Sekunden"), lambda t: str(int(t.timestamp())), r"\d+"),
 }
 _TOKENS_LONGEST_FIRST = sorted(DATE_TOKENS, key=len, reverse=True)
 
 VARIABLES = {
-    "clientname": Variable("Name des Clients (Pflicht, genau einmal)", "{clientname}"),
-    "now": Variable("Startzeit des Backups, Ortszeit. Format nach dem Doppelpunkt, ohne Format "
-                    + DEFAULT_DATE_FORMAT, "{now:YYYY-MM-DD-HH-mm-ss}"),
-    "utcnow": Variable("Startzeit des Backups in UTC", "{utcnow:YYYY-MM-DD-HH-mm-ss}"),
-    "end": Variable("Endzeit des Backups, Ortszeit", "{end:HH-mm}"),
-    "counter": Variable("Laufende Nummer der Backups dieses Clients; {counter:4} = vierstellig mit Nullen",
+    "clientname": Variable(tr_later("Name des Clients (Pflicht, genau einmal)"), "{clientname}"),
+    "now": Variable(tr_later("Startzeit des Backups, Ortszeit. Format nach dem Doppelpunkt, ohne Format {format}"), "{now:YYYY-MM-DD-HH-mm-ss}"),
+    "utcnow": Variable(tr_later("Startzeit des Backups in UTC"), "{utcnow:YYYY-MM-DD-HH-mm-ss}"),
+    "end": Variable(tr_later("Endzeit des Backups, Ortszeit"), "{end:HH-mm}"),
+    "counter": Variable(tr_later("Laufende Nummer der Backups dieses Clients; {{counter:4}} = vierstellig mit Nullen"),
                         "{counter:4}"),
 }
 TIME_VARS = ("now", "utcnow", "end")
@@ -100,7 +101,7 @@ def _date_parts(fmt):
         if fmt[i] == "[":
             end = fmt.find("]", i)
             if end < 0:
-                raise TemplateError("Im Datumsformat fehlt eine schließende ].")
+                raise TemplateError(tr("Im Datumsformat fehlt eine schließende ]."))
             out.extend(DateLiteral(c) for c in fmt[i + 1:end])
             i = end + 1
             continue
@@ -118,22 +119,22 @@ def _check_variable_argument(name, arg):
     if name in TIME_VARS:
         for part in _date_parts(arg or DEFAULT_DATE_FORMAT):
             if isinstance(part, DateLiteral) and not LITERAL_RE.match(part.text):
-                raise TemplateError(f"Zeichen „{part.text}“ ist im Datumsformat nicht erlaubt.")
+                raise TemplateError(tr("Zeichen „{char}“ ist im Datumsformat nicht erlaubt.", char=part.text))
     elif name == "counter":
         if arg and not re.fullmatch(r"[1-9]", arg):
-            raise TemplateError("{counter:N}: N ist die Stellenzahl 1–9.")
+            raise TemplateError(tr("{counter:N}: N ist die Stellenzahl 1–9."))
     elif arg:
-        raise TemplateError(f"{{{name}}} hat kein Format.")
+        raise TemplateError(tr("{{{name}}} hat kein Format.", name=name))
 
 
 def _placeholder_at(template, i):
     end = template.find("}", i)
     if end < 0:
-        raise TemplateError("Im Namensschema fehlt eine schließende }.")
+        raise TemplateError(tr("Im Namensschema fehlt eine schließende }."))
     name, _, arg = template[i + 1:end].partition(":")
     if name not in VARIABLES:
-        raise TemplateError(f"Unbekannte Variable {{{name}}}. Erlaubt: "
-                            + ", ".join("{" + v + "}" for v in VARIABLES))
+        raise TemplateError(tr("Unbekannte Variable {{{name}}}. Erlaubt: {allowed}", name=name,
+                               allowed=", ".join("{" + v + "}" for v in VARIABLES)))
     _check_variable_argument(name, arg)
     return Placeholder(name, arg), end + 1
 
@@ -148,9 +149,9 @@ def parts(template):
             out.append(placeholder)
             continue
         if c == "}":
-            raise TemplateError("Im Namensschema steht eine } ohne {.")
+            raise TemplateError(tr("Im Namensschema steht eine } ohne {."))
         if not LITERAL_RE.match(c):
-            raise TemplateError(f"Zeichen „{c}“ ist im Namensschema nicht erlaubt (nur A–Z, a–z, 0–9, . - _).")
+            raise TemplateError(tr("Zeichen „{c}“ ist im Namensschema nicht erlaubt (nur A–Z, a–z, 0–9, . - _).", c=c))
         out.append(Literal(c))
         i += 1
     return out
@@ -159,18 +160,18 @@ def parts(template):
 def _check_variables(template_parts):
     names = [p.name for p in template_parts if isinstance(p, Placeholder)]
     if names.count("clientname") != 1:
-        raise TemplateError("Das Namensschema braucht genau einmal {clientname}.")
+        raise TemplateError(tr("Das Namensschema braucht genau einmal {clientname}."))
     if not any(n in TIME_VARS for n in names):
-        raise TemplateError("Das Namensschema braucht einen Zeitpunkt: {now:…}, {utcnow:…} oder {end:…}.")
+        raise TemplateError(tr("Das Namensschema braucht einen Zeitpunkt: {now:…}, {utcnow:…} oder {end:…}."))
     if names.count("counter") > 1:
-        raise TemplateError("{counter} darf nur einmal vorkommen.")
+        raise TemplateError(tr("{counter} darf nur einmal vorkommen."))
 
 
 def _check_client_is_separated(template_parts):
     k = next(i for i, p in enumerate(template_parts) if p == Placeholder("clientname", ""))
     for neighbour in (k - 1, k + 1):
         if 0 <= neighbour < len(template_parts) and isinstance(template_parts[neighbour], Placeholder):
-            raise TemplateError("Zwischen {clientname} und der nächsten Variable muss ein Trennzeichen stehen.")
+            raise TemplateError(tr("Zwischen {clientname} und der nächsten Variable muss ein Trennzeichen stehen."))
 
 
 def _check_readable_back(template):
@@ -178,9 +179,9 @@ def _check_readable_back(template):
     sample = format_name(template, "client-x", t, t, 7)
     parsed = parse(template, sample)
     if not parsed or parsed[0] != "client-x" or (parsed[1] is not None and parsed[1] != 7):
-        raise TemplateError("Das Namensschema ist nicht eindeutig lesbar.")
+        raise TemplateError(tr("Das Namensschema ist nicht eindeutig lesbar."))
     if is_checkpoint(sample):
-        raise TemplateError("Der Name darf nicht auf .checkpoint enden.")
+        raise TemplateError(tr("Der Name darf nicht auf .checkpoint enden."))
 
 
 def validate(template):
@@ -189,7 +190,7 @@ def validate(template):
     if template == OLD_DEFAULT:
         template = DEFAULT_TEMPLATE
     if not template or len(template) > MAX_TEMPLATE_LENGTH:
-        raise TemplateError("Namensschema fehlt oder ist zu lang.")
+        raise TemplateError(tr("Namensschema fehlt oder ist zu lang."))
     template_parts = parts(template)
     _check_variables(template_parts)
     _check_client_is_separated(template_parts)
@@ -236,7 +237,7 @@ def unique_name(template, client, start, existing, end=None, counter=None, suffi
         name = f"{base}{DUPLICATE_SEPARATOR}{i}{suffix}"
         if name not in existing:
             return name
-    raise RuntimeError("Kein freier Archivname gefunden.")
+    raise RuntimeError(tr("Kein freier Archivname gefunden."))
 
 
 _regex_cache = {}
@@ -312,15 +313,15 @@ def counter_for(template, client, names, clients=None):
 def help_table(now=None):
     """Variablen, Datumskürzel und Hinweise für die Hilfe in der Oberfläche, mit Beispielwerten."""
     t = _aware(now or dt.datetime.now())
-    variables = [{"name": "{" + k + "}", "text": v.description, "example": v.example,
+    variables = [{"name": "{" + k + "}", "text": tr(v.description, format=DEFAULT_DATE_FORMAT), "example": v.example,
                   "value": "seoka-dev" if k == "clientname" else _example_value(v.example, t)}
                  for k, v in VARIABLES.items()]
-    tokens = [{"token": k, "text": v.description, "value": v.render(t)} for k, v in DATE_TOKENS.items()]
+    tokens = [{"token": k, "text": tr(v.description), "value": v.render(t)} for k, v in DATE_TOKENS.items()]
     return {"variables": variables, "tokens": tokens,
-            "notes": ["Text in eckigen Klammern im Datumsformat bleibt wörtlich: {now:YYYY-[KW]WW} → 2026-KW49.",
-                      "Erlaubt sind außerhalb der Variablen nur A–Z, a–z, 0–9, Punkt, Minus und Unterstrich.",
-                      "Ist ein Name schon vergeben (gleicher Zeitraum), hängt der Server +2, +3, … an.",
-                      "Ändern benennt alle vorhandenen Archive um."]}
+            "notes": [tr("Text in eckigen Klammern im Datumsformat bleibt wörtlich: {now:YYYY-[KW]WW} → 2026-KW49."),
+                      tr("Erlaubt sind außerhalb der Variablen nur A–Z, a–z, 0–9, Punkt, Minus und Unterstrich."),
+                      tr("Ist ein Name schon vergeben (gleicher Zeitraum), hängt der Server +2, +3, … an."),
+                      tr("Ändern benennt alle vorhandenen Archive um.")]}
 
 
 def _example_value(example, t):

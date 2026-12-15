@@ -7,6 +7,7 @@ import os
 from collections import namedtuple
 
 from . import buffer, naming, repo, store, transfer, util
+from .i18n import tr
 
 MAINT_FILE = os.path.join(util.STATE_DIR, "maintenance.json")
 DEFERRED = "verschoben"
@@ -53,7 +54,7 @@ def prune(c, archives):
         util.log.warning(f"[{name}] {res['message']}")
         return res
     res["steps"].append("prune")
-    res["message"] = f"{len(gone)} gelöscht"
+    res["message"] = tr("{count} gelöscht", count=len(gone))
     return res
 
 

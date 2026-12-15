@@ -13,6 +13,8 @@ bzw. ``extract REPO::ARCHIV``; ``--bypass-lock`` wird ergänzt.
 
 import sys
 
+from .i18n import tr
+
 READ_ONLY = ("export-tar", "extract", "list", "info")
 
 
@@ -32,7 +34,7 @@ def _patch():
 def argv(args):
     """Befehlszeile für borg: nur lesende Befehle, immer ohne Sperre."""
     if not args or args[0] not in READ_ONLY:
-        raise SystemExit(f"borgro: nur {', '.join(READ_ONLY)}")
+        raise SystemExit(tr("borgro: nur {commands}", commands=', '.join(READ_ONLY)))
     return ["borg", args[0], "--bypass-lock", *args[1:]]
 
 

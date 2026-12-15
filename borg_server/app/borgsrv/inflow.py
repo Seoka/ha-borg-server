@@ -13,6 +13,7 @@ import os
 import threading
 
 from . import repo, util
+from .i18n import tr
 
 KEEP_DAYS = 30
 RESERVE = 1.25
@@ -52,8 +53,7 @@ def recommendation():
     peak_day, peak = max(days.items(), key=lambda kv: kv[1])
     gib = max(MIN_GIB, math.ceil(peak * RESERVE / 2**30))
     return {"gib": gib, "peak_bytes": peak, "peak_day": peak_day, "days": len(days),
-            "reason": f"stärkster Tag ({_short_date(peak_day)}) der letzten {len(days)} Tage mit Daten: "
-                      f"{_gib(peak)} GiB, dazu 25 % Reserve"}
+            "reason": tr("stärkster Tag ({short_date}) der letzten {days} Tage mit Daten: {gib} GiB, dazu 25 % Reserve", short_date=_short_date(peak_day), days=len(days), gib=_gib(peak))}
 
 
 def _gib(nbytes):

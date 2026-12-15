@@ -10,19 +10,8 @@ import tarfile
 import time
 
 import pytest
-from borgsrv import (
-    downloads,
-    haagent,
-    hacrypt,
-    hakeys,
-    hatar,
-    identity,
-    naming,
-    repo,
-    store,
-    util,
-    vault,
-)
+from borgsrv import downloads, identity, naming, repo, store, util, vault
+from borgsrv.sources.homeassistant import haagent, hacrypt, hakeys, hatar
 from securetar import SecureTarArchive
 from test_haagent import agent, call, make_ha_backup, members, upload  # noqa: F401
 
