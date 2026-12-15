@@ -32,6 +32,7 @@ from . import identity, mqttbrokers, naming, shelly, util, vault
 CLIENTS_FILE = os.path.join(util.DATA_DIR, "clients.json")
 SETTINGS_FILE = os.path.join(util.DATA_DIR, "settings.json")
 MQTT_SECRET = "mqtt_passwords.json"
+EXPORT_PASSWORDS_SECRET = "fritzbox_passwords.json"
 AUTH_FILE = os.environ.get("AUTH_FILE", "/etc/ssh/authorized_keys/borg")
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -404,6 +405,8 @@ def _validate_fritzbox(client, existing):
     _apply_common(client, existing)
     if existing and existing.get("mail_password_hash"):
         client["mail_password_hash"] = existing["mail_password_hash"]
+    client["store_decrypted"] = bool(client.get("store_decrypted"))
+    client.pop("export_password", None)
     client.setdefault("created_at", util.iso(util.now()))
     return client
 
@@ -509,6 +512,7 @@ def public_view(c):
         v["endpoint"] = shelly_endpoint(c)
     elif is_fritzbox(c):
         v["has_password"] = bool(c.get("mail_password_hash"))
+        v["export_password_set"] = bool(export_password(c["name"]))
     else:
         v["fingerprint"] = fingerprint(c["public_key"])
         v["key_since"] = c.get("key_since") or c.get("created_at")
@@ -717,6 +721,8 @@ class Store:
                 self._ensure_device_unused(clients, client)
             if is_shelly(client):
                 self._ensure_address_unused(clients, client)
+            if is_fritzbox(client):
+                _remember_export_password(client["name"], data.get("export_password"))
             self._save([x for x in clients if x["name"] != client["name"]] + [client])
             return client
 
@@ -802,6 +808,8 @@ class Store:
                 raise ValidationError(f"Client '{name}' gibt es nicht.")
             if name == LOCAL_HA:
                 raise ValidationError("Den Client des eigenen Home Assistant gibt es immer; er lässt sich nicht entfernen.")
+            if any(c["name"] == name and is_fritzbox(c) for c in clients):
+                _remember_export_password(name, "-")
             self._save([c for c in clients if c["name"] != name])
 
     def settings(self):
@@ -837,6 +845,26 @@ class Store:
             _write_settings(s)
             mirror()
             return s
+
+
+def export_password(name):
+    """Kennwort der Sicherungsdateien einer Fritzbox (aus dem Tresor) oder ""."""
+    return vault.read_json(EXPORT_PASSWORDS_SECRET, {}).get(name, "")
+
+
+def _remember_export_password(name, password):
+    passwords = vault.read_json(EXPORT_PASSWORDS_SECRET, {})
+    password = str(password or "")
+    if password == "-":
+        if passwords.pop(name, None) is None:
+            return
+    elif not password or passwords.get(name) == password:
+        return
+    else:
+        if len(password) > 128 or any(ord(ch) < 32 for ch in password):
+            raise ValidationError("Kennwort der Sicherungsdatei: höchstens 128 Zeichen, keine Steuerzeichen.")
+        passwords[name] = password
+    vault.write_json(EXPORT_PASSWORDS_SECRET, passwords)
 
 
 def _with_mqtt_passwords(settings):

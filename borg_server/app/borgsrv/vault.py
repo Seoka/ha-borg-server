@@ -47,6 +47,7 @@ ENTRIES = {
     "mqtt_passwords.json": ("MQTT", "Passwörter der Broker"),
     "shelly_backup_keys.json": ("Shelly", "Einmalschlüssel laufender Sicherungen"),
     "syncthing/key.pem": ("Syncthing", "Geräteschlüssel"),
+    "fritzbox_passwords.json": ("Fritzbox", "Kennwörter der Sicherungsdateien"),
 }
 LEGACY_FILES = ("ssh/ssh_host_ed25519_key", "ssh/ssh_host_rsa_key", "ha_agent_token", "ha_backup_keys.json",
                 "syncthing/key.pem")

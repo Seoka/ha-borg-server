@@ -2,6 +2,16 @@
 
 ## Unveröffentlicht
 
+- **Mit neuem Schlüssel herunterladen**: Verschlüsselt angekommene
+  HA-Backups lassen sich als „HA-Backup mit neuem Schlüssel“ laden; die App
+  erzeugt den Schlüssel und zeigt ihn einmal an.
+- **Fritzbox-Sicherungen entschlüsselt ablegen** (optional, je Client):
+  Mit dem Kennwort der Sicherungsdatei (liegt im Tresor) entschlüsselt die
+  App die Werte beim Ankommen, aber nur, wenn das Wiederverschlüsseln
+  bitgleich die angekommene Datei ergibt; sonst bleibt sie verschlüsselt und
+  die Übersicht nennt den Grund. Download „Fritzbox-Sicherung mit neuem
+  Kennwort“ zum Einspielen in die Box.
+
 - **Tresor für Geheimnisse**: Host-Keys, Token, HA-Backup-Schlüssel,
   MQTT-Passwörter, der Syncthing-Schlüssel und Shelly-Einmalschlüssel
   liegen jetzt verschlüsselt in `keys.kdbx`, einer KeePass-Datei (KDBX 4,

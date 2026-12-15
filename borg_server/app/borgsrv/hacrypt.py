@@ -8,6 +8,8 @@ Klartext und verschlüsselt neu gepackte innere Archive wieder mit demselben
 Schlüssel und derselben SecureTar-Version.
 """
 
+import secrets
+import string
 import struct
 
 from securetar import (
@@ -28,6 +30,9 @@ GZIP_MAGIC = b"\x1f\x8b\x08"
 TAR_MAGIC = b"ustar"
 TAR_MAGIC_OFFSET = 257
 PROBE_SIZE = 512
+NEW_KEY_GROUPS = 7
+NEW_KEY_GROUP_LENGTH = 4
+NEW_KEY_ALPHABET = string.ascii_uppercase + string.digits
 
 
 class MissingKey(Exception):
@@ -109,6 +114,27 @@ class KeyRing:
         if key_fingerprint not in self._keys:
             raise MissingKey("Für dieses Backup ist der HA-Backup-Schlüssel nicht (mehr) hinterlegt.")
         return self._keys[key_fingerprint]
+
+
+class NewKeyRing(KeyRing):
+    """Verschlüsselt jedes innere Archiv mit einem neuen Schlüssel statt mit dem, mit dem es ankam."""
+
+    def __init__(self, key):
+        super().__init__([key])
+        self._new_key = key
+
+    def has(self, key_fingerprint):
+        """Jeder ursprüngliche Schlüssel wird durch den neuen ersetzt."""
+        return True
+
+    def _key(self, key_fingerprint):
+        return self._new_key
+
+
+def new_key():
+    """Neuer Backup-Schlüssel im Format von Home Assistant (sieben Vierergruppen)."""
+    return "-".join("".join(secrets.choice(NEW_KEY_ALPHABET) for _ in range(NEW_KEY_GROUP_LENGTH))
+                    for _ in range(NEW_KEY_GROUPS))
 
 
 def keyring_for(client):

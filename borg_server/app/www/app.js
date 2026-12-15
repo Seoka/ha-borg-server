@@ -334,7 +334,8 @@ function fritzboxSummary(v) {
   const m = v.last_mail;
   if (!m) return `<small>Noch keine Mail von der Fritzbox. Push-Service einrichten: unter „Clients“ → „Einrichtung“.</small>`;
   const what = (m.attachments || []).length ? `mit Sicherung (${esc(m.attachments.join(", "))})` : "ohne Anhang (z. B. Testmail)";
-  return `<small>Letzte Mail ${ago(m.at)}: „${esc(m.subject || "ohne Betreff")}“, ${what}.${v.waiting ? ` ${v.waiting} wartet aufs Archiv.` : ""}</small>`;
+  const note = v.note ? ` Verschlüsselt abgelegt: ${esc(v.note)}` : "";
+  return `<small>Letzte Mail ${ago(m.at)}: „${esc(m.subject || "ohne Betreff")}“, ${what}.${v.waiting ? ` ${v.waiting} wartet aufs Archiv.` : ""}${note}</small>`;
 }
 
 async function newMailPassword(name) {
@@ -527,6 +528,7 @@ function updateKind() {
   $("#ha-fields").classList.toggle("hidden", !ha || !!editing);
   $("#sync-fields").classList.toggle("hidden", !sync || !!editing);
   $("#shelly-fields").classList.toggle("hidden", !shelly);
+  $("#fritzbox-fields").classList.toggle("hidden", !fritzbox);
   $("#ssh-fields").classList.toggle("hidden", ha || sync || shelly || fritzbox);
   $("#allowed-label").classList.toggle("hidden", shelly);
   form.public_key.required = !ha && !sync && !shelly && !fritzbox;
@@ -590,9 +592,12 @@ function openClientForm(name, kind) {
     form.full_backup_from.value = c.full_backup_from || SHELLY_DEFAULTS.full_backup_from;
     form.full_backup_to.value = c.full_backup_to || SHELLY_DEFAULTS.full_backup_to;
     form.reboot_max_watts.value = c.reboot_max_watts ?? SHELLY_DEFAULTS.reboot_max_watts;
+    form.store_decrypted.checked = !!c.store_decrypted;
+    form.export_password.placeholder = c.export_password_set ? "gespeichert" : "noch keins";
   } else if (kind) {
     form.kind.value = kind;
   }
+  if (!editing) form.export_password.placeholder = "noch keins";
   if (!editing && kind === "fritzbox") {
     form.overdue_hours.value = 0;
     form.retention.value = "alle";
@@ -663,7 +668,9 @@ form.addEventListener("submit", async (ev) => {
   const body = f.kind.value === "ssh" ? { ...common, public_key: f.public_key.value.trim() }
     : f.kind.value === "shelly" ? { ...common, address: f.address.value.trim(), port: f.port.value.trim(), reboot_allowed: f.reboot_allowed.checked,
         reboot_only_when_off: f.reboot_condition.value === "off", full_backup_from: f.full_backup_from.value,
-        full_backup_to: f.full_backup_to.value, reboot_max_watts: f.reboot_max_watts.value.trim() } : common;
+        full_backup_to: f.full_backup_to.value, reboot_max_watts: f.reboot_max_watts.value.trim() }
+    : f.kind.value === "fritzbox" ? { ...common, store_decrypted: f.store_decrypted.checked, export_password: f.export_password.value }
+    : common;
   try {
     const c = editing ? await api("clients/" + encodeURIComponent(editing), "POST", body) : await api("clients", "POST", body);
     closeClientForm();
@@ -879,7 +886,11 @@ function openDownload(name) {
   dlArchive = bkData.archives.find((a) => a.name === name);
   $("#dl-name").textContent = name;
   $("#dl-format").querySelector('[value="ha"]').disabled = !isHa(dlArchive.client);
+  $("#dl-format").querySelector('[value="ha-newkey"]').disabled = !isHa(dlArchive.client);
   $("#dl-format").querySelector('[value="shelly"]').disabled = !String(dlArchive.client || "").startsWith("shelly-");
+  $("#dl-format").querySelector('[value="fritzbox"]').disabled = !String(dlArchive.client || "").startsWith("fritzbox-");
+  $("#dl-secret").classList.add("hidden");
+  $("#dl-secret-value").textContent = "";
   $("#dl-format").value = "tar.gz";
   $("#dl-password").value = "";
   $("#dl-status").textContent = "";
@@ -896,6 +907,15 @@ function updateDlForm() {
   if ($("#dl-password").disabled) $("#dl-password").value = "";
 }
 $("#dl-format").addEventListener("change", updateDlForm);
+function showDlSecret(d) {
+  $("#dl-secret").classList.toggle("hidden", !d.secret);
+  if (!d.secret) return;
+  $("#dl-secret-text").textContent = d.fmt === "fritzbox"
+    ? "Neues Kennwort der Sicherungsdatei. Beim Einspielen in der Fritzbox (System → Sicherung → Wiederherstellen) eingeben. Es wird nur jetzt angezeigt:"
+    : "Neuer Schlüssel des Backups. Beim Wiederherstellen in Home Assistant eingeben. Er wird nur jetzt angezeigt:";
+  $("#dl-secret-value").textContent = d.secret;
+}
+$("#btn-dl-secret-copy").addEventListener("click", (e) => copyText($("#dl-secret-value").textContent, e.target));
 $("#btn-dl-close").addEventListener("click", () => $("#dl-card").classList.add("hidden"));
 $("#btn-dl-start").addEventListener("click", async () => {
   $("#dl-error").classList.add("hidden");
@@ -913,6 +933,7 @@ $("#btn-dl-start").addEventListener("click", async () => {
     link.setAttribute("download", d.filename);
     link.classList.remove("hidden");
     $("#dl-status").textContent = `${d.filename} ist bereit${d.fmt === "tar.gz" ? "" : " (" + size(d.size) + ", 24 Stunden lang)"}.`;
+    showDlSecret(d);
     link.click();
   } catch (e) {
     $("#dl-error").textContent = e.message;

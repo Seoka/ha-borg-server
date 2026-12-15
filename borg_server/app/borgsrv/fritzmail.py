@@ -34,7 +34,7 @@ import socketserver
 import subprocess
 import threading
 
-from . import repo, store, util
+from . import fritzexport, repo, store, util
 
 CONTAINER_PORT = int(os.environ.get("FRITZ_MAIL_PORT", "2525"))
 MAX_MESSAGE_BYTES = 32 * 2**20
@@ -174,6 +174,32 @@ def create_archive(client_name, delivery, template, clients, now):
     if r.returncode not in (0, 1):
         raise RuntimeError(f"borg create: {repo.short_error(r)}")
     return name
+
+
+def decrypt_exports(client, delivery):
+    """Sicherungsdateien der Lieferung entschlüsseln, wenn der Client es will. Ergebnis: Hinweis oder None."""
+    if not client.get("store_decrypted"):
+        return None
+    password = store.export_password(client["name"])
+    if not password:
+        return "Entschlüsselt ablegen ist an, aber kein Kennwort der Sicherungsdatei hinterlegt."
+    notes = []
+    for name in sorted(os.listdir(delivery)):
+        path = os.path.join(delivery, name)
+        if name in (MAIL_JSON, MAIL_TEXT) or not os.path.isfile(path) or os.path.exists(
+                path + fritzexport.TEMPLATE_SUFFIX) or name.endswith((fritzexport.TEMPLATE_SUFFIX,
+                                                                      fritzexport.VALUES_SUFFIX)):
+            continue
+        with open(path, "rb") as f:
+            if not fritzexport.is_export(f.read(256)):
+                continue
+        try:
+            count = fritzexport.store_decrypted(path, password)
+            util.log.info(f"[{client['name']}] {name}: {count} Werte entschlüsselt (Wiederverschlüsseln bitgleich).")
+        except fritzexport.ExportError as e:
+            util.log.warning(f"[{client['name']}] {name} bleibt verschlüsselt: {e}")
+            notes.append(f"{name}: {e}")
+    return "; ".join(notes) or None
 
 
 def address_allowed(client, address):
@@ -499,6 +525,7 @@ class Mailbox:
         self.archiving = {"client": name, "since": util.iso(util.now())}
         self.on_change()
         try:
+            note = decrypt_exports(client, delivery)
             with self.repo_turn():
                 when = util.now()
                 archive = create_archive(name, delivery, self.template(), self.client_names(), when)
@@ -511,7 +538,7 @@ class Mailbox:
             self.archiving = None
         repo.invalidate()
         shutil.rmtree(delivery, ignore_errors=True)
-        self._remember(name, last_archive=util.iso(when), archive=archive, error=None, retry_at=None)
+        self._remember(name, last_archive=util.iso(when), archive=archive, error=None, retry_at=None, note=note)
         util.log.info(f"[{name}] Fritzbox-Sicherung archiviert: {archive}")
         self.on_change()
         return True
@@ -532,5 +559,5 @@ class Mailbox:
             m = memories.get(client["name"]) or {}
             waiting = len(pending_deliveries(client["name"])) if util.is_mounted() else 0
             out[client["name"]] = {"last_mail": m.get("last_mail"), "last_archive": m.get("last_archive"),
-                                   "waiting": waiting, "error": m.get("error")}
+                                   "waiting": waiting, "error": m.get("error"), "note": m.get("note")}
         return {"archiving": self.archiving, "clients": out, "running": self.server is not None}
