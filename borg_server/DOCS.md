@@ -718,9 +718,11 @@ vorzeigen, speichert die App ohnehin nur als Prüfsumme.
 - Entschlüsselt sind die Geheimnisse nur im Arbeitsspeicher. sshd und
   Syncthing lesen ihre Schlüssel aus `/dev/shm`, nie aus dem Datenordner.
 - Unter **Einstellungen → Tresor → Hauptschlüssel anzeigen** zeigt die App
-  den Schlüssel nach einer Rückfrage an (64 Zeichen). **Diese 64 Zeichen als
-  neuen Eintrag im eigenen Passwort-Manager speichern**, als Passwort. Mehr
-  braucht es nicht. Der Tresor ist eine eigene Datei der App; der eigene
+  den Schlüssel nach einer Rückfrage an (64 Zeichen). **Diese 64 Zeichen
+  sicher aufbewahren**, zum Beispiel im Passwort-Manager oder ausgedruckt an
+  einem sicheren Ort. Mehr braucht es nicht. Geht er verloren, bleiben alle
+  Archive erhalten; verloren sind nur die Zugangsdaten der App (siehe „Ohne
+  Schlüssel neu anfangen“ unten). Der Tresor ist eine eigene Datei der App; der eigene
   Passwort-Manager wird nicht verändert.
 - Nur wer die `keys.kdbx` selbst mit KeePassXC oder KeePassDX öffnen will:
   Sie ist nicht mit einem Passwort gesperrt, sondern mit einer

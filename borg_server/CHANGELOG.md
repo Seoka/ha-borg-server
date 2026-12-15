@@ -3,7 +3,8 @@
 ## Unveröffentlicht
 
 - **Tresor verständlicher**: Die Karte „Tresor“ sagt jetzt klar, dass die
-  64 Zeichen als neuer Eintrag in den eigenen Passwort-Manager gehören. Die
+  64 Zeichen sicher aufzubewahren sind (Passwort-Manager oder ausgedruckt)
+  und was ohne sie verloren geht (nur Zugangsdaten, keine Backups). Die
   Schlüsseldatei steht nur noch unter „Nur für Fachleute“. Neu ist ein Knopf
   „Kopieren“.
 

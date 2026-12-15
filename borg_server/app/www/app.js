@@ -104,7 +104,7 @@ function renderBanner() {
       ? "Der gespeicherte Hauptschlüssel passt nicht zu keys.kdbx."
       : "Der Hauptschlüssel fehlt (neuer Host oder Wiederherstellung aus einem HA-Backup)."}
       Bis er eingegeben ist, nimmt die App keine Backups an.
-      <label>Hauptschlüssel (die 64 Zeichen aus deinem Passwort-Manager)<textarea id="vault-input" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
+      <label>Hauptschlüssel (die 64 Zeichen, die du aufbewahrt hast)<textarea id="vault-input" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
       <label>… oder die Schlüsseldatei wählen, falls du sie heruntergeladen hast<input type="file" id="vault-file" accept=".keyx,.key,.xml,text/*"></label>
       <div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px"><button type="button" id="vault-unlock">Tresor öffnen</button>
       <button type="button" class="ghost" id="vault-over">Ohne Schlüssel neu anfangen …</button></div>`;
@@ -154,7 +154,7 @@ async function startVaultOver() {
 
 async function showMasterKey() {
   if (!confirm("Hauptschlüssel anzeigen? Wer ihn und eine Kopie von keys.kdbx hat, kann alle Geheimnisse der App lesen. " +
-    "Zum Speichern in deinem Passwort-Manager oder für einen Umzug.")) return;
+    "Zum sicheren Aufbewahren oder für einen Umzug.")) return;
   try {
     const k = await api("vault/master-key", "POST", { confirm: true });
     $("#vault-key-text").textContent = k.key;
