@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.5.13
 
 - **Innen aufgeräumt: Herkunftsarten als Plugins.** Home Assistant, Borg über
   SSH, Syncthing, Shelly und Fritzbox stecken jetzt je in einem eigenen
