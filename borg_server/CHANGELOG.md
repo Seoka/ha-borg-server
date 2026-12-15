@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.5.13
 
 - **Mit neuem Schlüssel herunterladen**: Verschlüsselt angekommene
   HA-Backups lassen sich als „HA-Backup mit neuem Schlüssel“ laden; die App
