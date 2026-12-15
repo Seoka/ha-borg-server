@@ -1,5 +1,17 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Fritzboxen sichern**: Neue Client-Art „Fritzbox (Push-Service)“, je
+  Fritzbox ein eigener Client `fritzbox-<name>`. Die App hat dafür einen
+  kleinen Mail-Empfang (Port im LAN frei wählbar, z. B. 2525): Der
+  Push-Service „Einstellungen sichern“ der Fritzbox schickt die
+  Sicherungsdatei vor jedem FRITZ!OS-Update dorthin, die App legt sie als
+  Archiv ab. Nur aus privaten Netzen, nur von den erlaubten Adressen des
+  Clients und nur mit Kennwort; das Kennwort erzeugt die App und speichert
+  nur seinen Hash. Die Übersicht zeigt die letzte Mail der Box (auch die
+  Testmail beim Einrichten).
+
 ## 0.5.12
 
 - **Syncthing-Einrichtung**: Das Fenster „Einrichtung auf dem Client“ holt die

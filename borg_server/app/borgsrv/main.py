@@ -12,6 +12,7 @@ from . import (
     archivestatus,
     disks,
     downloads,
+    fritzmail,
     haagent,
     haapi,
     identity,
@@ -53,7 +54,7 @@ class App:
         self.disk_value = self.opts.get("disk") or ""
         self.store = store.Store()
         self.archive_status = archivestatus.ArchiveStatus(self.store, self._ha_status_per_client,
-                                                          lambda: self.shellys.errors())
+                                                          lambda: {**self.shellys.errors(), **self.fritzbox.errors()})
         self.sshd = sshd.Sshd()
         self.mqtt = mqtt.Hub(self.on_command, VERSION)
         self.disk_error = None
@@ -69,6 +70,8 @@ class App:
                                  self.disk_lock)
         self.shellys = shellybackup.Shellys(self.store, self.template, self.client_names, self.refresh_status,
                                             self.repo_turn, self.disk_lock)
+        self.fritzbox = fritzmail.Mailbox(self.store, self.template, self.client_names, self.refresh_status,
+                                          self.repo_turn, self.disk_lock)
 
     def _ha_status_per_client(self):
         return {**(self.ha_status or {}), "receiving": haagent.receiving()}
@@ -499,6 +502,7 @@ class App:
                          name="transfer").start()
         self.inbox.start(self.stopping)
         self.shellys.start(self.stopping)
+        self.fritzbox.start(self.stopping)
         self.stopping.wait()
         self.shutdown()
 
