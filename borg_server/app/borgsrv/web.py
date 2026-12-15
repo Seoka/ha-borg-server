@@ -35,6 +35,7 @@ from . import (
     syncthing,
     transfer,
     util,
+    vault,
 )
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
@@ -337,6 +338,7 @@ def _state(app, request):
         "maintenance_time": app.opts.get("maintenance_time") or "05:00",
         "ha_backups": {**(app.ha_status or {}), "receiving": haagent.receiving()},
         "identity": identity.status(),
+        "vault": vault.status(),
     }
 
 
@@ -436,6 +438,35 @@ def _resolve_identity(app, request):
     except RuntimeError as e:
         raise ApiError(409, str(e)) from e
     return identity.status()
+
+
+def _unlock_vault(app, request):
+    try:
+        app.unlock_vault(str(request.body.get("key") or ""))
+    except vault.InvalidKey as e:
+        raise ApiError(400, str(e)) from e
+    return vault.status()
+
+
+def _start_vault_over(app, request):
+    if request.body.get("confirm") != "NEU":
+        raise ApiError(400, "Zur Bestätigung NEU eintragen.")
+    try:
+        app.start_vault_over()
+    except vault.InvalidKey as e:
+        raise ApiError(409, str(e)) from e
+    return vault.status()
+
+
+def _show_master_key(app, request):
+    if request.body.get("confirm") is not True:
+        raise ApiError(400, "Den Hauptschlüssel gibt es nur nach ausdrücklicher Bestätigung.")
+    try:
+        shown = vault.master_key()
+    except vault.Locked as e:
+        raise ApiError(409, str(e)) from e
+    util.log.info("Hauptschlüssel des Tresors in der Oberfläche angezeigt.")
+    return shown
 
 
 def _refresh(app, request):
@@ -671,6 +702,9 @@ ROUTES = (
     ("GET", ("ha-agent",), _ha_agent),
     ("POST", ("identity",), _resolve_identity),
     ("POST", ("refresh",), _refresh),
+    ("POST", ("vault", "unlock"), _unlock_vault),
+    ("POST", ("vault", "start-over"), _start_vault_over),
+    ("POST", ("vault", "master-key"), _show_master_key),
     ("POST", ("ha-port",), _set_lan_port),
     ("POST", ("sync-port",), _set_sync_port),
     ("POST", ("mail-port",), _set_mail_port),

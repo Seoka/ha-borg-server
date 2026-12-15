@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import shutil
 import tarfile
 import threading
 import time
@@ -45,10 +46,6 @@ def app(borg_repo, monkeypatch, tmp_path):
     monkeypatch.setattr(web.supervisor, "host_addresses", lambda: ["192.168.1.5"])
     monkeypatch.setattr(web.supervisor, "ssh_port", lambda: 2222)
     monkeypatch.setattr(web.supervisor, "self_info", lambda: {"hostname": "abc-borg"})
-    key_dir = tmp_path / "ssh"
-    monkeypatch.setattr(main.sshd, "KEY_DIR", str(key_dir))
-    monkeypatch.setattr(main.sshd, "ED25519", str(key_dir / "ed"))
-    monkeypatch.setattr(main.sshd, "RSA", str(key_dir / "rsa"))
     main.sshd.ensure_host_keys()
     monkeypatch.setattr(transfer, "TEST_SIZE", 32 * MiB)
     monkeypatch.setattr(transfer, "EXTENT", 4 * MiB)
@@ -366,6 +363,7 @@ def test_main_entry(monkeypatch):
 def test_identity_and_network_settings(app, monkeypatch, ssh_key):
     from borgsrv import identity
     identity._state.update(conflict=None, last=None)
+    shutil.rmtree(identity.disk_dir(), ignore_errors=True)
     assert api(app, "POST", "/api/identity", {"keep": "disk"})[0] == 409, "ohne Abgleich keine Kopie auf der Platte"
     assert app.sync_identity() == "saved"
     assert api(app, "GET", "/api/state")[1]["identity"]["on_disk"] is True
@@ -663,3 +661,39 @@ def test_fritzbox_client_via_ui(app, monkeypatch, caplog):
     os.makedirs(os.path.join(fritzmail.work_dir("fritzbox-7520"), "20261215-090000-000000"))
     assert api(app, "DELETE", "/api/clients/fritzbox-7520")[0] == 200
     assert "Noch nicht archivierte Fritzbox-Sicherungen gelöscht" in caplog.text
+
+
+def test_vault_in_the_ui(app, monkeypatch):
+    from borgsrv import vault
+    assert api(app, "POST", "/api/vault/master-key", {})[0] == 400
+    st, shown, _ = api(app, "POST", "/api/vault/master-key", {"confirm": True})
+    assert st == 200 and len(shown["key"].replace(" ", "")) == 64
+    assert api(app, "POST", "/api/vault/start-over", {"confirm": "ja"})[0] == 400
+    assert api(app, "POST", "/api/vault/start-over", {"confirm": "NEU"})[0] == 409
+    assert api(app, "GET", "/api/state")[1]["vault"]["status"] == "open"
+
+    restarted = []
+    monkeypatch.setattr(app, "apply_mqtt", lambda: restarted.append("mqtt"))
+    monkeypatch.setattr(main.haapi, "announce", lambda: restarted.append("ha"))
+    app.started.set()
+    token = main.haapi.token()
+    os.unlink(vault.KEY_FILE)
+    assert vault.reload() == vault.LOCKED
+    assert api(app, "GET", "/api/state")[1]["vault"]["status"] == "locked"
+    assert api(app, "POST", "/api/vault/master-key", {"confirm": True})[0] == 409
+    assert api(app, "POST", "/api/vault/unlock", {"key": "0" * 64})[0] == 400
+    assert api(app, "POST", "/api/vault/unlock", {"key": shown["key"]})[0] == 200
+    assert main.haapi.token() == token and restarted == ["ha", "mqtt"]
+
+    os.unlink(vault.KEY_FILE)
+    vault.reload()
+    assert api(app, "POST", "/api/vault/start-over", {"confirm": "NEU"})[0] == 200
+    assert main.haapi.token() != token, "neuer Tresor, neues Token"
+
+
+def test_start_waits_for_the_master_key(app):
+    from borgsrv import vault
+    os.unlink(vault.KEY_FILE)
+    vault.reload()
+    app.stopping.set()
+    assert app._take_identity_from_disk_then_mirror_new_keys() is False

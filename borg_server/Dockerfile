@@ -1,5 +1,6 @@
 # Bewusst ohne HA-Base-Image: schlankes Alpine. Dienst in Python (Standardbibliothek, paho-mqtt,
-# securetar für verschlüsselte HA-Backups, borg selbst für den Serve-Wächter), Platten-Schritte in scripts/disk.sh,
+# securetar für verschlüsselte HA-Backups, pykeepass für den Tresor keys.kdbx, borg selbst für den Serve-Wächter),
+# Platten-Schritte in scripts/disk.sh,
 # Syncthing für den Eingang von Handys und Windows-Rechnern.
 FROM alpine:3.24.4
 
@@ -19,8 +20,12 @@ RUN apk upgrade --no-cache \
         openssh-keygen \
         openssh-server \
         procps \
+        py3-argon2-cffi \
+        py3-construct \
         py3-cryptography \
+        py3-lxml \
         py3-pip \
+        py3-pycryptodomex \
         py3-pynacl \
         python3 \
         sgdisk \
@@ -57,7 +62,7 @@ RUN chmod 0755 /opt/borg-server/scripts/*.sh \
 
 # Lizenz der App, Hinweise zum Fremdcode und die Paketliste dieses Images (Version, Herkunft, Lizenz)
 COPY LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/borg-server/
-RUN { apk list -I 2>/dev/null; python3 -c 'import importlib.metadata as m; [print(n + "-" + m.version(n), "(pip)", "(" + (m.metadata(n).get("License-Expression") or m.metadata(n).get("License")) + ")") for n in ("paho-mqtt", "securetar")]'; } \
+RUN { apk list -I 2>/dev/null; python3 -c 'import importlib.metadata as m; [print(n + "-" + m.version(n), "(pip)", "(" + (m.metadata(n).get("License-Expression") or m.metadata(n).get("License")) + ")") for n in ("paho-mqtt", "securetar", "pykeepass", "pyotp", "importlib-metadata", "zipp", "lazy-importer")]'; } \
         | sort > /usr/share/doc/borg-server/PACKAGES.txt
 
 WORKDIR /opt/borg-server/app

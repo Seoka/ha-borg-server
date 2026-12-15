@@ -12,12 +12,32 @@ from borgsrv import identity, store, util
 def _install(name, key_body="AAAA"):
     os.makedirs(os.path.join(util.DATA_DIR, "ssh"), exist_ok=True)
     for k in ("ed25519", "rsa"):
-        with open(os.path.join(util.DATA_DIR, "ssh", f"ssh_host_{k}_key"), "w") as f:
-            f.write(f"privat-{name}-{k}\n")
         with open(os.path.join(util.DATA_DIR, "ssh", f"ssh_host_{k}_key.pub"), "w") as f:
             f.write(f"ssh-{k} {key_body}{name} root@{name}\n")
     util.write_json(store.CLIENTS_FILE, [{"name": name, "public_key": "ssh-ed25519 X"}])
     util.write_json(store.SETTINGS_FILE, {"buffer_gib": 7})
+    _write(util.DATA_DIR, "keys.kdbx", f"tresor-{name}")
+
+
+def _write(base, rel, text):
+    os.makedirs(os.path.dirname(os.path.join(base, rel)), exist_ok=True)
+    with open(os.path.join(base, rel), "w") as f:
+        f.write(text)
+
+
+def _read(base, rel):
+    try:
+        with open(os.path.join(base, rel)) as f:
+            return f.read()
+    except FileNotFoundError:
+        return None
+
+
+def _install_old_version(name):
+    _install(name)
+    os.unlink(os.path.join(util.DATA_DIR, "keys.kdbx"))
+    for k in ("ed25519", "rsa"):
+        _write(util.DATA_DIR, f"ssh/ssh_host_{k}_key", f"privat-{name}-{k}\n")
     util.write_json(os.path.join(util.DATA_DIR, "ha_agent_token"), {"token": f"t-{name}"})
 
 
@@ -49,8 +69,9 @@ def test_first_start_writes_disk_copy(mounted):
     assert identity.sync() == "saved"
     d = identity.disk_dir()
     assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
-    assert stat.S_IMODE(os.stat(os.path.join(d, "ssh", "ssh_host_ed25519_key")).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(os.path.join(d, "keys.kdbx")).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(os.path.join(d, "ssh", "ssh_host_ed25519_key.pub")).st_mode) == 0o644
+    assert not os.path.exists(os.path.join(d, "ssh", "ssh_host_ed25519_key")), "private Keys nur im Tresor"
     assert util.read_json(os.path.join(d, "clients.json"), None)[0]["name"] == "alt"
     assert identity.status()["on_disk"] is True
     assert identity.sync() == "same"
@@ -66,7 +87,7 @@ def test_move_to_new_host_and_back(mounted):
     assert _clients() == ["alt"]
     with open(os.path.join(util.DATA_DIR, "ssh", "ssh_host_ed25519_key.pub")) as f:
         assert "AAAAalt" in f.read()
-    assert util.read_json(os.path.join(util.DATA_DIR, "ha_agent_token"), None)["token"] == "t-alt"
+    assert _read(util.DATA_DIR, "keys.kdbx") == "tresor-alt"
 
     util.write_json(store.CLIENTS_FILE, [{"name": "alt"}, {"name": "pi"}])
     assert identity.save() is True, "Änderung auf dem neuen Host landet auf der Platte"
@@ -89,13 +110,12 @@ def _return_to_host(host_data):
 
 
 def test_changes_during_first_start_are_not_undone(mounted):
-    first_start_without_clients_or_settings = os.path.join(util.DATA_DIR, "ha_agent_token")
-    util.write_json(first_start_without_clients_or_settings, {"token": "t"})
+    first_start_without_clients_or_settings = "erster Tresor"
+    _write(util.DATA_DIR, "keys.kdbx", first_start_without_clients_or_settings)
     assert identity.sync() == "saved"
-    util.write_json(os.path.join(util.DATA_DIR, "ha_backup_keys.json"), {"homeassistant": [{"key": "k"}]})
+    _write(util.DATA_DIR, "keys.kdbx", "mit Token")
     assert identity.sync() == "saved"
-    assert util.read_json(os.path.join(util.DATA_DIR, "ha_backup_keys.json"), None)
-    assert util.read_json(os.path.join(identity.disk_dir(), "ha_backup_keys.json"), None)
+    assert _read(identity.disk_dir(), "keys.kdbx") == "mit Token"
 
 
 def test_disk_stale_is_updated(mounted):
@@ -132,9 +152,9 @@ def test_conflict_needs_a_decision(mounted):
 def test_removed_file_is_removed_on_copy(mounted):
     _install("alt")
     identity.sync()
-    os.unlink(os.path.join(util.DATA_DIR, "ha_agent_token"))
+    os.unlink(os.path.join(util.DATA_DIR, "ssh", "ssh_host_rsa_key.pub"))
     identity.save()
-    assert not os.path.exists(os.path.join(identity.disk_dir(), "ha_agent_token"))
+    assert not os.path.exists(os.path.join(identity.disk_dir(), "ssh", "ssh_host_rsa_key.pub"))
 
 
 def test_store_changes_are_mirrored(mounted, ssh_key):
@@ -163,3 +183,48 @@ def test_summary_tolerates_broken_files(mounted):
         f.write("kaputt")
     s = identity._summary_for_ui(identity.disk_dir())
     assert s == {"clients": [], "host_key": "", "saved_at": None, "host": None}
+
+
+def test_old_disk_with_plain_secrets_is_upgraded_in_place(mounted):
+    _install_old_version("alt")
+    _old_version_saves_to_disk()
+    identity._remember_synced(identity._checksum(util.DATA_DIR, identity.LEGACY_FILES))
+    _vault_takes_plain_secrets("alt")
+    assert identity.sync() == "saved", "Platte seit dem letzten Abgleich unverändert"
+    d = identity.disk_dir()
+    assert _read(d, "keys.kdbx") == "tresor-alt"
+    assert not any(os.path.exists(os.path.join(d, rel)) for rel in identity.LEGACY_SECRETS)
+    assert identity.sync() == "same"
+
+
+def _old_version_saves_to_disk():
+    identity._copy_identity_files(util.DATA_DIR, identity.disk_dir(), identity.LEGACY_FILES)
+    util.write_json(os.path.join(identity.disk_dir(), identity.META), {"saved_at": "2026-12-01T00:00:00+01:00"})
+
+
+def _vault_takes_plain_secrets(name):
+    for rel in identity.LEGACY_SECRETS:
+        if os.path.exists(os.path.join(util.DATA_DIR, rel)):
+            os.unlink(os.path.join(util.DATA_DIR, rel))
+    _write(util.DATA_DIR, "keys.kdbx", f"tresor-{name}")
+
+
+def test_old_disk_on_new_host_brings_its_plain_secrets_along(mounted):
+    _install_old_version("alt")
+    _old_version_saves_to_disk()
+    _wipe_data()
+    _write(util.DATA_DIR, "keys.kdbx", "leerer Tresor des neuen Hosts")
+    assert identity.sync() == "restored"
+    assert _read(util.DATA_DIR, "ssh/ssh_host_ed25519_key") == "privat-alt-ed25519\n"
+    assert util.read_json(os.path.join(util.DATA_DIR, "ha_agent_token"), None)["token"] == "t-alt"
+    assert not os.path.exists(os.path.join(util.DATA_DIR, "keys.kdbx")), "der Tresor entsteht neu aus den Dateien"
+    assert _clients() == ["alt"]
+
+
+def test_old_disk_changed_elsewhere_is_a_conflict(mounted):
+    _install_old_version("alt")
+    _old_version_saves_to_disk()
+    identity._remember_synced("anderer Stand")
+    _vault_takes_plain_secrets("alt")
+    util.write_json(store.CLIENTS_FILE, [{"name": "alt"}, {"name": "neu"}])
+    assert identity.sync() == "conflict"

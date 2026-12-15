@@ -1,7 +1,7 @@
 # sshd nur für borg serve. Erzwungene Kommandos stehen in authorized_keys.
 Port 22
-HostKey /data/ssh/ssh_host_ed25519_key
-HostKey /data/ssh/ssh_host_rsa_key
+HostKey /dev/shm/borgsrv/ssh/ssh_host_ed25519_key
+HostKey /dev/shm/borgsrv/ssh/ssh_host_rsa_key
 PidFile /run/sshd.pid
 
 PermitRootLogin no

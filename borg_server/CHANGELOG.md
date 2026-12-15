@@ -2,6 +2,16 @@
 
 ## Unveröffentlicht
 
+- **Tresor für Geheimnisse**: Host-Keys, Token, HA-Backup-Schlüssel,
+  MQTT-Passwörter, der Syncthing-Schlüssel und Shelly-Einmalschlüssel
+  liegen jetzt verschlüsselt in `keys.kdbx`, einer KeePass-Datei (KDBX 4,
+  AES-256, Argon2id). Der Hauptschlüssel ist nicht in den
+  Home-Assistant-Backups; die Oberfläche zeigt ihn nach einer Rückfrage an
+  und fragt nach ihm, wenn er fehlt (Wiederherstellung, neuer Host). Auf der
+  Platte liegt nur noch die verschlüsselte Datei. Bestehende Klartext-Dateien
+  übernimmt die App beim ersten Start und löscht sie. **Vor einem Umzug den
+  Hauptschlüssel notieren.**
+
 - **Fritzboxen sichern**: Neue Client-Art „Fritzbox (Push-Service)“, je
   Fritzbox ein eigener Client `fritzbox-<name>`. Die App hat dafür einen
   kleinen Mail-Empfang (Port im LAN frei wählbar, z. B. 2525): Der

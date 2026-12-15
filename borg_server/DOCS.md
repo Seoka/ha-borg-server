@@ -359,8 +359,8 @@ der Inhalt der Backups trotzdem nur verschlüsselt durchs Netz.
   aber unverändert gespeichert (keine Deduplizierung). Das Log nennt es, und
   die Client-Karte zählt solche Backups.
 
-Die Schlüssel stehen nur in `/data/ha_backup_keys.json` (Rechte 0600) und mit
-der Identität auf der Platte, nie im Log, in der Oberfläche oder in der API.
+Die Schlüssel stehen nur im Tresor `keys.kdbx` (siehe „Tresor“), nie im Log,
+in der Oberfläche oder in der API.
 
 ### Löschen in Home Assistant
 
@@ -663,14 +663,53 @@ nicht mehr selbst prunen; `borg prune`/`borg delete` in Client-Skripten
 schlagen fehl und gehören entfernt. Speicherlimit und Passphrase je
 Client gibt es nicht mehr.
 
+## Tresor
+
+Alle Geheimnisse der App liegen verschlüsselt in **`keys.kdbx`**, einer
+echten KeePass-Datei (KDBX 4, AES-256, Schlüsselableitung Argon2id): die
+privaten SSH-Host-Keys, das Token des HA-Speicherorts, die Backup-Schlüssel
+der HA-Clients, die Passwörter eigener MQTT-Broker, der Schlüssel von
+Syncthing (die Geräte-ID) und die Einmalschlüssel laufender
+Shelly-Sicherungen. Kennwörter und Tokens, die Clients bei der App
+vorzeigen, speichert die App ohnehin nur als Prüfsumme.
+
+- Der **Hauptschlüssel** ist eine KeePass-Schlüsseldatei mit 256
+  Zufallsbits. Er liegt nur im Datenordner der App und ist von ihren
+  Home-Assistant-Backups ausgenommen. Ein HA-Backup allein öffnet die
+  Geheimnisse also nicht, ebenso wenig die Kopie auf der Platte.
+- Entschlüsselt sind die Geheimnisse nur im Arbeitsspeicher. sshd und
+  Syncthing lesen ihre Schlüssel aus `/dev/shm`, nie aus dem Datenordner.
+- Unter **Einstellungen → Tresor → Hauptschlüssel anzeigen** zeigt die App
+  den Schlüssel nach einer Rückfrage an (64 Zeichen) und bietet die
+  Schlüsseldatei zum Herunterladen an. **Bitte einmal aufschreiben oder im
+  eigenen Passwort-Manager ablegen.** Mit dieser Datei öffnen auch
+  KeePassXC und KeePassDX die `keys.kdbx`: je Bereich eine Gruppe, je
+  Geheimnis ein Eintrag mit dem Inhalt als Anhang.
+- **Nach einer Wiederherstellung aus einem HA-Backup oder an einem neuen
+  Host** fehlt der Hauptschlüssel. Die App startet dann nur die Oberfläche
+  und fragt oben nach dem Schlüssel (eintippen oder Schlüsseldatei wählen).
+  Bis dahin nimmt sie keine Backups an.
+- Ist der Schlüssel verloren, bleibt **„Ohne Schlüssel neu anfangen“**: Die
+  App legt einen leeren Tresor an (die alte Datei bleibt als
+  `keys.kdbx.alt` liegen) und erzeugt neue Host-Keys (Clients müssen den
+  neuen Host-Key bestätigen), ein neues Token für Home Assistant und eine
+  neue Syncthing-Geräte-ID (Handys neu koppeln). Backup-Schlüssel der
+  HA-Clients und MQTT-Passwörter sind neu einzutragen. Die Archive bleiben
+  unberührt.
+
+Beim ersten Start einer Version mit Tresor übernimmt die App die bisherigen
+Klartext-Dateien in den Tresor und löscht sie, im Datenordner wie auf der
+Platte.
+
 ## Umzug an einen anderen Host (z. B. Raspberry Pi)
 
 Die Platte trägt alles, was die App braucht: Repo, Puffer, Belegung und
 seit 0.5.7 auch die **Identität** der App unter `.borgsrv/identity`
-(SSH-Host-Keys, Clients mit ihren Public-Keys und Einschränkungen,
-Einstellungen samt Namensschema, Token des HA-Speicherorts, seit 0.5.10
-auch Schlüssel und Zertifikat von Syncthing, also die Geräte-ID; Ordner nur
-für root lesbar). Gekoppelte Syncthing-Geräte verbinden sich nach dem
+(öffentliche SSH-Host-Keys, Clients mit ihren Public-Keys und
+Einschränkungen, Einstellungen samt Namensschema, Zertifikat von Syncthing
+und der verschlüsselte Tresor `keys.kdbx` mit allen Geheimnissen; Ordner
+nur für root lesbar). Den **Hauptschlüssel** des Tresors trägt die Platte
+nicht: Vorher unter Einstellungen → Tresor anzeigen lassen. Gekoppelte Syncthing-Geräte verbinden sich nach dem
 Umzug wieder, sobald bei ihnen die neue Adresse eingetragen ist. Die App gleicht sie bei jedem Start und jeder Änderung ab.
 
 1. Auf dem neuen Host Home Assistant OS installieren, dieses Repository
@@ -679,7 +718,9 @@ Umzug wieder, sobald bei ihnen die neue Adresse eingetragen ist. Die App gleicht
 2. Alte App stoppen, Platte abziehen, am neuen Host anstecken.
 3. In der App-Konfiguration die Platte auswählen (Home Assistant gibt der
    App nur die gewählte Platte frei), Wartungszeit und Spindown nach Bedarf,
-   App starten. Im Log steht „Identität von der Platte übernommen“.
+   App starten. Im Log steht „Identität von der Platte übernommen“. Die
+   Oberfläche fragt nach dem Hauptschlüssel des Tresors; nach der Eingabe
+   startet der Rest der App.
 4. Bei den Clients nur die **Adresse** im Repo-URL ändern. Host-Key und
    Zugang sind dieselben; `known_hosts` passt, wenn der Eintrag über
    `HostKeyAlias` oder einen festen Namen geht, sonst die neue Adresse mit
@@ -720,9 +761,9 @@ VPN-Adresse beschränkt.
 - Was zwei Clients gleichzeitig sichern, liegt bis zur Übertragung doppelt
   im Puffer; im Repo wird es dedupliziert.
 - Gepufferte Archive lassen sich erst nach der Übertragung herunterladen.
-- Wer Zugriff auf die Platte selbst hat, kann alles lesen (unverschlüsselt),
-  auch den privaten SSH-Host-Key, das Token und die HA-Backup-Schlüssel unter
-  `.borgsrv/identity`.
+- Wer Zugriff auf die Platte selbst hat, kann die Archive lesen
+  (unverschlüsselt). Die Geheimnisse der App unter `.borgsrv/identity` sind
+  dagegen nur mit dem Hauptschlüssel lesbar (siehe „Tresor“).
 - Volle Shelly-Backups enthalten WLAN-Passwörter und Zugangsdaten (siehe
   „Shellys“) und liegen wie alles andere unverschlüsselt im Repo.
 - Der Wächter arbeitet mit Borg 1.4 und unverschlüsselten Repos. Die App ist

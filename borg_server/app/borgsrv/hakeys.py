@@ -6,19 +6,17 @@ kommen die Backups verschlüsselt an (SecureTar). Mit dem hier hinterlegten
 Schlüssel entschlüsselt die App sie beim Übernehmen ins Repo, damit Borg
 deduplizieren kann, und verschlüsselt sie beim Zurückbauen wieder.
 
-Die Schlüssel stehen nur in ``/data/ha_backup_keys.json`` (Rechte 0600, mit der
-Identität auf die Platte gespiegelt), nie in Logs, in der Oberfläche oder in der
-API. Ein neuer Schlüssel ersetzt den alten nicht: ältere Backups brauchen ihren
+Die Schlüssel stehen nur im Tresor (``keys.kdbx``, siehe vault.py), nie in Logs,
+in der Oberfläche oder in der API. Ein neuer Schlüssel ersetzt den alten nicht: ältere Backups brauchen ihren
 Schlüssel weiter zum Zurückbauen. Erkannt wird ein Schlüssel am Fingerabdruck.
 """
 
 import hashlib
-import os
 import threading
 
-from . import store, util
+from . import store, util, vault
 
-KEYS_FILE = os.path.join(util.DATA_DIR, "ha_backup_keys.json")
+KEYS_SECRET = "ha_backup_keys.json"
 MAX_LENGTH = 256
 FINGERPRINT_DOMAIN = b"borg-server/ha-backup-key\0"
 
@@ -35,7 +33,7 @@ def fingerprint(key):
 
 
 def _all():
-    return util.read_json(KEYS_FILE, {})
+    return vault.read_json(KEYS_SECRET, {})
 
 
 def _entries(client):
@@ -90,5 +88,4 @@ def remove(client):
 
 
 def _save(data):
-    util.write_json(KEYS_FILE, {client: entries for client, entries in data.items() if entries})
-    store.mirror()
+    vault.write_json(KEYS_SECRET, {client: entries for client, entries in data.items() if entries})

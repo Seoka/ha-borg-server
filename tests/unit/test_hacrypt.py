@@ -9,7 +9,18 @@ import stat
 import tarfile
 
 import pytest
-from borgsrv import haagent, hacrypt, hakeys, hatar, identity, naming, repo, store, util
+from borgsrv import (
+    haagent,
+    hacrypt,
+    hakeys,
+    hatar,
+    identity,
+    naming,
+    repo,
+    store,
+    util,
+    vault,
+)
 from securetar import SecureTarArchive
 from test_haagent import agent, call, make_ha_backup, members, upload  # noqa: F401
 
@@ -212,10 +223,12 @@ def test_key_store(mounted):
     assert hakeys.keys("ha2") == [KEY, OTHER_KEY]
     status = hakeys.status("ha2")
     assert status["set"] is True and status["older"] == 1 and status["since"]
-    assert stat.S_IMODE(os.stat(hakeys.KEYS_FILE).st_mode) == 0o600
-    mirrored = os.path.join(identity.disk_dir(), "ha_backup_keys.json")
+    assert not os.path.exists(os.path.join(util.DATA_DIR, "ha_backup_keys.json")), "nur im Tresor"
+    assert KEY.encode() in vault.read(hakeys.KEYS_SECRET)
+    with open(vault.DB_FILE, "rb") as f:
+        assert KEY.encode() not in f.read()
+    mirrored = os.path.join(identity.disk_dir(), "keys.kdbx")
     assert stat.S_IMODE(os.stat(mirrored).st_mode) == 0o600
-    assert "ha_backup_keys.json" in identity.FILES and "ha_backup_keys.json" in identity.SECRET
     assert hakeys.remove("ha2") == {"set": False, "since": None, "older": 0}
     assert hakeys.remove("ha2")["set"] is False
     assert hakeys.fingerprint(KEY) != hakeys.fingerprint(OTHER_KEY) and KEY not in hakeys.fingerprint(KEY)
