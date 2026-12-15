@@ -34,6 +34,7 @@ import urllib.parse
 import urllib.request
 
 from ... import util, vault
+from ...i18n import tr
 
 CONFIG_DIR = os.path.join(util.DATA_DIR, "syncthing")
 KEY_SECRET = "syncthing/key.pem"
@@ -98,7 +99,7 @@ def normalized_device_id(text):
     """Geräte-ID in der Schreibweise von Syncthing (8 × 7 Zeichen mit Bindestrichen) oder ValueError."""
     raw = re.sub(r"[\s-]", "", str(text or "")).upper()
     if not DEVICE_ID_RE.match(raw):
-        raise ValueError("Geräte-ID: 56 Zeichen A–Z und 2–7, in Gruppen zu je 7 (wie in Syncthing angezeigt).")
+        raise ValueError(tr("Geräte-ID: 56 Zeichen A–Z und 2–7, in Gruppen zu je 7 (wie in Syncthing angezeigt)."))
     return "-".join(raw[i:i + 7] for i in range(0, 56, 7))
 
 

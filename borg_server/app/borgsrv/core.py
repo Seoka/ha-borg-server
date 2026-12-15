@@ -13,6 +13,7 @@ import threading
 from collections import namedtuple
 
 from . import repo, supervisor, util
+from .i18n import tr
 
 COMPRESSION = "auto,zstd,3"
 RawResponse = namedtuple("RawResponse", "body content_type")
@@ -70,13 +71,13 @@ class Core:
             return None
         return client
 
-    def existing_client(self, name, kind=None, message="Client nicht gefunden."):
+    def existing_client(self, name, kind=None, message=None):
         """Wie ``client``, aber ohne Treffer ein Fehler für die Oberfläche (404 bzw. 400 bei falscher Art)."""
         client = self.store.get(name)
         if not client:
-            raise ApiError(404, "Client nicht gefunden.")
+            raise ApiError(404, tr("Client nicht gefunden."))
         if kind and (client.get("kind") or "ssh") != kind:
-            raise ApiError(400, message)
+            raise ApiError(400, message or tr("Client nicht gefunden."))
         return client
 
     def changed(self):

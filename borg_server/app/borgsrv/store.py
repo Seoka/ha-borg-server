@@ -16,6 +16,7 @@ import re
 import threading
 
 from . import core, identity, mqttbrokers, naming, sources, util, vault
+from .i18n import tr, tr_later, tr_plural
 
 CLIENTS_FILE = os.path.join(util.DATA_DIR, "clients.json")
 SETTINGS_FILE = os.path.join(util.DATA_DIR, "settings.json")
@@ -26,10 +27,14 @@ WITHIN_RE = re.compile(r"^[0-9]+[Hdwmy]$")
 HOST_RE = re.compile(r"^[A-Za-z0-9.:\-\[\]]{1,253}$")
 CHECK_VALUES = ("never", "daily", "mon", "tue", "wed", "thu", "fri", "sat", "sun")
 KEEP_KEYS = ("hourly", "daily", "weekly", "monthly", "yearly")
-KEEP_UNITS = {"hourly": ("Stunde", "Stunden"), "daily": ("Tag", "Tage"), "weekly": ("Woche", "Wochen"),
-              "monthly": ("Monat", "Monate"), "yearly": ("Jahr", "Jahre")}
+KEEP_UNITS = {"hourly": (tr_later("{n} Stunde"), tr_later("{n} Stunden")),
+              "daily": (tr_later("{n} Tag"), tr_later("{n} Tage")),
+              "weekly": (tr_later("{n} Woche"), tr_later("{n} Wochen")),
+              "monthly": (tr_later("{n} Monat"), tr_later("{n} Monate")),
+              "yearly": (tr_later("{n} Jahr"), tr_later("{n} Jahre"))}
 WITHIN_UNITS = {"H": "hourly", "d": "daily", "w": "weekly", "m": "monthly", "y": "yearly"}
-PRESET_LABELS = {"standard": "Standard", "lang": "Lang", "alle": "Alles behalten", "custom": "Eigene Regeln"}
+PRESET_LABELS = {"standard": tr_later("Standard"), "lang": tr_later("Lang"), "alle": tr_later("Alles behalten"),
+                 "custom": tr_later("Eigene Regeln")}
 
 KEEP_EVERYTHING = None
 PRESETS = {
@@ -102,19 +107,19 @@ def keep_rules(client):
 
 def _amount(n, rule):
     one, many = KEEP_UNITS[rule]
-    return f"{n} {one if n == 1 else many}"
+    return tr_plural(one, many, n, n=n)
 
 
 def retention_text(client):
     """Aufbewahrung lesbar, z. B. „7 Tage, 52 Wochen, 4 Jahre“ (leere Regeln fehlen)."""
     rules = keep_rules(client)
     within = client.get("keep_within") or ""
-    parts = [f"alles der letzten {_amount(int(within[:-1]), WITHIN_UNITS[within[-1]])}"] if within else []
+    parts = [tr("alles der letzten {amount}", amount=_amount(int(within[:-1]), WITHIN_UNITS[within[-1]]))] if within else []
     parts += [_amount(rules[r], r) for r in KEEP_KEYS if rules.get(r)]
     preset = client.get("retention", "alle")
     if preset in ("custom", "alle") and parts:
         return ", ".join(parts)
-    label = PRESET_LABELS.get(preset, preset)
+    label = tr(PRESET_LABELS[preset]) if preset in PRESET_LABELS else preset
     return f"{label}: {', '.join(parts)}" if parts else label
 
 
@@ -128,9 +133,9 @@ def _without_old_fields(client):
 def _validated_name(client, existing):
     name = str(client.get("name", "")).strip()
     if name in reserved_names() and not existing:
-        raise ValidationError(f"Der Name „{name}“ ist für die Backups von Home Assistant reserviert.")
+        raise ValidationError(tr("Der Name „{name}“ ist für die Backups von Home Assistant reserviert.", name=name))
     if not NAME_RE.match(name):
-        raise ValidationError("Name: nur a–z, 0–9, - und _, beginnt mit Buchstabe/Ziffer, max. 32 Zeichen.")
+        raise ValidationError(tr("Name: nur a–z, 0–9, - und _, beginnt mit Buchstabe/Ziffer, max. 32 Zeichen."))
     return name
 
 
@@ -143,9 +148,9 @@ def _validated_keep(client):
         try:
             value = int(value)
         except (TypeError, ValueError) as e:
-            raise ValidationError(f"keep_{rule} muss eine Zahl sein.") from e
+            raise ValidationError(tr("keep_{rule} muss eine Zahl sein.", rule=rule)) from e
         if value < 0:
-            raise ValidationError(f"keep_{rule} darf nicht negativ sein.")
+            raise ValidationError(tr("keep_{rule} darf nicht negativ sein.", rule=rule))
         if value:
             keep[rule] = value
     return keep
@@ -154,7 +159,7 @@ def _validated_keep(client):
 def _validated_keep_within(client):
     within = str(client.get("keep_within") or "").strip()
     if within and not WITHIN_RE.match(within):
-        raise ValidationError("„Alles behalten jünger als“: z. B. 7d, 48H, 3m, 1y.")
+        raise ValidationError(tr("„Alles behalten jünger als“: z. B. 7d, 48H, 3m, 1y."))
     return within
 
 
@@ -162,9 +167,9 @@ def _validated_overdue_hours(client):
     try:
         hours = int(client.get("overdue_hours") or 0)
     except (TypeError, ValueError) as e:
-        raise ValidationError("Überfällig nach: Stunden als Zahl.") from e
+        raise ValidationError(tr("Überfällig nach: Stunden als Zahl.")) from e
     if not 0 <= hours <= 24 * 90:
-        raise ValidationError("Überfällig nach: 0 bis 2160 Stunden.")
+        raise ValidationError(tr("Überfällig nach: 0 bis 2160 Stunden."))
     return hours
 
 
@@ -182,7 +187,7 @@ def allowed_mode(client):
 def _validated_allowed(client, existing, source):
     mode = client.get("allowed_mode") or allowed_mode(client)
     if mode not in ALLOWED_MODES or (mode == ALLOWED_DETECTED and not source.detects_address):
-        raise ValidationError("Erlaubt von: überall, feste Adresse, Adressbereich oder erkannt.")
+        raise ValidationError(tr("Erlaubt von: überall, feste Adresse, Adressbereich oder erkannt."))
     allowed = str(client.get("allowed_from") or "").replace(" ", "")
     if mode == ALLOWED_ANY:
         return mode, ""
@@ -198,25 +203,25 @@ def _validated_single_address(allowed):
     try:
         return str(ipaddress.ip_address(allowed))
     except ValueError as e:
-        raise ValidationError("Feste Adresse: eine IP, z. B. 192.168.1.20.") from e
+        raise ValidationError(tr("Feste Adresse: eine IP, z. B. 192.168.1.20.")) from e
 
 
 def _validated_range(allowed, source):
     if not allowed:
-        raise ValidationError("Adressbereich: z. B. 192.168.1.0/24 (mehrere mit Komma).")
+        raise ValidationError(tr("Adressbereich: z. B. 192.168.1.0/24 (mehrere mit Komma)."))
     if source.allows_range(allowed):
         return allowed
     try:
         lan_networks(allowed)
     except ValueError as e:
-        raise ValidationError("Adressbereich: IPs oder Netze, z. B. 192.168.1.0/24, mit Komma getrennt.") from e
+        raise ValidationError(tr("Adressbereich: IPs oder Netze, z. B. 192.168.1.0/24, mit Komma getrennt.")) from e
     return allowed
 
 
 def _validated_title(client):
     title = " ".join(str(client.get("title") or "").split())
     if len(title) > TITLE_MAX:
-        raise ValidationError(f"Anzeigename: höchstens {TITLE_MAX} Zeichen.")
+        raise ValidationError(tr("Anzeigename: höchstens {title_max} Zeichen.", title_max=TITLE_MAX))
     return title
 
 
@@ -232,17 +237,17 @@ def _validated_kind(data, existing):
         return sources.kind_of(existing)
     kind = data.get("kind") or sources.DEFAULT.kind
     if kind not in sources.KINDS:
-        raise ValidationError("Unbekannte Art von Client.")
+        raise ValidationError(tr("Unbekannte Art von Client."))
     return kind
 
 
 def _apply_common(client, existing, source):
     if client.get("retention") not in PRESETS:
-        raise ValidationError("Unbekannte Aufbewahrung.")
+        raise ValidationError(tr("Unbekannte Aufbewahrung."))
     client["keep"] = _validated_keep(client)
     client["keep_within"] = _validated_keep_within(client)
     if client["retention"] == "custom" and not client["keep"] and not client["keep_within"]:
-        raise ValidationError("Eigene Aufbewahrung braucht mindestens eine Regel (sonst würde alles gelöscht).")
+        raise ValidationError(tr("Eigene Aufbewahrung braucht mindestens eine Regel (sonst würde alles gelöscht)."))
     client["overdue_hours"] = _validated_overdue_hours(client)
     client["allowed_mode"], client["allowed_from"] = _validated_allowed(client, existing, source)
     client.pop("redetect", None)
@@ -332,7 +337,7 @@ def _apply_archive_template(settings, data):
 def _apply_check(settings, data):
     check = data.get("check", settings["check"])
     if check not in CHECK_VALUES:
-        raise ValidationError("Unbekannter Prüftag.")
+        raise ValidationError(tr("Unbekannter Prüftag."))
     settings["check"] = check
     settings["check_data"] = bool(data.get("check_data", settings["check_data"]))
 
@@ -341,9 +346,9 @@ def _apply_buffer_size(settings, data):
     try:
         gib = int(data.get("buffer_gib", settings["buffer_gib"]))
     except (TypeError, ValueError) as e:
-        raise ValidationError("Puffer: ganze Zahl in GiB.") from e
+        raise ValidationError(tr("Puffer: ganze Zahl in GiB.")) from e
     if not 1 <= gib <= BUFFER_GIB_MAX:
-        raise ValidationError(f"Puffer: 1 bis {BUFFER_GIB_MAX} GiB.")
+        raise ValidationError(tr("Puffer: 1 bis {buffer_gib_max} GiB.", buffer_gib_max=BUFFER_GIB_MAX))
     settings["buffer_gib"] = gib
 
 
@@ -392,7 +397,7 @@ class Store:
             existing = self._existing_client(clients, data, original_name)
             client = validate(data, existing)
             if original_name and client["name"] != original_name:
-                raise ValidationError("Der Name lässt sich nachträglich nicht ändern (er steckt in den Archivnamen).")
+                raise ValidationError(tr("Der Name lässt sich nachträglich nicht ändern (er steckt in den Archivnamen)."))
             source = source_class_for(client)
             source.check_conflicts(client, [x for x in clients if x["name"] != client["name"]])
             source.on_saving(client, data)
@@ -424,11 +429,11 @@ class Store:
         if original_name:
             existing = next((c for c in clients if c["name"] == original_name), None)
             if not existing:
-                raise ValidationError(f"Client '{original_name}' gibt es nicht.")
+                raise ValidationError(tr("Client '{original_name}' gibt es nicht.", original_name=original_name))
             return existing
         name = str(data.get("name", "")).strip()
         if any(x["name"] == name for x in clients):
-            raise ValidationError(f"Einen Client „{name}“ gibt es schon. Namen müssen eindeutig sein.")
+            raise ValidationError(tr("Einen Client „{name}“ gibt es schon. Namen müssen eindeutig sein.", name=name))
         return None
 
     def delete(self, name):
@@ -437,9 +442,9 @@ class Store:
             clients = self.clients()
             client = next((c for c in clients if c["name"] == name), None)
             if not client:
-                raise ValidationError(f"Client '{name}' gibt es nicht.")
+                raise ValidationError(tr("Client '{name}' gibt es nicht.", name=name))
             if name in {b["name"] for b in builtin_clients()}:
-                raise ValidationError("Den Client des eigenen Home Assistant gibt es immer; er lässt sich nicht entfernen.")
+                raise ValidationError(tr("Den Client des eigenen Home Assistant gibt es immer; er lässt sich nicht entfernen."))
             source_class_for(client).on_removing(client)
             self._save([c for c in clients if c["name"] != name])
 
@@ -478,7 +483,7 @@ class Store:
         with self.lock:
             s = self.settings()
             s["client_host"] = _validated_host(data.get("client_host", s["client_host"]),
-                                               "Adresse: Hostname oder IP ohne Port.")
+                                               tr("Adresse: Hostname oder IP ohne Port."))
             _apply_archive_template(s, data)
             _apply_check(s, data)
             _apply_buffer_size(s, data)

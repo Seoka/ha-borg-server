@@ -5,6 +5,7 @@ import datetime as dt
 import threading
 
 from . import maintenance, naming, repo, store, transfer, usage, util
+from .i18n import tr
 
 
 class ArchiveStatus:
@@ -24,7 +25,7 @@ class ArchiveStatus:
         """Archivliste neu lesen, wenn sich das Repo geändert hat (oder force)."""
         with self._lock:
             if not util.is_mounted():
-                self.error = "Platte nicht eingehängt."
+                self.error = tr("Platte nicht eingehängt.")
                 self.items = []
                 return self.status()
             try:

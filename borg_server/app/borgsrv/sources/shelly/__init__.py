@@ -10,13 +10,14 @@ import shutil
 
 from ... import store, supervisor, util
 from ...core import ApiError
+from ...i18n import tr, tr_later
 from ..base import Download, Route, Source
 from . import options, shelly, shellybackup
 
 
 def _check_shelly_download(archive):
     if not str(archive.get("client") or "").startswith(options.PREFIX):
-        raise store.ValidationError("Als Shelly-Backup lassen sich nur Archive von Shellys herunterladen.")
+        raise store.ValidationError(tr("Als Shelly-Backup lassen sich nur Archive von Shellys herunterladen."))
 
 
 def _build_shelly_download(archive, tmp, out, extract):
@@ -28,27 +29,27 @@ def _build_shelly_download(archive, tmp, out, extract):
     elif os.path.isfile(os.path.join(tmp, "backup.zip")):
         shutil.copyfile(os.path.join(tmp, "backup.zip"), out)
     else:
-        raise store.ValidationError("Dieses Archiv enthält kein volles Backup des Shellys (nur Einstellungen).")
+        raise store.ValidationError(tr("Dieses Archiv enthält kein volles Backup des Shellys (nur Einstellungen)."))
 
 
 class ShellySource(Source):
     """Shellys im Heimnetz; nichts auf dem Gerät einzurichten."""
 
     kind = "shelly"
-    label = "Shelly"
-    option_label = "Shelly (Gen2 und neuer, im Heimnetz)"
-    add_label = "Shelly (Heimnetz)"
-    badge = "Shelly"
-    add_text = ("Ein Shelly im Heimnetz: Die App holt jeden Tag seine Einstellungen und im Zeitfenster das volle "
-                "Backup. Mehrere auf einmal: Einstellungen → Shellys suchen.")
-    name_placeholder = "z. B. kueche-schalter (wird zu shelly-…)"
+    label = tr_later("Shelly")
+    option_label = tr_later("Shelly (Gen2 und neuer, im Heimnetz)")
+    add_label = tr_later("Shelly (Heimnetz)")
+    badge = tr_later("Shelly")
+    add_text = (tr_later("Ein Shelly im Heimnetz: Die App holt jeden Tag seine Einstellungen und im Zeitfenster das volle "
+                "Backup. Mehrere auf einmal: Einstellungen → Shellys suchen."))
+    name_placeholder = tr_later("z. B. kueche-schalter (wird zu shelly-…)")
     shows_allowed = False
     name_prefix = options.PREFIX
     status_key = "shelly"
     settings_defaults = {"shelly_range": ""}
     downloads = {
         "shelly": Download("-shelly-backup", "zip", 2, _check_shelly_download, _build_shelly_download,
-                           "Shelly-Backup (.zip, zum Wiederherstellen)"),
+                           tr_later("Shelly-Backup (.zip, zum Wiederherstellen)")),
     }
 
     def __init__(self, core):
@@ -62,7 +63,7 @@ class ShellySource(Source):
         for field in ("full_backup_from", "full_backup_to"):
             client[field] = options.validated_time(client.get(field) or options.DEFAULTS[field])
         if client["full_backup_from"] == client["full_backup_to"]:
-            raise store.ValidationError("Zeitfenster: „von“ und „bis“ dürfen nicht gleich sein.")
+            raise store.ValidationError(tr("Zeitfenster: „von“ und „bis“ dürfen nicht gleich sein."))
         client["reboot_allowed"] = client.get("reboot_allowed") is not False
         client["reboot_only_when_off"] = client.get("reboot_only_when_off") is not False
         client["reboot_max_watts"] = options.validated_watts(
@@ -75,7 +76,7 @@ class ShellySource(Source):
         owner = next((x["name"] for x in others if x.get("kind") == cls.kind
                       and options.endpoint(x) == options.endpoint(client)), None)
         if owner:
-            raise store.ValidationError(f"Diese Adresse gehört schon zu „{owner}“.")
+            raise store.ValidationError(tr("Diese Adresse gehört schon zu „{owner}“.", owner=owner))
 
     @classmethod
     def public_fields(cls, client):
@@ -96,24 +97,23 @@ class ShellySource(Source):
 
     def created_message(self, client):
         """Protokollzeile mit Adresse."""
-        return f"Shelly-Client '{client['name']}' angelegt ({client['address']})."
+        return tr("Shelly-Client '{name}' angelegt ({address}).", name=client['name'], address=client['address'])
 
     def setup_info(self, client, secret=None):
         """Was die App mit einer Shelly macht: nichts auf der Shelly einzurichten."""
         values = options.options(client)
         lines = [
-            f"Auf dem Shelly ist nichts einzurichten. Die App fragt ihn unter http://{options.endpoint(client)}/rpc ab.",
-            f"Jeden Tag ab {values['full_backup_from']}: Einstellungen, Skripte, Zeitpläne, Webhooks und KVS "
-            "(ohne Neustart).",
-            f"Zwischen {values['full_backup_from']} und {values['full_backup_to']}: "
-            + options.full_backup_rule(values),
+            tr("Auf dem Shelly ist nichts einzurichten. Die App fragt ihn unter http://{endpoint}/rpc ab.", endpoint=options.endpoint(client)),
+            tr("Jeden Tag ab {full_backup_from}: Einstellungen, Skripte, Zeitpläne, Webhooks und KVS (ohne Neustart).", full_backup_from=values['full_backup_from']),
+            tr("Zwischen {start} und {end}: {rule}", start=values['full_backup_from'], end=values['full_backup_to'],
+               rule=options.full_backup_rule(values)),
         ]
         return {"script": "\n".join(lines)}
 
     def on_deleted(self, client):
         """Letzten Stand der Shelly löschen (die Archive bleiben)."""
         if util.is_mounted() and shellybackup.remove_work_dir(client["name"]):
-            return f"[{client['name']}] Letzter Stand der Shelly gelöscht."
+            return tr("[{name}] Letzter Stand der Shelly gelöscht.", name=client['name'])
         return None
 
     def start(self, stopping):
@@ -145,7 +145,7 @@ class ShellySource(Source):
 
     def _back_up_now(self, request):
         name = request.params[0]
-        self.core.existing_client(name, self.kind, "Nur Shelly-Clients.")
+        self.core.existing_client(name, self.kind, tr("Nur Shelly-Clients."))
         self.worker.request(name)
         return {"ok": True}
 
@@ -155,7 +155,7 @@ class ShellySource(Source):
         if whole_network:
             text = supervisor.home_network() or ""
         if not text:
-            raise ApiError(400, "Heimnetz nicht erkannt. Bitte einen Bereich angeben, z. B. 192.168.178.70-89.")
+            raise ApiError(400, tr("Heimnetz nicht erkannt. Bitte einen Bereich angeben, z. B. 192.168.178.70-89."))
         try:
             addresses = shelly.addresses_in_range(text)
         except ValueError as e:

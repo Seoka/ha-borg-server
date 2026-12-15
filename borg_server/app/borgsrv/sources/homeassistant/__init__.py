@@ -11,11 +11,12 @@ import hmac
 import secrets
 
 from ... import store, supervisor, util
+from ...i18n import tr, tr_later
 from ..base import Download, Route, Source
 from . import haagent, haapi, hacrypt, hakeys, hatar
 
 LOCAL_HA = haagent.CLIENT
-LOCAL_HA_TITLE = "Dieses Home Assistant"
+LOCAL_HA_TITLE = tr_later("Dieses Home Assistant")
 LEGACY_LAN_SETTINGS = ("ha_lan", "ha_lan_from")
 
 
@@ -27,13 +28,13 @@ def is_local(client):
 def _check_ha_download(archive, fmt):
     info = hatar.decode_comment(archive.get("comment"))
     if not haagent.is_ha_client(archive.get("client")) or not info:
-        raise store.ValidationError("Als HA-Backup lassen sich nur Archive von Home Assistant herunterladen.")
+        raise store.ValidationError(tr("Als HA-Backup lassen sich nur Archive von Home Assistant herunterladen."))
     if fmt == "ha-newkey" and hatar.stored_encrypted(info["layout"]):
-        raise store.ValidationError("Teile dieses Backups liegen noch verschlüsselt im Archiv (beim Ankommen "
-                                    "fehlte der Schlüssel); mit neuem Schlüssel geht es deshalb nicht.")
+        raise store.ValidationError(tr("Teile dieses Backups liegen noch verschlüsselt im Archiv (beim Ankommen "
+                                    "fehlte der Schlüssel); mit neuem Schlüssel geht es deshalb nicht."))
     if fmt == "ha-newkey" and not hatar.key_fingerprints(info["layout"]):
-        raise store.ValidationError("Dieses Backup kam unverschlüsselt an; einen neuen Schlüssel gibt es nur für "
-                                    "verschlüsselt angekommene und entschlüsselt abgelegte Backups.")
+        raise store.ValidationError(tr("Dieses Backup kam unverschlüsselt an; einen neuen Schlüssel gibt es nur für "
+                                    "verschlüsselt angekommene und entschlüsselt abgelegte Backups."))
 
 
 def _build_ha_download(archive, out, new_key):
@@ -46,37 +47,37 @@ class HomeAssistantSource(Source):
     """Home-Assistant-Instanzen, die ihre Backups über den Speicherort „Borg Server“ schicken."""
 
     kind = "ha"
-    label = "Home-Assistant"
-    display_label = "Home Assistant"
-    option_label = "Home Assistant (weitere Instanz als Backup-Speicherort)"
-    badge = "Home Assistant"
-    add_text = ("Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit "
-                "eigenem Token. Die Aufbewahrung regelt die App.")
+    label = tr_later("Home-Assistant")
+    display_label = tr_later("Home Assistant")
+    option_label = tr_later("Home Assistant (weitere Instanz als Backup-Speicherort)")
+    badge = tr_later("Home Assistant")
+    add_text = (tr_later("Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit "
+                "eigenem Token. Die Aufbewahrung regelt die App."))
     own_retention = True
     port_example = 8775
-    port_question = "für Backups anderer Home Assistants"
-    port_after = "In bereits eingerichteten Home Assistants den Port in der Integration anpassen."
-    port_note = "Dafür braucht die App einen Port im LAN, über den das andere Home Assistant sie erreicht."
-    port_lost = ("Kein Port im LAN festgelegt: dieses Home Assistant erreicht die App nicht. Unter „Bearbeiten“ → "
-                 "Verbindung festlegen.")
-    no_key_message = "Ein Home-Assistant-Client hat keinen Schlüssel, sondern ein Token („Neues Token“)."
+    port_question = tr_later("für Backups anderer Home Assistants")
+    port_after = tr_later("In bereits eingerichteten Home Assistants den Port in der Integration anpassen.")
+    port_note = tr_later("Dafür braucht die App einen Port im LAN, über den das andere Home Assistant sie erreicht.")
+    port_lost = (tr_later("Kein Port im LAN festgelegt: dieses Home Assistant erreicht die App nicht. Unter „Bearbeiten“ → "
+                 "Verbindung festlegen."))
+    no_key_message = tr_later("Ein Home-Assistant-Client hat keinen Schlüssel, sondern ein Token („Neues Token“).")
     container_port = haapi.PORT
     port_route = "ha-port"
     port_state_key = "lan_port"
     port_purpose = "HA-Backups aus dem LAN"
-    port_missing = "Für ein weiteres Home Assistant erst den Port festlegen (Client hinzufügen → Home Assistant)."
+    port_missing = tr_later("Für ein weiteres Home Assistant erst den Port festlegen (Client hinzufügen → Home Assistant).")
     hidden_fields = ("token_hash",)
     status_key = "ha_backups"
     detects_address = True
     downloads = {
         "ha": Download("", "tar", 1, lambda a: _check_ha_download(a, "ha"),
                        lambda a, tmp, out, extract: _build_ha_download(a, out, None),
-                       "HA-Backup (.tar, zum Wiederherstellen)"),
+                       tr_later("HA-Backup (.tar, zum Wiederherstellen)")),
         "ha-newkey": Download("-neuer-schluessel", "tar", 1, lambda a: _check_ha_download(a, "ha-newkey"),
                               lambda a, tmp, out, extract: _build_ha_download(a, out, hacrypt.new_key()),
-                              "HA-Backup mit neuem Schlüssel (.tar, zum Wiederherstellen)",
-                              "Neuer Schlüssel des Backups. Beim Wiederherstellen in Home Assistant eingeben. "
-                              "Er wird nur jetzt angezeigt:"),
+                              tr_later("HA-Backup mit neuem Schlüssel (.tar, zum Wiederherstellen)"),
+                              tr_later("Neuer Schlüssel des Backups. Beim Wiederherstellen in Home Assistant eingeben. "
+                              "Er wird nur jetzt angezeigt:")),
     }
 
     def __init__(self, core):
@@ -111,7 +112,7 @@ class HomeAssistantSource(Source):
     @classmethod
     def display_title(cls, client):
         """Das eigene HA heißt ohne Anzeigenamen „Dieses Home Assistant“."""
-        return LOCAL_HA_TITLE if is_local(client) else None
+        return tr(LOCAL_HA_TITLE) if is_local(client) else None
 
     def prepare(self):
         """Annahme konfigurieren, alte LAN-Einstellungen übernehmen, API starten und HA Bescheid geben."""
@@ -216,10 +217,10 @@ class HomeAssistantSource(Source):
     def new_token(self, name):
         """Neues Token für einen HA-Client (das alte gilt danach nicht mehr); liefert es im Klartext."""
         if name == LOCAL_HA:
-            raise store.ValidationError("Das Token des eigenen Home Assistant kommt über die Erkennung und bleibt.")
+            raise store.ValidationError(tr("Das Token des eigenen Home Assistant kommt über die Erkennung und bleibt."))
         token = secrets.token_urlsafe(32)
         if self.core.store.modify(name, lambda c: {**c, "token_hash": store.hash_token(token)}, self.kind) is None:
-            raise store.ValidationError(f"„{name}“ ist kein Home-Assistant-Client.")
+            raise store.ValidationError(tr("„{name}“ ist kein Home-Assistant-Client.", name=name))
         return token
 
     def on_created(self, client):
@@ -229,19 +230,19 @@ class HomeAssistantSource(Source):
     def setup_info(self, client, secret=None):
         """Einrichtung eines HA-Clients: Adresse, Port und (nur direkt nach dem Erzeugen) das Token."""
         if is_local(client):
-            lines = ["Das eigene Home Assistant richtet sich über die Erkennung selbst ein:",
-                     "Einstellungen → Geräte & Dienste → „Borg Server“ (entdeckt) → Hinzufügen."]
+            lines = [tr("Das eigene Home Assistant richtet sich über die Erkennung selbst ein:"),
+                     tr("Einstellungen → Geräte & Dienste → „Borg Server“ (entdeckt) → Hinzufügen.")]
             return {"script": "\n".join(lines), "token": None}
         lan_port = self.core.lan_port(haapi.PORT)
-        lines = ["Im anderen Home Assistant:",
-                 "1. Ordner custom_components/borg_server aus dem Repo nach /config/custom_components kopieren, "
-                 "HA neu starten.",
-                 "2. Einstellungen → Geräte & Dienste → Integration hinzufügen → „Borg Server“:",
+        lines = [tr("Im anderen Home Assistant:"),
+                 tr("1. Ordner custom_components/borg_server aus dem Repo nach /config/custom_components kopieren, "
+                 "HA neu starten."),
+                 tr("2. Einstellungen → Geräte & Dienste → Integration hinzufügen → „Borg Server“:"),
                  f"   Host:  {self.core.lan_host()}",
                  f"   Port:  {lan_port or '<erst unter Clients → Bearbeiten → Verbindung den Port festlegen>'}",
                  f"   Token: {secret or '<nur direkt nach dem Erzeugen sichtbar; sonst „Neues Token“>'}",
-                 "3. Einstellungen → System → Backups: Speicherort „Borg Server“ wählen. Verschlüsselung an lassen",
-                 "   und hier beim Client unter „Backup-Schlüssel“ den Verschlüsselungsschlüssel dieses HA hinterlegen."]
+                 tr("3. Einstellungen → System → Backups: Speicherort „Borg Server“ wählen. Verschlüsselung an lassen"),
+                 tr("   und hier beim Client unter „Backup-Schlüssel“ den Verschlüsselungsschlüssel dieses HA hinterlegen.")]
         return {"script": "\n".join(lines), "token": secret}
 
     def routes(self):
@@ -261,7 +262,7 @@ class HomeAssistantSource(Source):
         return self.core.client_view(self.core.client(name), token)
 
     def _ha_client(self, name):
-        return self.core.existing_client(name, self.kind, "Nur Home-Assistant-Clients haben einen Backup-Schlüssel.")
+        return self.core.existing_client(name, self.kind, tr("Nur Home-Assistant-Clients haben einen Backup-Schlüssel."))
 
     def _set_backup_key(self, request):
         name = request.params[0]

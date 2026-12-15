@@ -16,6 +16,8 @@ from borg.hashindex import NSIndex
 from borg.helpers.errors import Error
 from borg.repository import Repository
 
+from .i18n import tr
+
 LOAD_ATTEMPTS = 600
 
 
@@ -56,12 +58,12 @@ class ReadView(Repository):
             except _CommitInProgress:
                 self.index = None
                 time.sleep(1)
-        raise IndexUnreadable("Repo-Index nicht lesbar (wird gerade geschrieben?).")
+        raise IndexUnreadable(tr("Repo-Index nicht lesbar (wird gerade geschrieben?)."))
 
     def put(self, *a, **kw):
         """Gesperrt: die Lesesicht schreibt nie."""
-        raise AssertionError("Lesesicht ist schreibgeschützt.")
+        raise AssertionError(tr("Lesesicht ist schreibgeschützt."))
 
     def delete(self, *a, **kw):
         """Gesperrt: die Lesesicht schreibt nie."""
-        raise AssertionError("Lesesicht ist schreibgeschützt.")
+        raise AssertionError(tr("Lesesicht ist schreibgeschützt."))

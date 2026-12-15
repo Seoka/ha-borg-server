@@ -27,6 +27,7 @@ import tempfile
 import threading
 
 from . import repo, util
+from .i18n import tr
 
 CHUNK_RECORD = struct.Struct("<8sI")
 DB_NAME = "usage.sqlite"
@@ -255,7 +256,7 @@ class Usage:
             try:
                 first = p.stdout.readline().strip().decode()
                 if first and first != a["content"]:
-                    raise RuntimeError("Archiv hat sich beim Lesen geändert")
+                    raise RuntimeError(tr("Archiv hat sich beim Lesen geändert"))
 
                 def records():
                     if not first:
@@ -268,14 +269,14 @@ class Usage:
                             b += p.stdout.read(CHUNK_RECORD.size - len(b) % CHUNK_RECORD.size)
                         yield from CHUNK_RECORD.iter_unpack(b)
                     if p.wait() != 0:
-                        raise RuntimeError("Lesen abgebrochen")
+                        raise RuntimeError(tr("Lesen abgebrochen"))
 
                 if first:
                     self.add(first, records())
                 if p.wait() != 0 or not first:
                     err.seek(0)
                     lines = [x for x in err.read().decode(errors="replace").splitlines() if x.strip()]
-                    raise RuntimeError(lines[-1][:300] if lines else "Lesen fehlgeschlagen")
+                    raise RuntimeError(lines[-1][:300] if lines else tr("Lesen fehlgeschlagen"))
             finally:
                 self.proc = None
                 if p.poll() is None:

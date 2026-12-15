@@ -14,11 +14,17 @@ Mit dem Kern spricht ein Plugin nur über ``core.Core``.
 
 from collections import namedtuple
 
+from ..i18n import tr, tr_later
+
 Route = namedtuple("Route", "method pattern handler")
 Download = namedtuple("Download", "suffix extension needs_space check build label secret_hint", defaults=("", ""))
 Download.__doc__ = """Eigenes Download-Format: Dateiendung, Platzbedarf je Archivgröße,
 ``check(archive)`` (wirft bei unpassendem Archiv), ``build(archive, tmp, out, extract)`` (liefert ein
 Geheimnis wie einen neuen Schlüssel oder None), Text in der Auswahl und Hinweis zum Geheimnis."""
+
+
+def _text(text):
+    return tr(text) if text else text
 
 
 class Source:
@@ -31,7 +37,7 @@ class Source:
     add_label = ""
     badge = None
     add_text = ""
-    name_placeholder = "z. B. seoka"
+    name_placeholder = tr_later("z. B. seoka")
     own_retention = False
     shows_allowed = True
     new_client = {}
@@ -40,7 +46,7 @@ class Source:
     foreign_fields = ("public_key",)
     hidden_fields = ()
     detects_address = False
-    no_key_message = "Nur Clients mit SSH haben einen Schlüssel."
+    no_key_message = tr_later("Nur Clients mit SSH haben einen Schlüssel.")
     container_port = None
     port_route = None
     port_state_key = None
@@ -109,21 +115,21 @@ class Source:
         port = None
         if self.container_port:
             port = {"route": self.port_route, "state_key": self.port_state_key, "example": self.port_example,
-                    "question": self.port_question, "after": self.port_after, "note": self.port_note,
-                    "missing": self.port_lost}
-        label = self.display_label or self.label
-        return {"kind": self.kind, "label": label, "option_label": self.option_label or label,
-                "add_label": self.add_label or label,
-                "badge": self.badge, "add_text": self.add_text, "name_prefix": self.name_prefix,
-                "name_placeholder": self.name_placeholder, "own_retention": self.own_retention,
+                    "question": _text(self.port_question), "after": _text(self.port_after),
+                    "note": _text(self.port_note), "missing": _text(self.port_lost)}
+        label = _text(self.display_label or self.label)
+        return {"kind": self.kind, "label": label, "option_label": _text(self.option_label) or label,
+                "add_label": _text(self.add_label) or label,
+                "badge": _text(self.badge), "add_text": _text(self.add_text), "name_prefix": self.name_prefix,
+                "name_placeholder": _text(self.name_placeholder), "own_retention": self.own_retention,
                 "shows_allowed": self.shows_allowed, "detects_address": self.detects_address,
                 "new_client": dict(self.new_client), "port": port,
-                "downloads": [{"format": fmt, "label": d.label, "secret_hint": d.secret_hint}
+                "downloads": [{"format": fmt, "label": _text(d.label), "secret_hint": _text(d.secret_hint)}
                               for fmt, d in self.downloads.items()]}
     def can_create(self):
         """Fehlertext, wenn sich gerade kein Client dieser Art anlegen lässt, sonst None."""
         if self.container_port and not self.core.lan_port(self.container_port):
-            return self.port_missing
+            return tr(self.port_missing)
         return None
 
     def on_updated(self, before, client):
@@ -135,7 +141,7 @@ class Source:
 
     def created_message(self, client):
         """Protokollzeile nach dem Anlegen."""
-        return f"{self.label}-Client '{client['name']}' angelegt."
+        return tr("{label}-Client '{name}' angelegt.", label=tr(self.label), name=client['name'])
 
     def setup_info(self, client, secret=None):
         """Einrichtungshilfe für die Oberfläche."""

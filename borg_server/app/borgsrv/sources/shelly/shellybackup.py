@@ -30,6 +30,7 @@ import threading
 import zipfile
 
 from ... import repo, supervisor, util, vault
+from ...i18n import tr
 from . import options, shelly
 
 MAX_REBOOTS_PER_NIGHT = 2
@@ -108,19 +109,19 @@ def reason_to_run(memory, now, window, just_started=False):
     retry_allowed = since_attempt is None or since_attempt >= RETRY_MINUTES
     night = in_night(now, window)
     if memory.get("pending") and night and (retry_allowed or just_started):
-        return "Vollsicherung fortsetzen"
+        return tr("Vollsicherung fortsetzen")
     if memory.get("zip_not_archived") and (retry_allowed or just_started):
-        return "volles Backup noch nicht archiviert"
+        return tr("volles Backup noch nicht archiviert")
     if memory.get("error") and not retry_allowed:
         return None
     if _before(memory.get("archived_at"), window_start(now, window)):
-        return "täglicher Stand"
+        return tr("täglicher Stand")
     if memory.get("error"):
-        return "erneuter Versuch"
+        return tr("erneuter Versuch")
     if night and memory.get("clear_device") and retry_allowed:
-        return "Backup vom Shelly entfernen"
+        return tr("Backup vom Shelly entfernen")
     if night and memory.get("try_again") and retry_allowed:
-        return "Vollsicherung nachholen"
+        return tr("Vollsicherung nachholen")
     return None
 
 
@@ -183,9 +184,9 @@ def unpack_backup(data, target, key=None):
     try:
         infos = zipfile.ZipFile(io.BytesIO(data)).infolist()
     except zipfile.BadZipFile as e:
-        raise shelly.ShellyError("backup.zip ist keine gültige ZIP") from e
+        raise shelly.ShellyError(tr("backup.zip ist keine gültige ZIP")) from e
     if sum(i.file_size for i in infos) > MAX_BACKUP_BYTES:
-        raise shelly.ShellyError("backup.zip ist entpackt unerwartet groß")
+        raise shelly.ShellyError(tr("backup.zip ist entpackt unerwartet groß"))
     fresh = target + ".neu"
     shutil.rmtree(fresh, ignore_errors=True)
     os.makedirs(fresh)
@@ -199,7 +200,7 @@ def unpack_backup(data, target, key=None):
         os.unlink(packed)
     if r.returncode != 0:
         shutil.rmtree(fresh, ignore_errors=True)
-        raise shelly.ShellyError("backup.zip ließ sich nicht entpacken")
+        raise shelly.ShellyError(tr("backup.zip ließ sich nicht entpacken"))
     shutil.rmtree(target, ignore_errors=True)
     os.rename(fresh, target)
     return [[i.filename, zipfile.ZIP_STORED if i.compress_type == AES_METHOD else i.compress_type] for i in infos]
@@ -291,7 +292,7 @@ class Shellys:
             memory = self.memories.setdefault(client["name"], {})
             by_hand = client["name"] in self.requested
             self.requested.discard(client["name"])
-            reason = "von Hand" if by_hand else reason_to_run(memory, util.now(), window, self.just_started)
+            reason = tr("von Hand") if by_hand else reason_to_run(memory, util.now(), window, self.just_started)
             if reason:
                 self._run(client, memory, window, reason, by_hand)
         self.just_started = False
@@ -321,7 +322,7 @@ class Shellys:
             self._fail(name, memory, now, str(e), detail=f"{address}: {e.detail}")
             return
         except shelly.ShellyError as e:
-            self._fail(name, memory, now, f"Abfrage fehlgeschlagen: {e}")
+            self._fail(name, memory, now, tr("Abfrage fehlgeschlagen: {error}", error=e))
             return
         info = files["device-info.json"]
         memory.update(model=info.get("model"), firmware=info.get("ver"), supported=shelly.supports_backup(status),
@@ -412,11 +413,11 @@ class Shellys:
 
     def _reboot_refusal(self, client, memory, now, window):
         if not options.options(client)["reboot_allowed"]:
-            return "Neustart für diesen Shelly ausgeschaltet, keine Vollsicherung", False
+            return tr("Neustart für diesen Shelly ausgeschaltet, keine Vollsicherung"), False
         if self._reboots_tonight(memory, now, window) >= MAX_REBOOTS_PER_NIGHT:
-            return "Vollsicherung heute Nacht schon zweimal versucht, nächste Nacht wieder", False
+            return tr("Vollsicherung heute Nacht schon zweimal versucht, nächste Nacht wieder"), False
         busy = self._busy(client)
-        return (f"Neustart verschoben: {busy}", True) if busy else (None, False)
+        return (tr("Neustart verschoben: {busy}", busy=busy), True) if busy else (None, False)
 
     @staticmethod
     def _busy(client):
@@ -427,17 +428,17 @@ class Shellys:
 
     def _clear_device(self, client, memory, status):
         if not options.options(client)["reboot_allowed"]:
-            memory["waiting"] = "Der Shelly bietet noch ein altes volles Backup an (Neustart ausgeschaltet)"
+            memory["waiting"] = tr("Der Shelly bietet noch ein altes volles Backup an (Neustart ausgeschaltet)")
             memory.pop("clear_device", None)
             return
         busy = self._busy(client)
         if busy:
             memory.update(clear_device=True, try_again=True,
-                          waiting=f"Backup liegt noch verschlüsselt auf dem Shelly, Neustart zum Entfernen verschoben: {busy}")
+                          waiting=tr("Backup liegt noch verschlüsselt auf dem Shelly, Neustart zum Entfernen verschoben: {busy}", busy=busy))
             return
         memory["clear_device"] = True
         self._save()
-        self._reboot(client, "Backup vom Shelly entfernen")
+        self._reboot(client, tr("Backup vom Shelly entfernen"))
         util.log.info(f"[{client['name']}] Shelly startet neu, damit er das Backup nicht mehr anbietet.")
         self._wait_until_cleared(options.endpoint(client), status.get("uptime"), util.now())
         memory.pop("clear_device", None)
@@ -467,7 +468,7 @@ class Shellys:
         rebooted = False
         while util.now() < deadline:
             if self.stopping.wait(POLL_SECONDS):
-                raise shelly.ShellyError("App wird beendet, geht nach dem Start weiter")
+                raise shelly.ShellyError(tr("App wird beendet, geht nach dem Start weiter"))
             try:
                 status = shelly.system_status(address)
             except shelly.ShellyError:
@@ -476,14 +477,14 @@ class Shellys:
             rebooted = rebooted or _restarted(status, uptime_before, asked_at)
             if rebooted and not (status.get("backup") or {}).get("created"):
                 return
-        raise shelly.ShellyError(f"Shelly bietet nach {REBOOT_TIMEOUT_SECONDS // 60} min noch das Backup an")
+        raise shelly.ShellyError(tr("Shelly bietet nach {minutes} min noch das Backup an", minutes=REBOOT_TIMEOUT_SECONDS // 60))
 
     def _wait_for_new_backup(self, address, pending):
         deadline = util.now() + dt.timedelta(seconds=REBOOT_TIMEOUT_SECONDS)
         rebooted = False
         while util.now() < deadline:
             if self.stopping.wait(POLL_SECONDS):
-                raise shelly.ShellyError("App wird beendet, geht nach dem Start weiter")
+                raise shelly.ShellyError(tr("App wird beendet, geht nach dem Start weiter"))
             try:
                 status = shelly.system_status(address)
             except shelly.ShellyError:
@@ -494,14 +495,14 @@ class Shellys:
             if _new_backup(backup, pending):
                 return backup
             if rebooted and "error" in backup:
-                raise shelly.ShellyError("der Shelly meldet einen Fehler beim Bauen des Backups")
-        raise shelly.ShellyError(f"nach {REBOOT_TIMEOUT_SECONDS // 60} min kein neues Backup")
+                raise shelly.ShellyError(tr("der Shelly meldet einen Fehler beim Bauen des Backups"))
+        raise shelly.ShellyError(tr("nach {minutes} min kein neues Backup", minutes=REBOOT_TIMEOUT_SECONDS // 60))
 
     def _fetch(self, client, memory, backup, key):
         address, name = options.endpoint(client), client["name"]
         data = shelly.download_backup(address)
         if not data:
-            raise shelly.ShellyError("backup.zip fehlt")
+            raise shelly.ShellyError(tr("backup.zip fehlt"))
         cfg_rev = shelly.system_status(address).get("cfg_rev")
         path = work_dir(name)
         entries = unpack_backup(data, os.path.join(path, BACKUP_DIR), key)

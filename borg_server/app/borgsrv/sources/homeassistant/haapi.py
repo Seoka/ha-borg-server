@@ -17,6 +17,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from ... import repo, supervisor, util, vault
+from ...i18n import tr
 from . import haagent
 
 PORT = int(os.environ.get("HA_AGENT_PORT", "8775"))
@@ -90,13 +91,13 @@ class Handler(BaseHTTPRequestHandler):
 
     def _auth(self):
         if not util.TEST_MODE:
-            self._check_address(address_allowed, "Nur im internen Netz von Home Assistant oder für eingerichtete HA-Clients.")
+            self._check_address(address_allowed, tr("Nur im internen Netz von Home Assistant oder für eingerichtete HA-Clients."))
         got = self.headers.get("Authorization", "")
         if hmac.compare_digest(got.encode(), f"Bearer {token()}".encode()):
             return haagent.CLIENT
         client = _clients["for_token"](got.removeprefix("Bearer ")) if got.startswith("Bearer ") else None
         if not client:
-            raise haagent.AgentError(401, "Token fehlt oder ist falsch.")
+            raise haagent.AgentError(401, tr("Token fehlt oder ist falsch."))
         if not util.TEST_MODE:
             self._check_client_address(client)
         return client["name"]
@@ -108,14 +109,14 @@ class Handler(BaseHTTPRequestHandler):
             return
         if client.get("allowed_from"):
             self._check_address(lambda addr: _in_networks(addr, client["allowed_from"]),
-                                f"Client „{client['name']}“ ist nur von seinen erlaubten Adressen erreichbar.")
+                                tr("Client „{name}“ ist nur von seinen erlaubten Adressen erreichbar.", name=client['name']))
 
     def _check_address(self, allowed, message):
         try:
             if not allowed(self.client_address[0]):
                 raise haagent.AgentError(403, message)
         except ValueError as e:
-            raise haagent.AgentError(403, "Unbekannte Adresse.") from e
+            raise haagent.AgentError(403, tr("Unbekannte Adresse.")) from e
 
     def _body_reader(self):
         """Liefert eine Funktion, die den Body in Stücken liest (Content-Length oder chunked)."""
@@ -217,13 +218,13 @@ class Handler(BaseHTTPRequestHandler):
     def _upload_metadata(self, backup_id):
         raw = self.headers.get("X-Backup-Metadata", "")
         if not raw or len(raw) > MAX_META:
-            raise haagent.AgentError(400, "Metadaten fehlen.")
+            raise haagent.AgentError(400, tr("Metadaten fehlen."))
         try:
             meta = json.loads(base64.b64decode(raw))
         except (ValueError, json.JSONDecodeError) as e:
-            raise haagent.AgentError(400, "Metadaten ungültig.") from e
+            raise haagent.AgentError(400, tr("Metadaten ungültig.")) from e
         if meta.get("backup_id") != backup_id:
-            raise haagent.AgentError(400, "Backup-ID passt nicht zu den Metadaten.")
+            raise haagent.AgentError(400, tr("Backup-ID passt nicht zu den Metadaten."))
         return meta
 
     def _download(self, backup_id, client):

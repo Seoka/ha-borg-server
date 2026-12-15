@@ -13,6 +13,7 @@ import threading
 import time
 
 from . import buffer, inflow, repo, util
+from .i18n import tr
 
 TEST_SIZE = int(os.environ.get("BUFFER_SIZE") or 0)
 EXTENT = int(os.environ.get("BUFFER_EXTENT") or buffer.DEFAULT_EXTENT)
@@ -54,7 +55,7 @@ def wanted(current=None):
         cap = want
     size = min(want, cap)
     size -= size % EXTENT
-    return size, ("begrenzt auf 20 % des freien Platzes" if cap < want else None)
+    return size, (tr("begrenzt auf 20 % des freien Platzes") if cap < want else None)
 
 
 def _empty(b):

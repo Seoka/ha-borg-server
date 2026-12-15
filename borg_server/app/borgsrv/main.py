@@ -32,6 +32,7 @@ from . import (
     vault,
     web,
 )
+from .i18n import tr
 
 VERSION = os.environ.get("APP_VERSION", "dev")
 STATUS_INTERVAL = int(os.environ.get("STATUS_INTERVAL", "600"))
@@ -41,7 +42,7 @@ SMART_INTERVAL = int(os.environ.get("SMART_INTERVAL", "1800"))
 def borg_version():
     """Ausgabe von ``borg --version``."""
     r = util.run(["borg", "--version"])
-    return r.stdout.strip() or "borg nicht gefunden"
+    return r.stdout.strip() or tr("borg nicht gefunden")
 
 
 class App:
@@ -70,7 +71,7 @@ class App:
     def mount(self):
         """Ausgewählte Platte einhängen; Fehler stehen danach in ``disk_error``."""
         if not self.disk_value:
-            self.disk_error = "Keine Platte ausgewählt (App-Konfiguration)."
+            self.disk_error = tr("Keine Platte ausgewählt (App-Konfiguration).")
             util.log.warning(self.disk_error)
             return False
         try:
@@ -81,8 +82,8 @@ class App:
         except disks.DiskError as e:
             self.disk_error = str(e)
             if "nicht gefunden" in self.disk_error:
-                self.disk_error += (" Neuer Host oder anderer Anschluss: Platte in der App-Konfiguration "
-                                    "auswählen und die App neu starten.")
+                self.disk_error += (tr(" Neuer Host oder anderer Anschluss: Platte in der App-Konfiguration "
+                                    "auswählen und die App neu starten."))
             util.log.warning(f"Platte nicht eingehängt: {e}")
             return False
 
@@ -97,7 +98,7 @@ class App:
     def resolve_identity(self, keep):
         """Konflikt auflösen: keep = "disk" (von der Platte übernehmen) oder "data" (Platte überschreiben)."""
         if not util.is_mounted() or not identity.has_disk_copy():
-            raise RuntimeError("Keine Identität auf der Platte.")
+            raise RuntimeError(tr("Keine Identität auf der Platte."))
         if keep == "disk":
             identity.restore()
             util.log.info("Identität von der Platte übernommen (aus der Oberfläche).")
@@ -107,7 +108,7 @@ class App:
             identity.save(force=True)
             util.log.info("Identität dieser Installation auf die Platte geschrieben (aus der Oberfläche).")
         else:
-            raise ValueError("keep: disk oder data")
+            raise ValueError(tr("keep: disk oder data"))
         self.refresh_status()
 
     def _use_new_secrets(self):
@@ -212,7 +213,7 @@ class App:
     def repo_turn(self):
         """Das Repo für die App: warten (sichtbar am Job), bis Übertragung, Wartung oder ein direkt
         schreibender Client fertig ist."""
-        self.jobs.report_waiting("wartet auf Repo")
+        self.jobs.report_waiting(tr("wartet auf Repo"))
         with repo.write_lock:
             while repo.direct_writer_active():
                 time.sleep(5)
@@ -223,7 +224,7 @@ class App:
         """prune je Client nach seinen Regeln, danach compact und (am Prüftag) check des Repos."""
         with self.maint_lock:
             self._require_repo()
-            self.jobs.report_waiting("wartet auf Übertragung aus dem Puffer")
+            self.jobs.report_waiting(tr("wartet auf Übertragung aus dem Puffer"))
             transfer.drain(self.publish, timeout=600)
             settings = self.store.settings()
             clients = [c for c in self.store.clients() if names is None or c["name"] in names]
@@ -240,7 +241,7 @@ class App:
     @staticmethod
     def _require_repo():
         if not repo.available():
-            raise RuntimeError("Platte oder Repo fehlt.")
+            raise RuntimeError(tr("Platte oder Repo fehlt."))
 
     def _prune_clients(self, clients, settings):
         archives = repo.archives(force=True, template=settings["archive_template"], clients=self.client_names())
@@ -250,7 +251,7 @@ class App:
     def _compact_into(steps, problems):
         error = maintenance.compact()
         if error == maintenance.DEFERRED:
-            steps.append("compact verschoben")
+            steps.append(tr("compact verschoben"))
         elif error:
             problems.append(error)
         else:
@@ -276,7 +277,7 @@ class App:
         self.archive_status.refresh(force=True)
         failed = [r["name"] for r in results if r["state"] == "fehler"] + (["Repo"] if problems else [])
         util.log.info(f"Wartung beendet: {data['state']}")
-        return f"Fehler bei: {', '.join(failed)}" if failed else "ok"
+        return tr("Fehler bei: {names}", names=', '.join(failed)) if failed else "ok"
 
     def resume_rename(self):
         """Archive, die nicht zum aktuellen Schema passen (Umbenennen abgebrochen), nach früheren Schemata umbenennen."""
@@ -299,7 +300,7 @@ class App:
 
         def run():
             return "; ".join(self.rename_archives(t) for t in templates)
-        self.jobs.start("rename", "Archive umbenennen (fortgesetzt)", run)
+        self.jobs.start("rename", tr("Archive umbenennen (fortgesetzt)"), run)
 
     def _earlier_templates_matching(self, names, current):
         history = self.store.settings().get("template_history", [])
@@ -315,13 +316,13 @@ class App:
 
     def rename_archives(self, old_template):
         """Alle Archive vom alten aufs aktuelle Schema umbenennen (Puffer vorher leeren)."""
-        self.jobs.report_waiting("wartet auf Übertragung aus dem Puffer")
+        self.jobs.report_waiting(tr("wartet auf Übertragung aus dem Puffer"))
         if not transfer.drain(self.publish):
             util.log.warning("Umbenennen: es sind noch Stände im Puffer (Sitzungen laufen); diese behalten ihren Namen.")
         with self.repo_turn():
             n = repo.rename_all(self.template(), old_template=old_template, clients=self.client_names())
         self.refresh_status(force=True)
-        return f"{n} Archiv(e) umbenannt"
+        return tr("{n} Archiv(e) umbenannt", n=n)
 
     def delete_archives(self, names, compact=False):
         """Gewählte Archive löschen (aus der Oberfläche), auf Wunsch gleich compact."""
@@ -335,8 +336,8 @@ class App:
                 failed = repo.delete_archives(deleted)
                 if failed:
                     repo.invalidate()
-                    raise RuntimeError(f"Löschen: {repo.short_error(failed)}")
-                message = f"{len(deleted)} gelöscht" + self._space_after_delete(deleted, compact)
+                    raise RuntimeError(tr("Löschen: {error}", error=repo.short_error(failed)))
+                message = tr("{count} gelöscht", count=len(deleted)) + self._space_after_delete(deleted, compact)
             repo.invalidate()
             self.refresh_status(force=True)
             return message
@@ -346,20 +347,20 @@ class App:
         if not deleted:
             return ""
         if not compact:
-            return ", Platz wird bei der nächsten Wartung freigegeben"
+            return tr(", Platz wird bei der nächsten Wartung freigegeben")
         error = maintenance.compact()
         if error == maintenance.DEFERRED:
-            return ", Platz wird bei der nächsten Wartung freigegeben (gerade laufen Sicherungen)"
+            return tr(", Platz wird bei der nächsten Wartung freigegeben (gerade laufen Sicherungen)")
         if error:
             return f"; {error}"
-        return ", Platz freigegeben"
+        return tr(", Platz freigegeben")
 
     def on_command(self, cmd):
         """Befehl aus MQTT (Buttons in Home Assistant): Wartung oder Prüfung starten."""
         if cmd == "maintenance":
             self.jobs.start("maintenance", "Wartung", lambda: self.maintenance())
         elif cmd == "check":
-            self.jobs.start("maintenance", "Prüfung", lambda: self.maintenance(only_check=True))
+            self.jobs.start("maintenance", tr("Prüfung"), lambda: self.maintenance(only_check=True))
 
     def server_state(self):
         """Zustand des Servers (Platte, SMART, Wartung, Repo, Puffer, Belegung) für Oberfläche und MQTT."""
@@ -471,7 +472,7 @@ class App:
         return {k: v.get("state") for k, v in repo.sessions().items()} if util.is_mounted() else {}
 
     def _start_scheduled_maintenance(self):
-        self.jobs.start("maintenance", "Geplante Wartung", lambda: self.maintenance())
+        self.jobs.start("maintenance", tr("Geplante Wartung"), lambda: self.maintenance())
         next_maint = self._next_maintenance()
         util.log.info(f"Nächste Wartung: {next_maint:%Y-%m-%d %H:%M}")
         return next_maint

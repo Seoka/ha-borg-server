@@ -14,6 +14,8 @@ import unicodedata
 import urllib.error
 import urllib.request
 
+from ...i18n import tr
+
 TIMEOUT = 10
 SCAN_TIMEOUT = 2
 SCAN_MAX_ADDRESSES = 256
@@ -33,7 +35,7 @@ class Unreachable(ShellyError):
     """Shelly antwortet nicht (aus, nicht im Netz, falsche Adresse); ``detail`` sagt fürs Log, woran es lag."""
 
     def __init__(self, detail):
-        super().__init__("Der Shelly antwortet nicht. Ist er eingeschaltet und im WLAN, stimmt die Adresse?")
+        super().__init__(tr("Der Shelly antwortet nicht. Ist er eingeschaltet und im WLAN, stimmt die Adresse?"))
         self.detail = detail
 
 
@@ -64,7 +66,7 @@ def rpc(address, method, params=None, timeout=TIMEOUT):
     except urllib.error.HTTPError as e:
         answer = _error_body(e)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
-        raise ShellyError(f"{method}: keine gültige Antwort") from e
+        raise ShellyError(tr("{method}: keine gültige Antwort", method=method)) from e
     return _result(method, answer)
 
 
@@ -80,7 +82,7 @@ def _result(method, answer):
     if not error:
         return answer.get("result") or {}
     if error.get("code") in METHOD_MISSING_CODES:
-        raise MethodMissing(f"{method}: nicht vorhanden")
+        raise MethodMissing(tr("{method}: nicht vorhanden", method=method))
     raise ShellyError(f"{method}: {error.get('message') or error.get('code')}")
 
 
@@ -189,12 +191,12 @@ def busy_reason(device_status, only_when_off=True, max_watts=BUSY_WATTS):
             continue
         name = component_name(component)
         if only_when_off and values.get("output") is True:
-            return f"{name} ist eingeschaltet"
+            return tr("{name} ist eingeschaltet", name=name)
         if only_when_off and values.get("state") in MOVING_COVER_STATES:
-            return f"{name} fährt gerade"
+            return tr("{name} fährt gerade", name=name)
         watts = values.get("apower")
         if max_watts is not None and isinstance(watts, (int, float)) and watts > max_watts:
-            return f"an {name} fließen {watts:.0f} W"
+            return tr("an {name} fließen {watts} W", name=name, watts=f"{watts:.0f}")
     return None
 
 
@@ -229,9 +231,9 @@ def addresses_in_range(text):
         else:
             found = _dash_range(text)
     except ValueError as e:
-        raise ValueError("Bereich: z. B. 192.168.178.70-89 oder 192.168.178.64/27.") from e
+        raise ValueError(tr("Bereich: z. B. 192.168.178.70-89 oder 192.168.178.64/27.")) from e
     if len(found) > SCAN_MAX_ADDRESSES:
-        raise ValueError(f"Bereich: höchstens {SCAN_MAX_ADDRESSES} Adressen.")
+        raise ValueError(tr("Bereich: höchstens {scan_max_addresses} Adressen.", scan_max_addresses=SCAN_MAX_ADDRESSES))
     return [str(a) for a in found]
 
 
@@ -243,7 +245,7 @@ def _dash_range(text):
         last_text = first_text.strip().rsplit(".", 1)[0] + "." + last_text
     last = ipaddress.IPv4Address(last_text)
     if last < first:
-        raise ValueError("Ende vor Anfang")
+        raise ValueError(tr("Ende vor Anfang"))
     return [ipaddress.IPv4Address(int(first) + i) for i in range(min(int(last) - int(first) + 1,
                                                                     SCAN_MAX_ADDRESSES + 1))]
 

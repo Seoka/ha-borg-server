@@ -15,6 +15,7 @@ import threading
 import time
 
 from . import repo, sources, store, util
+from .i18n import tr
 
 BASIC_FORMATS = ("tar.gz", "zip", "7z")
 KEEP_SECONDS = 24 * 3600
@@ -76,12 +77,12 @@ def _filename(archive, fmt):
 def start(archive, fmt, password, archives):
     """Download anfordern. Liefert den Eintrag (state 'bereit' sofort bei tar.gz)."""
     if fmt not in formats():
-        raise DownloadError(f"Format: {', '.join(formats()[:-1])} oder {formats()[-1]}.")
+        raise DownloadError(tr("Format: {formats} oder {last}.", formats=", ".join(formats()[:-1]), last=formats()[-1]))
     a = next((x for x in archives if x["name"] == archive), None)
     if not a or a["checkpoint"]:
-        raise DownloadError("Archiv nicht gefunden.")
+        raise DownloadError(tr("Archiv nicht gefunden."))
     if password and fmt not in ("zip", "7z"):
-        raise DownloadError("Ein Passwort geht nur bei zip und 7z.")
+        raise DownloadError(tr("Ein Passwort geht nur bei zip und 7z."))
     if fmt in _special:
         try:
             _special[fmt].check(a)
@@ -105,7 +106,7 @@ def _build(it, a, password):
     try:
         need = (a.get("size") or 0) * (special.needs_space if special else 2)
         if need and need > util.free_bytes():
-            raise DownloadError(f"Zu wenig Platz auf der Platte (brauche etwa {need / 2**30:.1f} GiB).")
+            raise DownloadError(tr("Zu wenig Platz auf der Platte (brauche etwa {gib} GiB).", gib=f"{need / 2**30:.1f}"))
         if special:
             it["secret"] = special.build(a, tmp, out, lambda: _extract(a["name"], tmp))
         else:

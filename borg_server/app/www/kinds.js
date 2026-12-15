@@ -8,7 +8,7 @@ const KIND_UI = {
   ssh: {
     formFields: "#ssh-fields",
     setupHint: "#setup-hint-ssh",
-    listRows: (c) => `<div><span>Key</span><b>${keySinceText(c.key_since)}</b></div>`,
+    listRows: (c) => `<div><span>${tr("Key")}</span><b>${keySinceText(c.key_since)}</b></div>`,
     formBody: (f) => ({ public_key: f.public_key.value.trim() }),
     requiredFields: ["public_key"],
   },
@@ -17,17 +17,17 @@ const KIND_UI = {
     formFields: "#ha-fields",
     formFieldsOnlyNew: true,
     setupHint: "#setup-hint-ha",
-    emptyText: () => "noch kein Backup",
+    emptyText: () => tr("noch kein Backup"),
     error: () => (state.ha_backups || {}).error,
-    uploadText: (act) => `Home Assistant lädt hoch seit ${when(act.since)}: ${size(act.bytes)}${act.size ? " von " + size(act.size) : ""}`,
+    uploadText: (act) => tr("Home Assistant lädt hoch seit {since}: {bytes}{extra}", { since: when(act.since), bytes: size(act.bytes), extra: act.size ? ` ${tr("von")} ` + size(act.size) : "" }),
     hideBufferBytes: true,
-    listRows: (c) => `<div><span>Zugang</span><b>${c.local ? "automatisch" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
-      <div><span>Backup-Schlüssel</span><b>${keySinceText(c.backup_key && c.backup_key.set && c.backup_key.since)}</b></div>`,
+    listRows: (c) => `<div><span>${tr("Zugang")}</span><b>${c.local ? tr("automatisch") : c.has_token ? tr("eigenes Token") : tr("noch kein Token")}</b></div>
+      <div><span>${tr("Backup-Schlüssel")}</span><b>${keySinceText(c.backup_key && c.backup_key.set && c.backup_key.since)}</b></div>`,
     listWarning: (c) => storedEncryptedWarning(c.name),
-    allowedAny: (c) => (c.local ? "intern" : "überall"),
-    titlePlaceholder: (c) => (c && c.local ? "Dieses Home Assistant" : null),
+    allowedAny: (c) => (c.local ? tr("intern") : tr("überall")),
+    titlePlaceholder: (c) => (c && c.local ? tr("Dieses Home Assistant") : null),
     openForm: (c) => { renderHaConnection(c); renderBackupKey(c); },
-    deleteWarning: (count) => `${count} davon sind Home-Assistant-Backups; sie verschwinden auch aus der Liste in Home Assistant.`,
+    deleteWarning: (count) => tr("{count} davon sind Home-Assistant-Backups; sie verschwinden auch aus der Liste in Home Assistant.", { count }),
   },
 
   sync: {
@@ -37,25 +37,25 @@ const KIND_UI = {
     customSetup: (name, setup) => renderSyncSetup(name, setup),
     overviewState: (c) => {
       const sv = syncView(c.name);
-      if (((state.sync || {}).archiving || {}).client === c.name) return badge("sichert", "run");
-      if (!c.device_id) return badge("Gerät nicht gekoppelt", "warn");
-      if ((sv.folders || []).some((f) => f.state !== "idle" || f.need_bytes)) return badge("gleicht ab", "run");
+      if (((state.sync || {}).archiving || {}).client === c.name) return badge(tr("sichert"), "run");
+      if (!c.device_id) return badge(tr("Gerät nicht gekoppelt"), "warn");
+      if ((sv.folders || []).some((f) => f.state !== "idle" || f.need_bytes)) return badge(tr("gleicht ab"), "run");
       return null;
     },
-    emptyText: (c) => (!(syncView(c.name).folders || []).length ? "wartet auf Ordner" : null),
+    emptyText: (c) => (!(syncView(c.name).folders || []).length ? tr("wartet auf Ordner") : null),
     error: () => (state.sync || {}).error,
     summary: (c) => syncSummary(c, syncView(c.name)),
-    listRows: (c) => `<div><span>Gerät</span><b title="${esc(c.device_id)}">${c.device_id ? "gekoppelt: " + esc(c.device_id.slice(0, 7)) : "noch keins"}</b></div>`,
+    listRows: (c) => `<div><span>${tr("Gerät")}</span><b title="${esc(c.device_id)}">${c.device_id ? `${tr("gekoppelt:")} ` + esc(c.device_id.slice(0, 7)) : tr("noch keins")}</b></div>`,
     openForm: (c) => renderSyncDevice(c),
   },
 
   shelly: {
     formFields: "#shelly-fields",
-    overviewState: (c) => ((state.shelly || {}).running === c.name ? badge("sichert", "run") : null),
+    overviewState: (c) => ((state.shelly || {}).running === c.name ? badge(tr("sichert"), "run") : null),
     summary: (c) => shellySummary(c),
-    listRows: (c) => `<div><span>Adresse</span><b>${esc(c.endpoint || c.address)}</b></div>
-      <div><span>Volles Backup</span><b>${c.reboot_allowed ? `${esc(c.full_backup_from)}–${esc(c.full_backup_to)}, mit Neustart` : "aus (kein Neustart)"}</b></div>`,
-    overviewActions: (c) => `<button class="small ghost" data-shelly-now="${esc(c.name)}">Jetzt sichern</button>`,
+    listRows: (c) => `<div><span>${tr("Adresse")}</span><b>${esc(c.endpoint || c.address)}</b></div>
+      <div><span>${tr("Volles Backup")}</span><b>${c.reboot_allowed ? tr("{full_backup_from}–{full_backup_to}, mit Neustart", { full_backup_from: esc(c.full_backup_from), full_backup_to: esc(c.full_backup_to) }) : tr("aus (kein Neustart)")}</b></div>`,
+    overviewActions: (c) => `<button class="small ghost" data-shelly-now="${esc(c.name)}">${tr("Jetzt sichern")}</button>`,
     requiredFields: ["address"],
     fillForm: (f, c) => {
       f.address.value = c.address || "";
@@ -75,17 +75,17 @@ const KIND_UI = {
     formFields: "#fritzbox-fields",
     setupHint: "#setup-hint-fritzbox",
     overviewState: (c) => {
-      if (((state.fritzbox || {}).archiving || {}).client === c.name) return badge("sichert", "run");
+      if (((state.fritzbox || {}).archiving || {}).client === c.name) return badge(tr("sichert"), "run");
       return null;
     },
-    waitingState: (c) => (fritzboxView(c.name).waiting ? badge("gepuffert", "info") : null),
-    emptyText: () => "wartet auf erste Sicherung",
+    waitingState: (c) => (fritzboxView(c.name).waiting ? badge(tr("gepuffert"), "info") : null),
+    emptyText: () => tr("wartet auf erste Sicherung"),
     summary: (c) => fritzboxSummary(fritzboxView(c.name)),
-    listRows: (c) => `<div><span>Zugang</span><b>${c.has_password ? "eigenes Kennwort" : "noch keins"}</b></div>`,
-    listActions: (c) => `<button class="small ghost" data-mail-password="${esc(c.name)}">Neues Kennwort</button>`,
+    listRows: (c) => `<div><span>${tr("Zugang")}</span><b>${c.has_password ? tr("eigenes Kennwort") : tr("noch keins")}</b></div>`,
+    listActions: (c) => `<button class="small ghost" data-mail-password="${esc(c.name)}">${tr("Neues Kennwort")}</button>`,
     fillForm: (f, c) => {
       f.store_decrypted.checked = !!c.store_decrypted;
-      f.export_password.placeholder = c.export_password_set ? "gespeichert" : "noch keins";
+      f.export_password.placeholder = c.export_password_set ? tr("gespeichert") : tr("noch keins");
     },
     formBody: (f) => ({ store_decrypted: f.store_decrypted.checked, export_password: f.export_password.value }),
   },

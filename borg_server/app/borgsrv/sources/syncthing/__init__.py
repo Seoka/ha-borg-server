@@ -8,6 +8,7 @@ import re
 
 from ... import store, util
 from ...core import ApiError, RawResponse
+from ...i18n import tr, tr_later
 from ..base import Route, Source
 from . import inbox, syncthing
 
@@ -17,7 +18,7 @@ DEVICE_ID_RE = re.compile(r"^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$")
 def _validated_device_id(value):
     device_id = str(value or "").strip()
     if device_id and not DEVICE_ID_RE.match(device_id):
-        raise store.ValidationError("Geräte-ID: wie in Syncthing angezeigt (8 Gruppen zu je 7 Zeichen).")
+        raise store.ValidationError(tr("Geräte-ID: wie in Syncthing angezeigt (8 Gruppen zu je 7 Zeichen)."))
     return device_id
 
 
@@ -25,25 +26,25 @@ class SyncthingSource(Source):
     """Geräte mit Syncthing, die ihre Ordner „Nur senden“ mit diesem Server teilen."""
 
     kind = "sync"
-    label = "Syncthing"
-    display_label = "Handy/Gerät (Syncthing)"
-    option_label = "Handy/Gerät (Syncthing: Android, Windows, macOS, Linux)"
-    badge = "Syncthing"
-    add_text = ("Handy (Android), Windows-Rechner oder Mac ohne borg: Das Gerät schickt Ordner mit Syncthing hierher, "
-                "die App sichert sie als Archiv. Die Aufbewahrung regelt die App.")
+    label = tr_later("Syncthing")
+    display_label = tr_later("Handy/Gerät (Syncthing)")
+    option_label = tr_later("Handy/Gerät (Syncthing: Android, Windows, macOS, Linux)")
+    badge = tr_later("Syncthing")
+    add_text = (tr_later("Handy (Android), Windows-Rechner oder Mac ohne borg: Das Gerät schickt Ordner mit Syncthing hierher, "
+                "die App sichert sie als Archiv. Die Aufbewahrung regelt die App."))
     port_example = 22000
-    port_question = "für Syncthing-Geräte"
-    port_after = "In bereits gekoppelten Geräten die Adresse dieses Servers anpassen."
-    port_note = ("Dafür braucht die App einen Port im LAN, über den sich die Geräte mit Syncthing verbinden "
-                 "(üblich: 22000).")
-    port_lost = ("Kein Port für Syncthing festgelegt: das Gerät erreicht die App nicht. Unter „Client hinzufügen“ → "
-                 "Handy/Gerät festlegen.")
-    no_key_message = "Ein Syncthing-Client hat keinen SSH-Schlüssel, sondern eine Geräte-ID."
+    port_question = tr_later("für Syncthing-Geräte")
+    port_after = tr_later("In bereits gekoppelten Geräten die Adresse dieses Servers anpassen.")
+    port_note = (tr_later("Dafür braucht die App einen Port im LAN, über den sich die Geräte mit Syncthing verbinden "
+                 "(üblich: 22000)."))
+    port_lost = (tr_later("Kein Port für Syncthing festgelegt: das Gerät erreicht die App nicht. Unter „Client hinzufügen“ → "
+                 "Handy/Gerät festlegen."))
+    no_key_message = tr_later("Ein Syncthing-Client hat keinen SSH-Schlüssel, sondern eine Geräte-ID.")
     container_port = syncthing.CONTAINER_PORT
     port_route = "sync-port"
     port_state_key = "sync_port"
     port_purpose = "Syncthing-Geräte"
-    port_missing = "Für Syncthing-Geräte erst den Port festlegen (Client hinzufügen → Syncthing)."
+    port_missing = tr_later("Für Syncthing-Geräte erst den Port festlegen (Client hinzufügen → Syncthing).")
     status_key = "sync"
 
     def __init__(self, core):
@@ -62,7 +63,7 @@ class SyncthingSource(Source):
         owner = next((x["name"] for x in others if x.get("kind") == cls.kind
                       and client["device_id"] and x.get("device_id") == client["device_id"]), None)
         if owner:
-            raise store.ValidationError(f"Dieses Gerät gehört schon zu „{owner}“.")
+            raise store.ValidationError(tr("Dieses Gerät gehört schon zu „{owner}“.", owner=owner))
 
     @classmethod
     def public_fields(cls, client):
@@ -79,20 +80,20 @@ class SyncthingSource(Source):
         server_id = self.inbox.syncthing.device_id()
         address = self.address()
         lines = [
-            "Auf dem Gerät in Syncthing:",
-            "1. Gerät hinzufügen: Geräte-ID dieses Servers (QR-Code scannen oder eintragen)",
+            tr("Auf dem Gerät in Syncthing:"),
+            tr("1. Gerät hinzufügen: Geräte-ID dieses Servers (QR-Code scannen oder eintragen)"),
             f"   {server_id or '<erscheint, sobald Syncthing läuft>'}",
             f"   Adresse: {address or '<erst den Port festlegen>'}",
-            "2. Hier in der App das Gerät übernehmen, sobald es sich meldet.",
-            "3. Ordner (z. B. Kamera, Dokumente) als „Nur senden“ mit diesem Server teilen.",
-            "   Die App nimmt geteilte Ordner selbst an und sichert sie nach dem Abgleich als Archiv.",
+            tr("2. Hier in der App das Gerät übernehmen, sobald es sich meldet."),
+            tr("3. Ordner (z. B. Kamera, Dokumente) als „Nur senden“ mit diesem Server teilen."),
+            tr("   Die App nimmt geteilte Ordner selbst an und sichert sie nach dem Abgleich als Archiv."),
         ]
         return {"script": "\n".join(lines), "server_id": server_id, "address": address}
 
     def on_deleted(self, client):
         """Eingang des Clients löschen (die Archive bleiben)."""
         if util.is_mounted() and syncthing.remove_inbox(client["name"]):
-            return f"[{client['name']}] Syncthing-Eingang gelöscht."
+            return tr("[{name}] Syncthing-Eingang gelöscht.", name=client['name'])
         return None
 
     def start(self, stopping):
@@ -120,7 +121,7 @@ class SyncthingSource(Source):
         """Gerät (Syncthing-Geräte-ID, leer = keins) einem Syncthing-Client zuordnen; liefert den Client."""
         client = self.core.client(name, self.kind)
         if not client:
-            raise store.ValidationError(f"„{name}“ ist kein Syncthing-Client.")
+            raise store.ValidationError(tr("„{name}“ ist kein Syncthing-Client.", name=name))
         return self.core.store.upsert({**client, "device_id": device_id}, original_name=name)
 
     def routes(self):
@@ -145,7 +146,7 @@ class SyncthingSource(Source):
     def _qr(self, request):
         server_id = self.inbox.syncthing.device_id()
         if not server_id:
-            raise ApiError(503, "Syncthing läuft noch nicht.")
+            raise ApiError(503, tr("Syncthing läuft noch nicht."))
         try:
             return RawResponse(self.inbox.syncthing.qr_png(server_id), "image/png")
         except syncthing.SyncthingError as e:

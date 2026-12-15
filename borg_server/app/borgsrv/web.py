@@ -19,6 +19,7 @@ from . import (
     core,
     disks,
     downloads,
+    i18n,
     identity,
     inflow,
     mqttbrokers,
@@ -30,6 +31,7 @@ from . import (
     util,
     vault,
 )
+from .i18n import tr
 
 PORT = int(os.environ.get("INGRESS_PORT", "8099"))
 WWW = os.environ.get("WWW_DIR", os.path.join(os.path.dirname(__file__), "..", "www"))
@@ -79,17 +81,21 @@ class Handler(BaseHTTPRequestHandler):
     def _body(self):
         n = int(self.headers.get("Content-Length") or 0)
         if n > MAX_BODY:
-            raise ApiError(413, "Anfrage zu groß.")
+            raise ApiError(413, tr("Anfrage zu groß."))
         if not n:
             return {}
         try:
             return json.loads(self.rfile.read(n))
         except json.JSONDecodeError as e:
-            raise ApiError(400, "Ungültiges JSON.") from e
+            raise ApiError(400, tr("Ungültiges JSON.")) from e
 
     def _dispatch(self, method):
+        with i18n.use(i18n.choose(self.headers.get("Accept-Language"))):
+            return self._dispatch_in_language(method)
+
+    def _dispatch_in_language(self, method):
         if not self._allowed():
-            return self._send(403, {"error": "Nur über Home Assistant erreichbar."})
+            return self._send(403, {"error": tr("Nur über Home Assistant erreichbar.")})
         path = urlparse(self.path).path
         try:
             m = re.match(r"^/api/downloads/([A-Za-z0-9_-]{10,40})/file$", path)
@@ -97,14 +103,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._download(m.group(1))
             if path.startswith("/api/"):
                 if method in ("POST", "PUT", "DELETE") and self.headers.get("X-Requested-With") != "borg-ui":
-                    raise ApiError(403, "Fehlender Anfrage-Header.")
+                    raise ApiError(403, tr("Fehlender Anfrage-Header."))
                 result = route(self.app, method, path[4:], self._body() if method != "GET" else {},
                                parse_qs(urlparse(self.path).query))
                 if isinstance(result, RawResponse):
                     return self._send(200, result.body, result.content_type)
                 return self._send(200, result)
             if method != "GET":
-                raise ApiError(405, "Nicht erlaubt.")
+                raise ApiError(405, tr("Nicht erlaubt."))
             return self._static(path)
         except ApiError as e:
             return self._send(e.status, {"error": str(e)})
@@ -117,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
     def _download(self, tok):
         it = downloads.get(tok)
         if not it or it["state"] != "bereit":
-            raise ApiError(404, "Download nicht (mehr) vorhanden.")
+            raise ApiError(404, tr("Download nicht (mehr) vorhanden."))
         self.send_response(200)
         self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Disposition", f'attachment; filename="{it["filename"]}"')
@@ -143,10 +149,10 @@ class Handler(BaseHTTPRequestHandler):
     def _static(self, path):
         name = "index.html" if path in ("", "/") else path.lstrip("/")
         if not re.match(r"^[a-z0-9_.-]+$", name):
-            raise ApiError(404, "Nicht gefunden.")
+            raise ApiError(404, tr("Nicht gefunden."))
         full = os.path.join(WWW, name)
         if not os.path.isfile(full):
-            raise ApiError(404, "Nicht gefunden.")
+            raise ApiError(404, tr("Nicht gefunden."))
         with open(full, "rb") as f:
             data = f.read()
         ctype = mimetypes.guess_type(name)[0] or "application/octet-stream"
@@ -206,15 +212,15 @@ def _archives(app, request):
 def _delete_archives(app, request):
     names = request.body.get("names")
     if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
-        raise ApiError(400, "Keine Archive gewählt.")
+        raise ApiError(400, tr("Keine Archive gewählt."))
     existing = {a["name"] for a in app.archive_status.items}
     unknown = [n for n in names if n not in existing]
     if unknown:
         raise ApiError(400, f"Nicht (mehr) im Repo: {', '.join(unknown[:5])}")
     if app.jobs.is_running("delete"):
-        raise ApiError(409, "Es wird gerade schon gelöscht.")
+        raise ApiError(409, tr("Es wird gerade schon gelöscht."))
     compact = bool(request.body.get("compact"))
-    job = app.jobs.start("delete", f"{len(names)} Archiv(e) löschen", lambda: app.delete_archives(names, compact=compact))
+    job = app.jobs.start("delete", tr("{count} Archiv(e) löschen", count=len(names)), lambda: app.delete_archives(names, compact=compact))
     return job.view()
 
 
@@ -230,7 +236,7 @@ def _start_download(app, request):
 def _download_status(app, request):
     view = downloads.view(request.params[0])
     if not view:
-        raise ApiError(404, "Download nicht (mehr) vorhanden.")
+        raise ApiError(404, tr("Download nicht (mehr) vorhanden."))
     return view
 
 
@@ -242,14 +248,14 @@ def _set_port(app, container_port, value, purpose):
     try:
         port = int(value)
     except (TypeError, ValueError) as e:
-        raise ApiError(400, "Port: Zahl von 1024 bis 65535.") from e
+        raise ApiError(400, tr("Port: Zahl von 1024 bis 65535.")) from e
     if not 1024 <= port <= 65535 or port == supervisor.ssh_port():
-        raise ApiError(400, "Port: 1024 bis 65535, nicht der SSH-Port.")
+        raise ApiError(400, tr("Port: 1024 bis 65535, nicht der SSH-Port."))
     if any(port == supervisor.lan_port(other.container_port) for other in app.sources.with_port()
            if other.container_port != container_port):
-        raise ApiError(400, "Diesen Port nutzt die App schon für etwas anderes.")
+        raise ApiError(400, tr("Diesen Port nutzt die App schon für etwas anderes."))
     if not supervisor.set_lan_port(container_port, port):
-        raise ApiError(502, "Der Supervisor hat den Port nicht übernommen.")
+        raise ApiError(502, tr("Der Supervisor hat den Port nicht übernommen."))
     util.log.info(f"Port für {purpose}: {port}. Die App startet neu.")
     threading.Timer(2, supervisor.restart_self).start()
     return {"port": port, "restart": True}
@@ -258,7 +264,7 @@ def _set_port(app, container_port, value, purpose):
 def _resolve_identity(app, request):
     keep = request.body.get("keep")
     if keep not in ("disk", "data"):
-        raise ApiError(400, "keep: disk oder data.")
+        raise ApiError(400, tr("keep: disk oder data."))
     try:
         app.resolve_identity(keep)
     except RuntimeError as e:
@@ -276,7 +282,7 @@ def _unlock_vault(app, request):
 
 def _start_vault_over(app, request):
     if request.body.get("confirm") != "NEU":
-        raise ApiError(400, "Zur Bestätigung NEU eintragen.")
+        raise ApiError(400, tr("Zur Bestätigung NEU eintragen."))
     try:
         app.start_vault_over()
     except vault.InvalidKey as e:
@@ -286,7 +292,7 @@ def _start_vault_over(app, request):
 
 def _show_master_key(app, request):
     if request.body.get("confirm") is not True:
-        raise ApiError(400, "Den Hauptschlüssel gibt es nur nach ausdrücklicher Bestätigung.")
+        raise ApiError(400, tr("Den Hauptschlüssel gibt es nur nach ausdrücklicher Bestätigung."))
     try:
         shown = vault.master_key()
     except vault.Locked as e:
@@ -316,7 +322,7 @@ def _save_settings(app, request):
     settings = app.store.set_settings(request.body)
     if settings["archive_template"] != old_template:
         app.apply_clients()
-        app.jobs.start("rename", "Archive umbenennen", lambda: app.rename_archives(old_template))
+        app.jobs.start("rename", tr("Archive umbenennen"), lambda: app.rename_archives(old_template))
     if settings["mqtt_brokers"] != old_brokers:
         app.apply_mqtt()
     transfer.wake()
@@ -340,7 +346,7 @@ def _create_client(app, request):
 def _existing_client(app, name):
     client = app.store.get(name)
     if not client:
-        raise ApiError(404, "Client nicht gefunden.")
+        raise ApiError(404, tr("Client nicht gefunden."))
     return client
 
 
@@ -374,14 +380,14 @@ def _run(app, request):
     action = request.body.get("action")
     names = [request.body["name"]] if request.body.get("name") else None
     if names and not app.store.get(names[0]):
-        raise ApiError(404, "Client nicht gefunden.")
+        raise ApiError(404, tr("Client nicht gefunden."))
     suffix = f" {names[0]}" if names else ""
     if action == "maintenance":
         job = app.jobs.start("maintenance", "Wartung" + suffix, lambda: app.maintenance(names))
     elif action == "check":
-        job = app.jobs.start("maintenance", "Prüfung" + suffix, lambda: app.maintenance(names, only_check=True))
+        job = app.jobs.start("maintenance", tr("Prüfung") + suffix, lambda: app.maintenance(names, only_check=True))
     else:
-        raise ApiError(400, "Unbekannte Aktion.")
+        raise ApiError(400, tr("Unbekannte Aktion."))
     return job.view()
 
 
@@ -390,7 +396,13 @@ def _start_format(app, request):
 
 
 ANY = "*"
+def _language(app, request):
+    language = i18n.current()
+    return {"language": language, "languages": i18n.languages(), "messages": i18n.catalog(language)}
+
+
 ROUTES = (
+    ("GET", ("language",), _language),
     ("GET", ("state",), _state),
     ("GET", ("template-help",), _template_help),
     ("GET", ("template-preview",), _template_preview),
@@ -444,22 +456,22 @@ def route(app, method, path, body, query=None):
         params = _match(pattern, parts) if route_method == method else None
         if params is not None:
             return handler(app, Request(body, query or {}, params))
-    raise ApiError(404, "Unbekannter Aufruf.")
+    raise ApiError(404, tr("Unbekannter Aufruf."))
 
 
 def _format(app, body):
     dev = disks.resolve(app.disk_value)
     if not dev:
-        raise ApiError(400, "Keine Platte ausgewählt oder nicht gefunden.")
+        raise ApiError(400, tr("Keine Platte ausgewählt oder nicht gefunden."))
     name = os.path.basename(dev)
     if (body.get("confirm") or "").strip() != name:
-        raise ApiError(400, f"Zur Bestätigung genau „{name}“ eintippen.")
+        raise ApiError(400, tr("Zur Bestätigung genau „{name}“ eintippen.", name=name))
     fs = body.get("filesystem", "ext4")
     if fs not in ("ext4", "xfs", "btrfs"):
-        raise ApiError(400, "Dateisystem: ext4, xfs oder btrfs.")
+        raise ApiError(400, tr("Dateisystem: ext4, xfs oder btrfs."))
     label = body.get("label") or "borgbackup"
     if not re.match(r"^[A-Za-z0-9_-]{1,12}$", label):
-        raise ApiError(400, "Label: bis 12 Zeichen, a–z, 0–9, - und _.")
+        raise ApiError(400, tr("Label: bis 12 Zeichen, a–z, 0–9, - und _."))
     unchecked = bool(body.get("unchecked"))
     job = app.jobs.start("format", f"Formatieren {name} ({fs})", lambda: app.format(unchecked, fs, label) or "formatiert")
     return job.view()

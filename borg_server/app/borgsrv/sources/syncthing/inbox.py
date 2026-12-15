@@ -20,6 +20,7 @@ import os
 import threading
 
 from ... import repo, store, util
+from ...i18n import tr
 from . import syncthing
 
 QUIET_SECONDS = int(os.environ.get("INBOX_QUIET_SECONDS", "300"))
@@ -72,11 +73,11 @@ def reason_to_archive(memory, view, now):
             return None
         if since_last is not None and since_last < MIN_INTERVAL_SECONDS:
             return None
-        return "neue oder geänderte Dateien"
+        return tr("neue oder geänderte Dateien")
     contact = now if view.get("connected") else util.parse_time(view.get("last_seen"))
     last = util.parse_time(memory["last_archive"])
     if last and contact and contact > last and since_last >= HEARTBEAT_SECONDS:
-        return "täglicher Stand, nichts geändert"
+        return tr("täglicher Stand, nichts geändert")
     return None
 
 
@@ -85,7 +86,7 @@ def create_archive(core, client_name, folders, now):
     base = syncthing.inbox(client_name)
     dirs = sorted(os.path.basename(f["path"]) for f in folders if os.path.isdir(f["path"]))
     if not dirs:
-        raise RuntimeError("Eingang ist leer.")
+        raise RuntimeError(tr("Eingang ist leer."))
     comment = "Syncthing: " + ", ".join(f["label"] for f in folders)
     return core.create_archive(client_name, base, dirs, comment, now, excludes=EXCLUDES, timeout=24 * 3600)
 
@@ -140,7 +141,7 @@ class Inbox:
             return
         self.syncthing.start()
         if not self.syncthing.wait_ready():
-            raise syncthing.SyncthingError("Syncthing antwortet nicht.")
+            raise syncthing.SyncthingError(tr("Syncthing antwortet nicht."))
         if not self.mirrored:
             store.mirror()
             self.mirrored = True

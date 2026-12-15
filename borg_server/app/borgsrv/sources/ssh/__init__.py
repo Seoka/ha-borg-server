@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 from ... import naming, sshd, store, supervisor, util
+from ...i18n import tr, tr_later
 from ..base import Route, Source
 
 AUTH_FILE = os.environ.get("AUTH_FILE", "/etc/ssh/authorized_keys/borg")
@@ -51,8 +52,8 @@ def validated_public_key(text):
     """Public-Key in einer Zeile mit einfachen Leerzeichen oder Fehler."""
     key = " ".join(str(text or "").split())
     if not is_valid_public_key(key):
-        raise store.ValidationError("Public-Key ist kein gültiger SSH-Public-Key (eine Zeile, z. B. "
-                                    "'ssh-ed25519 AAAA… kommentar').")
+        raise store.ValidationError(tr("Public-Key ist kein gültiger SSH-Public-Key (eine Zeile, z. B. "
+                                    "'ssh-ed25519 AAAA… kommentar')."))
     return key
 
 
@@ -66,8 +67,7 @@ def _ensure_key_unused(client, others):
     body = key_body(client["public_key"])
     owner = next((x["name"] for x in others if is_ssh(x) and key_body(x["public_key"]) == body), None)
     if owner:
-        raise store.ValidationError(f"Dieser Public-Key gehört schon zu „{owner}“. Jeder Client braucht einen "
-                                    "eigenen Schlüssel.")
+        raise store.ValidationError(tr("Dieser Public-Key gehört schon zu „{owner}“. Jeder Client braucht einen eigenen Schlüssel.", owner=owner))
 
 
 def is_ssh(client):
@@ -93,12 +93,12 @@ def replace_key(client_store, name, public_key):
     with client_store.lock:
         existing = client_store.get(name)
         if not existing:
-            raise store.ValidationError(f"Client '{name}' gibt es nicht.")
+            raise store.ValidationError(tr("Client '{name}' gibt es nicht.", name=name))
         if not is_ssh(existing):
-            raise store.ValidationError(store.source_class_for(existing).no_key_message)
+            raise store.ValidationError(tr(store.source_class_for(existing).no_key_message))
         new_key = validated_public_key(public_key)
         if key_body(new_key) == key_body(existing["public_key"]):
-            raise store.ValidationError("Das ist der bisherige Schlüssel, nichts geändert.")
+            raise store.ValidationError(tr("Das ist der bisherige Schlüssel, nichts geändert."))
         client = client_store.modify(name, lambda c: {**c, "public_key": new_key, "key_since": util.iso(util.now())},
                                      check=_ensure_key_unused)
         return client, fingerprint(existing["public_key"])
@@ -128,9 +128,9 @@ class SshSource(Source):
     """Rechner, die selbst mit borg über SSH sichern (Standard-Art)."""
 
     kind = "ssh"
-    label = "SSH"
-    display_label = "Rechner/Server (SSH)"
-    add_text = "Rechner, Server oder NAS sichern mit borg über einen SSH-Key. Die Aufbewahrung regelt die App."
+    label = tr_later("SSH")
+    display_label = tr_later("Rechner/Server (SSH)")
+    add_text = tr_later("Rechner, Server oder NAS sichern mit borg über einen SSH-Key. Die Aufbewahrung regelt die App.")
     foreign_fields = ()
     stores_kind = False
 
@@ -164,7 +164,7 @@ class SshSource(Source):
 
     def created_message(self, client):
         """Protokollzeile mit Fingerabdruck."""
-        return f"Client '{client['name']}' angelegt ({fingerprint(client['public_key'])})."
+        return tr("Client '{name}' angelegt ({fingerprint}).", name=client['name'], fingerprint=fingerprint(client['public_key']))
 
     def on_updated(self, before, client):
         """Neuer Schlüssel beim Bearbeiten: im Protokoll festhalten."""
@@ -178,24 +178,24 @@ class SshSource(Source):
         url = f"ssh://borg@{host}:{port}/borg"
         known = f"[{host}]:{port} {sshd.host_key_pub()}"
         example = naming.format_name(self.core.template(), client["name"], util.now(), util.now(), 1)
-        lines = [
-            "# 1. Host-Key des Borg Servers eintragen (einmalig)",
-            f"echo '{known}' >> ~/.ssh/known_hosts",
-            "",
-            "# 2. Verbindung (z. B. in ~/.profile oder im Backup-Skript)",
-            "export BORG_RSH='ssh -i ~/.ssh/borg_ha'",
-            f"export BORG_REPO='{url}'",
-            "",
-            "# 3. Backup. Der Server benennt das Archiv selbst, z. B.",
-            f"#    {example}",
-            "#    (kein borg init nötig; abgebrochene Backups setzt der nächste Lauf fort)",
-            "borg create --stats --compression zstd ::backup /pfad/zu/daten",
-            "",
-            "# Wiederherstellen: nur eigene Archive sind sichtbar",
-            "#   borg list    /    borg extract ::<archiv> [pfad]",
+        script = tr(
+            "# 1. Host-Key des Borg Servers eintragen (einmalig)\n"
+            "echo '{known}' >> ~/.ssh/known_hosts\n"
+            "\n"
+            "# 2. Verbindung (z. B. in ~/.profile oder im Backup-Skript)\n"
+            "export BORG_RSH='ssh -i ~/.ssh/borg_ha'\n"
+            "export BORG_REPO='{url}'\n"
+            "\n"
+            "# 3. Backup. Der Server benennt das Archiv selbst, z. B.\n"
+            "#    {example}\n"
+            "#    (kein borg init nötig; abgebrochene Backups setzt der nächste Lauf fort)\n"
+            "borg create --stats --compression zstd ::backup /pfad/zu/daten\n"
+            "\n"
+            "# Wiederherstellen: nur eigene Archive sind sichtbar\n"
+            "#   borg list    /    borg extract ::<archiv> [pfad]\n"
             "# Löschen und prune sind gesperrt; die Aufbewahrung regelt die App.",
-        ]
-        return {"host": host, "port": port, "repo": url, "known_hosts": known, "script": "\n".join(lines),
+            known=known, url=url, example=example)
+        return {"host": host, "port": port, "repo": url, "known_hosts": known, "script": script,
                 "example_name": example}
 
     def routes(self):

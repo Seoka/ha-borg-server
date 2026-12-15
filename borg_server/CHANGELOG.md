@@ -7,6 +7,10 @@
   Plugin (`borgsrv/sources/<art>/`) und sprechen mit dem Rest der App nur
   über eine Kern-Schnittstelle (`borgsrv/core.py`). Für Nutzer ändert sich
   nichts; Clients, Archive, Tresor und Einstellungen bleiben, wie sie sind.
+- **Vorbereitet für weitere Sprachen.** Alle Texte der Oberfläche und die
+  Meldungen der App sind übersetzbar; Deutsch bleibt die einzige Sprache.
+  Datum, Uhrzeit und Zahlen richten sich nach der Sprache des Browsers;
+  „vor 5 min“ heißt jetzt „vor 5 Minuten“.
 
 ## 0.5.13
 

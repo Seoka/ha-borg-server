@@ -35,6 +35,7 @@ import threading
 import time
 
 from ... import buffer, inflow, naming, repo, transfer, util
+from ...i18n import tr
 from . import hacrypt, hatar
 
 CLIENT = "homeassistant"
@@ -87,13 +88,13 @@ def _template():
 def check_id(backup_id):
     """Backup-ID prüfen (Zeichen und Länge); liefert sie zurück."""
     if not ID_RE.match(backup_id or ""):
-        raise AgentError(400, "Ungültige Backup-ID.")
+        raise AgentError(400, tr("Ungültige Backup-ID."))
     return backup_id
 
 
 def _need_disk():
     if not util.is_mounted() or not repo.exists():
-        raise AgentError(503, "Backup-Platte nicht eingehängt.")
+        raise AgentError(503, tr("Backup-Platte nicht eingehängt."))
 
 
 
@@ -147,7 +148,7 @@ class _Source:
         self.blob = _blobs(client).get(backup_id)
         self.path = None if self.blob or client != CLIENT else _spool(backup_id, "tar")
         if not self.blob and not (self.path and os.path.exists(self.path)):
-            raise AgentError(404, "Backup nicht gefunden.")
+            raise AgentError(404, tr("Backup nicht gefunden."))
 
     @property
     def size(self):
@@ -250,7 +251,7 @@ def get_backup(backup_id, client=CLIENT):
     for m in list_backups(client):
         if m.get("backup_id") == backup_id:
             return m
-    raise AgentError(404, "Backup nicht gefunden.")
+    raise AgentError(404, tr("Backup nicht gefunden."))
 
 
 def delete_backup(backup_id, client=CLIENT):
@@ -259,7 +260,7 @@ def delete_backup(backup_id, client=CLIENT):
     _need_disk()
     with _state_lock:
         if not any(m.get("backup_id") == backup_id for m in list_backups(client)):
-            raise AgentError(404, "Backup nicht gefunden.")
+            raise AgentError(404, tr("Backup nicht gefunden."))
         _hide(client, backup_id)
     util.log.info(f"[{client}] HA-Backup {backup_id} in Home Assistant gelöscht: ausgeblendet, "
                   "im Repo bleibt es bis zur Aufbewahrung der App.")
@@ -271,7 +272,7 @@ def upload(backup_id, meta, read, length, client=CLIENT):
     _need_disk()
     buf = transfer.get()
     if not buf.ready():
-        raise AgentError(503, "Puffer nicht bereit.")
+        raise AgentError(503, tr("Puffer nicht bereit."))
     key = (client, backup_id)
     uid = f"ha-{client}-{backup_id}-{time.strftime('%Y%m%d-%H%M%S')}-{secrets.token_hex(2)}"
     writer = buffer.BlobWriter(buf, uid, {"backup_id": backup_id, "client": client},
@@ -297,16 +298,16 @@ def _receive_into(writer, key, read, length):
             received += len(chunk)
             _uploads[key]["bytes"] = received
         if length is not None and received != length:
-            raise AgentError(400, f"Unvollständig: {received} von {length} Bytes.")
+            raise AgentError(400, tr("Unvollständig: {received} von {length} Bytes.", received=received, length=length))
     except buffer.BufferFull as e:
         _abort_upload(writer, key)
-        raise AgentError(507, "Puffer voll (20 GiB), das Repo war zu lange belegt.") from e
+        raise AgentError(507, tr("Puffer voll (20 GiB), das Repo war zu lange belegt.")) from e
     except AgentError:
         _abort_upload(writer, key)
         raise
     except (ConnectionError, OSError) as e:
         _abort_upload(writer, key)
-        raise AgentError(500, f"Übertragung abgebrochen: {e}") from e
+        raise AgentError(500, tr("Übertragung abgebrochen: {error}", error=e)) from e
     return received
 
 
@@ -375,14 +376,14 @@ def _import(backup_id, client=CLIENT):
     if errors or proc.returncode not in (0, 1):
         repo.write(["delete", f"{repo.REPO}::{name}"], timeout=3600)
         err = errors.get("flatten") or proc.stderr.decode(errors="replace").strip()[-300:]
-        raise RuntimeError(f"Übernahme fehlgeschlagen: {err}")
+        raise RuntimeError(tr("Übernahme fehlgeschlagen: {err}", err=err))
     return name
 
 
 def _warn_if_stored_encrypted(client, backup_id, lay, keyring):
     if not hatar.stored_encrypted(lay):
         return
-    reason = "kein passender Schlüssel hinterlegt" if keyring else "kein Schlüssel hinterlegt"
+    reason = tr("kein passender Schlüssel hinterlegt") if keyring else tr("kein Schlüssel hinterlegt")
     util.log.warning(f"[{client}] HA-Backup {backup_id} ist verschlüsselt, {reason}: "
                      f"wird unverändert gespeichert (ohne Deduplizierung).")
 
@@ -391,7 +392,7 @@ def rebuild(backup_id, dest, client=CLIENT):
     """Backup dieses HA-Clients aus dem Repo wieder als HA-Backup-tar nach ``dest`` schreiben."""
     archived = _archived(client).get(backup_id)
     if not archived:
-        raise AgentError(404, "Backup nicht gefunden.")
+        raise AgentError(404, tr("Backup nicht gefunden."))
     name, info = archived
     return rebuild_archive(name, info, dest, client)
 
@@ -399,8 +400,7 @@ def rebuild(backup_id, dest, client=CLIENT):
 def _keyring_for_rebuild(info, client):
     keyring = hacrypt.keyring_for(client)
     if any(not keyring.has(key) for key in hatar.key_fingerprints(info["layout"])):
-        raise AgentError(409, f"Dieses Backup kam verschlüsselt an; der HA-Backup-Schlüssel, mit dem es "
-                              f"verschlüsselt war, ist beim Client „{client}“ nicht mehr hinterlegt.")
+        raise AgentError(409, tr("Dieses Backup kam verschlüsselt an; der HA-Backup-Schlüssel, mit dem es verschlüsselt war, ist beim Client „{client}“ nicht mehr hinterlegt.", client=client))
     return keyring
 
 

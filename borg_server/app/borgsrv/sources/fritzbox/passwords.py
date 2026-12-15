@@ -5,6 +5,7 @@ Kennwort der Sicherungsdateien (nur im Tresor)."""
 import secrets
 
 from ... import core, vault
+from ...i18n import tr
 
 EXPORT_PASSWORDS_SECRET = "fritzbox_passwords.json"
 MAIL_PASSWORD_LENGTH = 24
@@ -33,6 +34,6 @@ def remember_export_password(name, password):
         return
     else:
         if len(password) > 128 or any(ord(ch) < 32 for ch in password):
-            raise core.ValidationError("Kennwort der Sicherungsdatei: höchstens 128 Zeichen, keine Steuerzeichen.")
+            raise core.ValidationError(tr("Kennwort der Sicherungsdatei: höchstens 128 Zeichen, keine Steuerzeichen."))
         passwords[name] = password
     vault.write_json(EXPORT_PASSWORDS_SECRET, passwords)
