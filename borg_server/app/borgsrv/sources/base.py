@@ -15,10 +15,10 @@ Mit dem Kern spricht ein Plugin nur über ``core.Core``.
 from collections import namedtuple
 
 Route = namedtuple("Route", "method pattern handler")
-Download = namedtuple("Download", "suffix extension needs_space check build")
+Download = namedtuple("Download", "suffix extension needs_space check build label secret_hint", defaults=("", ""))
 Download.__doc__ = """Eigenes Download-Format: Dateiendung, Platzbedarf je Archivgröße,
-``check(archive)`` (wirft bei unpassendem Archiv) und ``build(archive, tmp, out, extract)`` (liefert ein
-Geheimnis wie einen neuen Schlüssel oder None)."""
+``check(archive)`` (wirft bei unpassendem Archiv), ``build(archive, tmp, out, extract)`` (liefert ein
+Geheimnis wie einen neuen Schlüssel oder None), Text in der Auswahl und Hinweis zum Geheimnis."""
 
 
 class Source:
@@ -26,6 +26,15 @@ class Source:
 
     kind = ""
     label = ""
+    display_label = ""
+    option_label = ""
+    add_label = ""
+    badge = None
+    add_text = ""
+    name_placeholder = "z. B. seoka"
+    own_retention = False
+    shows_allowed = True
+    new_client = {}
     name_prefix = ""
     stores_kind = True
     foreign_fields = ("public_key",)
@@ -37,6 +46,11 @@ class Source:
     port_state_key = None
     port_purpose = ""
     port_missing = ""
+    port_example = None
+    port_question = ""
+    port_after = ""
+    port_note = ""
+    port_lost = ""
     status_key = None
     settings_defaults = {}
     downloads = {}
@@ -90,6 +104,22 @@ class Source:
     def validate_settings(cls, settings, data):
         """Eigene Einstellungen (``settings_defaults``) aus ``data`` prüfen und in ``settings`` übernehmen."""
 
+    def describe(self):
+        """Beschreibung der Art für die Oberfläche: Namen, Texte, Port und eigene Download-Formate."""
+        port = None
+        if self.container_port:
+            port = {"route": self.port_route, "state_key": self.port_state_key, "example": self.port_example,
+                    "question": self.port_question, "after": self.port_after, "note": self.port_note,
+                    "missing": self.port_lost}
+        label = self.display_label or self.label
+        return {"kind": self.kind, "label": label, "option_label": self.option_label or label,
+                "add_label": self.add_label or label,
+                "badge": self.badge, "add_text": self.add_text, "name_prefix": self.name_prefix,
+                "name_placeholder": self.name_placeholder, "own_retention": self.own_retention,
+                "shows_allowed": self.shows_allowed, "detects_address": self.detects_address,
+                "new_client": dict(self.new_client), "port": port,
+                "downloads": [{"format": fmt, "label": d.label, "secret_hint": d.secret_hint}
+                              for fmt, d in self.downloads.items()]}
     def can_create(self):
         """Fehlertext, wenn sich gerade kein Client dieser Art anlegen lässt, sonst None."""
         if self.container_port and not self.core.lan_port(self.container_port):

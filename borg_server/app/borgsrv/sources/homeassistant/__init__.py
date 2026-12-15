@@ -47,6 +47,18 @@ class HomeAssistantSource(Source):
 
     kind = "ha"
     label = "Home-Assistant"
+    display_label = "Home Assistant"
+    option_label = "Home Assistant (weitere Instanz als Backup-Speicherort)"
+    badge = "Home Assistant"
+    add_text = ("Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit "
+                "eigenem Token. Die Aufbewahrung regelt die App.")
+    own_retention = True
+    port_example = 8775
+    port_question = "für Backups anderer Home Assistants"
+    port_after = "In bereits eingerichteten Home Assistants den Port in der Integration anpassen."
+    port_note = "Dafür braucht die App einen Port im LAN, über den das andere Home Assistant sie erreicht."
+    port_lost = ("Kein Port im LAN festgelegt: dieses Home Assistant erreicht die App nicht. Unter „Bearbeiten“ → "
+                 "Verbindung festlegen.")
     no_key_message = "Ein Home-Assistant-Client hat keinen Schlüssel, sondern ein Token („Neues Token“)."
     container_port = haapi.PORT
     port_route = "ha-port"
@@ -58,9 +70,13 @@ class HomeAssistantSource(Source):
     detects_address = True
     downloads = {
         "ha": Download("", "tar", 1, lambda a: _check_ha_download(a, "ha"),
-                       lambda a, tmp, out, extract: _build_ha_download(a, out, None)),
+                       lambda a, tmp, out, extract: _build_ha_download(a, out, None),
+                       "HA-Backup (.tar, zum Wiederherstellen)"),
         "ha-newkey": Download("-neuer-schluessel", "tar", 1, lambda a: _check_ha_download(a, "ha-newkey"),
-                              lambda a, tmp, out, extract: _build_ha_download(a, out, hacrypt.new_key())),
+                              lambda a, tmp, out, extract: _build_ha_download(a, out, hacrypt.new_key()),
+                              "HA-Backup mit neuem Schlüssel (.tar, zum Wiederherstellen)",
+                              "Neuer Schlüssel des Backups. Beim Wiederherstellen in Home Assistant eingeben. "
+                              "Er wird nur jetzt angezeigt:"),
     }
 
     def __init__(self, core):

@@ -13,7 +13,7 @@ def _sources(st):
 
 
 def test_every_kind_is_unique_and_found():
-    assert sources.KINDS == ("ssh", "ha", "sync", "shelly", "fritzbox")
+    assert sources.KINDS == ("ssh", "sync", "ha", "shelly", "fritzbox"), "Reihenfolge wie in der Oberfläche"
     assert len(set(sources.KINDS)) == len(sources.KINDS)
     assert sources.source_class("fehlt") is None
     assert sources.class_for({}) is sources.DEFAULT, "alte SSH-Clients haben keine Art"
@@ -111,3 +111,19 @@ def test_take_settings_removes_only_old_keys():
     assert st.take_settings(("alt", "fehlt")) == {"alt": 1}
     assert util.read_json(store.SETTINGS_FILE, {}) == {"check": "mon"}
     assert st.take_settings(("alt",)) == {}
+
+
+def test_every_kind_describes_itself_for_the_ui():
+    described = [s.describe() for s in _sources(store.Store())]
+    assert [d["kind"] for d in described] == list(sources.KINDS)
+    for d in described:
+        assert d["label"] and d["option_label"] and d["add_label"] and d["add_text"], d["kind"]
+        if d["port"]:
+            assert d["port"]["route"] and d["port"]["state_key"] and d["port"]["example"] and d["port"]["missing"]
+        assert all(x["label"] for x in d["downloads"])
+    by_kind = {d["kind"]: d for d in described}
+    assert by_kind["ha"]["own_retention"] and by_kind["ha"]["detects_address"]
+    assert by_kind["shelly"]["shows_allowed"] is False and by_kind["shelly"]["name_prefix"] == "shelly-"
+    assert by_kind["fritzbox"]["new_client"] == {"overdue_hours": 0, "retention": "alle"}
+    assert [x["format"] for x in by_kind["ha"]["downloads"]] == ["ha", "ha-newkey"]
+    assert by_kind["ha"]["downloads"][1]["secret_hint"]

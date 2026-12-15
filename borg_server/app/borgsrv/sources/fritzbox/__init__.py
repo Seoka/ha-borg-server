@@ -36,6 +36,19 @@ class FritzboxSource(Source):
 
     kind = "fritzbox"
     label = "Fritzbox"
+    option_label = "Fritzbox (schickt ihre Sicherung per Push-Service-Mail)"
+    add_label = "Fritzbox (Push-Service)"
+    badge = "Fritzbox"
+    add_text = ("Eine Fritzbox schickt ihre Einstellungen per Push-Service-Mail hierher, vor jedem FRITZ!OS-Update und "
+                "vor dem Zurücksetzen. Die App legt jede Sicherung als Archiv ab.")
+    name_placeholder = "z. B. 7520 (wird zu fritzbox-…)"
+    new_client = {"overdue_hours": 0, "retention": "alle"}
+    port_example = 2525
+    port_question = "für Fritzbox-Mails"
+    port_after = "In bereits eingerichteten Fritzboxen beim Push-Service den SMTP-Server anpassen."
+    port_note = "Dafür braucht die App einen Port im LAN, an den die Fritzbox ihre Mails schickt (z. B. 2525)."
+    port_lost = ("Kein Port für Fritzbox-Mails festgelegt: die Fritzbox erreicht die App nicht. Unter „Client "
+                 "hinzufügen“ → Fritzbox festlegen.")
     name_prefix = "fritzbox-"
     container_port = fritzmail.CONTAINER_PORT
     port_route = "mail-port"
@@ -45,7 +58,10 @@ class FritzboxSource(Source):
     hidden_fields = ("mail_password_hash",)
     status_key = "fritzbox"
     downloads = {
-        "fritzbox": Download("-neues-kennwort", "export", 2, _check_fritzbox_download, _build_fritzbox_download),
+        "fritzbox": Download("-neues-kennwort", "export", 2, _check_fritzbox_download, _build_fritzbox_download,
+                             "Fritzbox-Sicherung mit neuem Kennwort (.export, zum Einspielen)",
+                             "Neues Kennwort der Sicherungsdatei. Beim Einspielen in der Fritzbox (System → "
+                             "Sicherung → Wiederherstellen) eingeben. Es wird nur jetzt angezeigt:"),
     }
 
     def __init__(self, core):

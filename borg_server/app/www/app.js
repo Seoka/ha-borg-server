@@ -39,7 +39,7 @@ function when(iso) {
 const CHECK = { never: "nie", daily: "täglich", mon: "montags", tue: "dienstags", wed: "mittwochs", thu: "donnerstags", fri: "freitags", sat: "samstags", sun: "sonntags" };
 const RETENTION = { standard: "Standard", lang: "Lang", alle: "Alles behalten", custom: "Eigene Regeln" };
 
-function isHa(name) { return ((state.clients || []).find((c) => c.name === name) || {}).kind === "ha"; }
+function kindOfClient(name) { return ((state.clients || []).find((c) => c.name === name) || {}).kind; }
 function badge(text, cls) { return `<span class="badge ${cls || ""}">${esc(text)}</span>`; }
 
 async function copyText(text, btn) {
@@ -230,50 +230,40 @@ function renderRepos() {
     const act = r.active || {};
     const buf = r.buffered;
     const waitText = { client: "wartet (Sitzung läuft)", puffer: "wartet (Puffer voll)", repo: "wartet auf Repo" };
-    const ha = c.kind === "ha";
-    const sync = c.kind === "sync";
-    const sv = syncView(c.name);
-    const syncing = sync && (sv.folders || []).some((f) => f.state !== "idle" || f.need_bytes);
-    const archiving = sync && ((state.sync || {}).archiving || {}).client === c.name;
-    const shelly = c.kind === "shelly";
-    const fritzbox = c.kind === "fritzbox";
-    const fv = fritzboxView(c.name);
-    if (archiving || (shelly && (state.shelly || {}).running === c.name)
-      || (fritzbox && ((state.fritzbox || {}).archiving || {}).client === c.name)) st = badge("sichert", "run");
-    else if (sync && !c.device_id) st = badge("Gerät nicht gekoppelt", "warn");
-    else if (syncing) st = badge("gleicht ab", "run");
+    const ui = kindUi(c.kind);
+    const info = kindInfo(c.kind);
+    const own = ui.overviewState ? ui.overviewState(c) : null;
+    if (own) st = own;
     else if (act.state === "sichert") st = badge("sichert", "run");
     else if (act.state === "wartet") st = badge(waitText[act.reason] || "wartet", "info");
     else if (act.state === "verbunden") st = badge("verbunden", "info");
     else if (r.transferring) st = badge("überträgt", "run");
     else if (buf) st = badge("gepuffert", "info");
-    else if (fritzbox && fv.waiting) st = badge("gepuffert", "info");
-    else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : ha ? "noch kein Backup" : sync && !(sv.folders || []).length ? "wartet auf Ordner" : fritzbox ? "wartet auf erste Sicherung" : "wartet auf erstes Backup", "warn");
+    else if (ui.waitingState && ui.waitingState(c)) st = ui.waitingState(c);
+    else if (r.state === "leer") st = badge(r.checkpoints ? "erstes Backup unvollständig" : (ui.emptyText && ui.emptyText(c)) || "wartet auf erstes Backup", "warn");
     else if (r.state === "fehler" || m.state === "fehler") st = badge("Fehler", "bad");
     else if (r.overdue) st = badge("überfällig", "bad");
     else st = badge("ok", "ok");
-    const haError = ha ? (state.ha_backups || {}).error : sync ? (state.sync || {}).error : "";
-    const err = r.error || (m.state === "fehler" ? m.message : "") || haError;
+    const kindError = ui.error ? ui.error(c) : "";
+    const err = r.error || (m.state === "fehler" ? m.message : "") || kindError;
     return `<div class="card">
-      <div class="row"><h2>${esc(clientTitle(c))} ${ha ? badge(KIND_LABEL.ha, "info") : sync ? badge("Syncthing", "info") : shelly ? badge("Shelly", "info") : fritzbox ? badge("Fritzbox", "info") : ""}</h2><span>${st}</span></div>
+      <div class="row"><h2>${esc(clientTitle(c))} ${info.badge ? badge(info.badge, "info") : ""}</h2><span>${st}</span></div>
       <div class="kv">
         <div><span>Letztes Backup</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
         <div><span>Archive</span><b>${r.archives ?? 0}${r.checkpoints ? ` + ${r.checkpoints} unvollst.` : ""}${buf && buf.archives ? ` + ${buf.archives} gepuffert` : ""}</b></div>
         <div><span>Größe letztes</span><b>${size(r.size)}</b></div>
         <div><span>Exklusiv belegt</span><b title="Gäbe Löschen aller Archive dieses Clients frei">${r.space ? size(r.space.exclusive) + (r.space.missing ? " +" : "") : "–"}</b></div>
         <div><span>Gemeinsam genutzt</span><b title="Auch von Archiven anderer Clients genutzt">${r.space ? size(r.space.shared) : "–"}</b></div>
-        ${ha ? `<div><span>Aufbewahrung</span><b>regelt Home Assistant</b></div>` : `<div><span>Aufräumen</span><b>${m.at ? esc(m.state) + ", " + when(m.at) : "noch nicht"}</b></div>`}
+        ${info.own_retention ? `<div><span>Aufbewahrung</span><b>regelt Home Assistant</b></div>` : `<div><span>Aufräumen</span><b>${m.at ? esc(m.state) + ", " + when(m.at) : "noch nicht"}</b></div>`}
       </div>
-      ${act.state === "sichert" ? (ha ? `<small>Home Assistant lädt hoch seit ${when(act.since)}: ${size(act.bytes)}${act.size ? " von " + size(act.size) : ""}</small>` : `<small>Läuft seit ${when(act.since)}, ${size(act.bytes)} neu übertragen${act.mode === "puffer" ? " (in den Puffer)" : ""}</small>`) : ""}
-      ${buf && !act.state ? `<small>${r.transferring ? "Wird ins Repo übertragen" : "Im Puffer, Übertragung ins Repo folgt"}${ha ? "" : ": " + size(buf.bytes)}</small>` : ""}
-      ${sync ? syncSummary(c, sv) : ""}
-      ${shelly ? shellySummary(c) : ""}
-      ${fritzbox ? fritzboxSummary(fv) : ""}
+      ${act.state === "sichert" ? (ui.uploadText ? `<small>${ui.uploadText(act)}</small>` : `<small>Läuft seit ${when(act.since)}, ${size(act.bytes)} neu übertragen${act.mode === "puffer" ? " (in den Puffer)" : ""}</small>`) : ""}
+      ${buf && !act.state ? `<small>${r.transferring ? "Wird ins Repo übertragen" : "Im Puffer, Übertragung ins Repo folgt"}${ui.hideBufferBytes ? "" : ": " + size(buf.bytes)}</small>` : ""}
+      ${ui.summary ? ui.summary(c) : ""}
       ${r.last_archive ? `<small>Letztes Archiv: <code>${esc(r.last_archive)}</code></small>` : ""}
       ${err ? `<div class="error">${esc(err)}</div>` : ""}
       <div class="actions">
-        ${ha ? "" : `<button class="small ghost" data-run="maintenance" data-name="${esc(c.name)}">Aufräumen</button>`}
-        ${shelly ? `<button class="small ghost" data-shelly-now="${esc(c.name)}">Jetzt sichern</button>` : ""}
+        ${info.own_retention ? "" : `<button class="small ghost" data-run="maintenance" data-name="${esc(c.name)}">Aufräumen</button>`}
+        ${ui.overviewActions ? ui.overviewActions(c) : ""}
         <button class="small ghost" data-backups="${esc(c.name)}">Backups</button>
       </div></div>`;
   }).join("");
@@ -302,7 +292,6 @@ $("#btn-check").addEventListener("click", () => run("check"));
 // Clients --------------------------------------------------------------
 let editing = null;
 
-const KIND_LABEL = { ssh: "Rechner/Server (SSH)", ha: "Home Assistant", sync: "Handy/Gerät (Syncthing)", shelly: "Shelly", fritzbox: "Fritzbox" };
 
 function syncView(name) { return ((state.sync || {}).clients || {})[name] || {}; }
 
@@ -354,46 +343,34 @@ function clientTitle(c) { return c.display_name || c.name; }
 
 function allowedText(c) {
   if (c.allowed_mode === "detected") return c.allowed_from ? `erkannt: ${c.allowed_from}` : "wird beim ersten Kontakt erkannt";
-  if (c.allowed_mode === "any" || !c.allowed_from) return c.kind === "ha" && c.local ? "intern" : "überall";
+  if (c.allowed_mode === "any" || !c.allowed_from) return kindUi(c.kind).allowedAny ? kindUi(c.kind).allowedAny(c) : "überall";
   return c.allowed_from;
 }
 
 function portMissing(c) {
-  return (c.kind === "ha" && !c.local && !state.lan_port) || (c.kind === "sync" && !state.sync_port)
-    || (c.kind === "fritzbox" && !state.mail_port);
+  const port = kindInfo(c.kind).port;
+  return !!port && !c.local && !state[port.state_key];
 }
-
-const PORT_MISSING_TEXT = {
-  ha: "Kein Port im LAN festgelegt: dieses Home Assistant erreicht die App nicht. Unter „Bearbeiten“ → Verbindung festlegen.",
-  sync: "Kein Port für Syncthing festgelegt: das Gerät erreicht die App nicht. Unter „Client hinzufügen“ → Handy/Gerät festlegen.",
-  fritzbox: "Kein Port für Fritzbox-Mails festgelegt: die Fritzbox erreicht die App nicht. Unter „Client hinzufügen“ → Fritzbox festlegen.",
-};
 
 function renderClients() {
   $("#client-list").innerHTML = state.clients.map((c) => {
-    const ha = c.kind === "ha";
-    const sync = c.kind === "sync";
+    const ui = kindUi(c.kind);
+    const info = kindInfo(c.kind);
     return `
     <div class="card">
-      <div class="row"><h2>${esc(clientTitle(c))}</h2><span>${badge(KIND_LABEL[c.kind] || c.kind, "info")}</span></div>
+      <div class="row"><h2>${esc(clientTitle(c))}</h2><span>${badge(info.label || c.kind, "info")}</span></div>
       <div class="kv">
         <div><span>Aufbewahrung</span><b>${esc(c.retention_text || RETENTION[c.retention] || c.retention)}</b></div>
-        ${c.kind === "shelly" ? "" : `<div><span>Erlaubt von</span><b>${esc(allowedText(c))}</b></div>`}
+        ${info.shows_allowed === false ? "" : `<div><span>Erlaubt von</span><b>${esc(allowedText(c))}</b></div>`}
         <div><span>Überfällig nach</span><b>${c.overdue_hours ? c.overdue_hours + " h" : "nie"}</b></div>
-        ${ha ? `<div><span>Zugang</span><b>${c.local ? "automatisch" : c.has_token ? "eigenes Token" : "noch kein Token"}</b></div>
-             <div><span>Backup-Schlüssel</span><b>${keySinceText(c.backup_key && c.backup_key.set && c.backup_key.since)}</b></div>`
-             : sync ? `<div><span>Gerät</span><b title="${esc(c.device_id)}">${c.device_id ? "gekoppelt: " + esc(c.device_id.slice(0, 7)) : "noch keins"}</b></div>`
-             : c.kind === "fritzbox" ? `<div><span>Zugang</span><b>${c.has_password ? "eigenes Kennwort" : "noch keins"}</b></div>`
-             : c.kind === "shelly" ? `<div><span>Adresse</span><b>${esc(c.endpoint || c.address)}</b></div>
-             <div><span>Volles Backup</span><b>${c.reboot_allowed ? `${esc(c.full_backup_from)}–${esc(c.full_backup_to)}, mit Neustart` : "aus (kein Neustart)"}</b></div>`
-             : `<div><span>Key</span><b>${keySinceText(c.key_since)}</b></div>`}
+        ${ui.listRows ? ui.listRows(c) : ""}
       </div>
-      ${ha ? storedEncryptedWarning(c.name) : ""}
-      ${portMissing(c) ? `<div class="error">${PORT_MISSING_TEXT[c.kind]}</div>` : ""}
+      ${ui.listWarning ? ui.listWarning(c) : ""}
+      ${portMissing(c) ? `<div class="error">${esc(info.port.missing)}</div>` : ""}
       <div class="actions">
         ${c.local ? "" : `<button class="small" data-setup="${esc(c.name)}">Einrichtung</button>`}
         <button class="small ghost" data-edit="${esc(c.name)}">Bearbeiten</button>
-        ${c.kind === "fritzbox" ? `<button class="small ghost" data-mail-password="${esc(c.name)}">Neues Kennwort</button>` : ""}
+        ${ui.listActions ? ui.listActions(c) : ""}
         ${c.local ? "" : `<button class="small ghost" data-del="${esc(c.name)}">Zugang entfernen</button>`}
       </div></div>`;
   }).join("");
@@ -497,14 +474,8 @@ function showRemoteConnection(client, agent) {
   $("#ha-conn-hint").textContent = "Im anderen Home Assistant: Integration über HACS installieren, dann mit Adresse, Port und Token einrichten.";
 }
 
-const PORTS = {
-  ha: { path: "ha-port", example: 8775, question: "für Backups anderer Home Assistants", after: "In bereits eingerichteten Home Assistants den Port in der Integration anpassen." },
-  sync: { path: "sync-port", example: 22000, question: "für Syncthing-Geräte", after: "In bereits gekoppelten Geräten die Adresse dieses Servers anpassen." },
-  fritzbox: { path: "mail-port", example: 2525, question: "für Fritzbox-Mails", after: "In bereits eingerichteten Fritzboxen beim Push-Service den SMTP-Server anpassen." },
-};
-
 function renderPortField(box, port, kind = "ha") {
-  box.innerHTML = `<span class="port-field"><input type="number" min="1024" max="65535" value="${esc(port || "")}" placeholder="z. B. ${PORTS[kind].example}">
+  box.innerHTML = `<span class="port-field"><input type="number" min="1024" max="65535" value="${esc(port || "")}" placeholder="z. B. ${kindInfo(kind).port.example}">
     <button type="button" class="small ghost">${port ? "Ändern" : "Festlegen"}</button></span>`;
   box.querySelector("button").addEventListener("click", () => setLanPort(box.querySelector("input").value, kind));
 }
@@ -512,30 +483,26 @@ function renderPortField(box, port, kind = "ha") {
 async function setLanPort(value, kind = "ha") {
   const port = Number(value);
   if (!port) return;
-  const p = PORTS[kind];
+  const p = kindInfo(kind).port;
   if (!confirm(`Port ${port} ${p.question} festlegen?\n\nDie App startet dafür neu (etwa eine Minute). ${p.after}`)) return;
   try {
-    await api(p.path, "POST", { port });
+    await api(p.route, "POST", { port });
     alert("Port gespeichert. Die App startet jetzt neu; danach die Seite neu laden.");
   } catch (e) { alert(e.message); }
 }
 
 function updateKind() {
-  const ha = form.kind.value === "ha";
-  const sync = form.kind.value === "sync";
-  const shelly = form.kind.value === "shelly";
-  const fritzbox = form.kind.value === "fritzbox";
-  $("#ha-fields").classList.toggle("hidden", !ha || !!editing);
-  $("#sync-fields").classList.toggle("hidden", !sync || !!editing);
-  $("#shelly-fields").classList.toggle("hidden", !shelly);
-  $("#fritzbox-fields").classList.toggle("hidden", !fritzbox);
-  $("#ssh-fields").classList.toggle("hidden", ha || sync || shelly || fritzbox);
-  $("#allowed-label").classList.toggle("hidden", shelly);
-  form.public_key.required = !ha && !sync && !shelly && !fritzbox;
-  form.address.required = shelly;
-  if (!editing) F("name").placeholder = shelly ? "z. B. kueche-schalter (wird zu shelly-…)" : fritzbox ? "z. B. 7520 (wird zu fritzbox-…)" : "z. B. seoka";
-  form.allowed_mode.querySelector('[value="detected"]').hidden = !ha;
-  if (!ha && form.allowed_mode.value === "detected") form.allowed_mode.value = "any";
+  const kind = form.kind.value;
+  const info = kindInfo(kind);
+  for (const [k, ui] of Object.entries(KIND_UI)) {
+    if (!ui.formFields) continue;
+    $(ui.formFields).classList.toggle("hidden", k !== kind || (!!ui.formFieldsOnlyNew && !!editing));
+    for (const field of ui.requiredFields || []) form[field].required = k === kind;
+  }
+  $("#allowed-label").classList.toggle("hidden", info.shows_allowed === false);
+  if (!editing) F("name").placeholder = info.name_placeholder || "z. B. seoka";
+  form.allowed_mode.querySelector('[value="detected"]').hidden = !info.detects_address;
+  if (!info.detects_address && form.allowed_mode.value === "detected") form.allowed_mode.value = "any";
   updateAllowed();
 }
 
@@ -567,9 +534,10 @@ function openClientForm(name, kind) {
   $("#client-form-error").classList.add("hidden");
   $("#setup-card").classList.add("hidden");
   const edited = editing && state.clients.find((x) => x.name === editing);
-  $("#client-form-title").textContent = edited ? `„${clientTitle(edited)}“ bearbeiten` : `${KIND_LABEL[kind] || "Client"} hinzufügen`;
+  $("#client-form-title").textContent = edited ? `„${clientTitle(edited)}“ bearbeiten` : `${kindInfo(kind).label || "Client"} hinzufügen`;
   $("#key-fingerprint").textContent = edited && edited.fingerprint ? `Jetzt: ${edited.fingerprint}, hinterlegt seit ${when(edited.key_since)}` : "";
-  F("title").placeholder = edited && edited.local ? "Dieses Home Assistant" : "z. B. Garten-HA";
+  const titleHint = edited && kindUi(edited.kind).titlePlaceholder ? kindUi(edited.kind).titlePlaceholder(edited) : null;
+  F("title").placeholder = titleHint || "z. B. Garten-HA";
   F("name").disabled = !!editing;
   form.kind.disabled = !!editing;
   $("#kind-label").classList.toggle("hidden", !!editing);
@@ -585,23 +553,13 @@ function openClientForm(name, kind) {
     F("title").value = c.title || "";
     form.allowed_mode.value = c.allowed_mode || "any";
     form.allowed_from.value = c.allowed_mode === "detected" ? "" : c.allowed_from || "";
-    form.address.value = c.address || "";
-    form.port.value = c.kind === "shelly" && c.port !== 80 ? c.port : "";
-    form.reboot_allowed.checked = c.reboot_allowed !== false;
-    form.reboot_condition.value = c.reboot_only_when_off === false ? "watts" : "off";
-    form.full_backup_from.value = c.full_backup_from || SHELLY_DEFAULTS.full_backup_from;
-    form.full_backup_to.value = c.full_backup_to || SHELLY_DEFAULTS.full_backup_to;
-    form.reboot_max_watts.value = c.reboot_max_watts ?? SHELLY_DEFAULTS.reboot_max_watts;
-    form.store_decrypted.checked = !!c.store_decrypted;
-    form.export_password.placeholder = c.export_password_set ? "gespeichert" : "noch keins";
+    const ui = kindUi(c.kind);
+    if (ui.fillForm) ui.fillForm(form, c);
   } else if (kind) {
     form.kind.value = kind;
   }
   if (!editing) form.export_password.placeholder = "noch keins";
-  if (!editing && kind === "fritzbox") {
-    form.overdue_hours.value = 0;
-    form.retention.value = "alle";
-  }
+  if (!editing) for (const [field, value] of Object.entries(kindInfo(kind).new_client || {})) form[field].value = value;
   if (!editing) {
     form.full_backup_from.value = SHELLY_DEFAULTS.full_backup_from;
     form.full_backup_to.value = SHELLY_DEFAULTS.full_backup_to;
@@ -610,9 +568,7 @@ function openClientForm(name, kind) {
   updateShellyOptions();
   updateRetention();
   updateKind();
-  renderHaConnection(edited);
-  renderBackupKey(edited);
-  renderSyncDevice(edited);
+  for (const ui of Object.values(KIND_UI)) if (ui.openForm) ui.openForm(edited);
   $("#client-form-card").classList.remove("hidden");
   $("#add-client-card").classList.add("hidden");
   $("#client-form-card").scrollIntoView({ behavior: "smooth" });
@@ -629,24 +585,23 @@ function updateRetention() {
 form.retention.addEventListener("change", updateRetention);
 form.kind.addEventListener("change", updateKind);
 form.allowed_mode.addEventListener("change", updateAllowed);
-const ADD_KIND_TEXT = {
-  ssh: "Rechner, Server oder NAS sichern mit borg über einen SSH-Key. Die Aufbewahrung regelt die App.",
-  ha: "Ein weiteres Home Assistant legt seine Backups über die Integration „Borg Server“ hier ab, mit eigenem Token. Die Aufbewahrung regelt die App.",
-  sync: "Handy (Android), Windows-Rechner oder Mac ohne borg: Das Gerät schickt Ordner mit Syncthing hierher, die App sichert sie als Archiv. Die Aufbewahrung regelt die App.",
-  shelly: "Ein Shelly im Heimnetz: Die App holt jeden Tag seine Einstellungen und im Zeitfenster das volle Backup. Mehrere auf einmal: Einstellungen → Shellys suchen.",
-  fritzbox: "Eine Fritzbox schickt ihre Einstellungen per Push-Service-Mail hierher, vor jedem FRITZ!OS-Update und vor dem Zurücksetzen. Die App legt jede Sicherung als Archiv ab.",
-};
-const ADD_PORT_NOTE = {
-  ha: "Dafür braucht die App einen Port im LAN, über den das andere Home Assistant sie erreicht.",
-  sync: "Dafür braucht die App einen Port im LAN, über den sich die Geräte mit Syncthing verbinden (üblich: 22000).",
-  fritzbox: "Dafür braucht die App einen Port im LAN, an den die Fritzbox ihre Mails schickt (z. B. 2525).",
-};
+function fillKindSelects() {
+  const kinds = (state && state.kinds) || [];
+  for (const [select, labelKey] of [[$("#add-kind"), "add_label"], [form.kind, "option_label"]]) {
+    if (select.options.length === kinds.length) continue;
+    const chosen = select.value;
+    select.innerHTML = kinds.map((k) => `<option value="${esc(k.kind)}">${esc(k[labelKey])}</option>`).join("");
+    if (chosen) select.value = chosen;
+  }
+}
+
 function updateAddKind() {
+  fillKindSelects();
   const kind = $("#add-kind").value;
-  const needsPort = state && ((kind === "ha" && !state.lan_port) || (kind === "sync" && !state.sync_port)
-    || (kind === "fritzbox" && !state.mail_port));
-  $("#add-kind-text").textContent = ADD_KIND_TEXT[kind] || "";
-  $("#add-port-note").textContent = ADD_PORT_NOTE[kind] || "";
+  const info = kindInfo(kind);
+  const needsPort = !!(state && info.port && !state[info.port.state_key]);
+  $("#add-kind-text").textContent = info.add_text || "";
+  $("#add-port-note").textContent = info.port ? info.port.note : "";
   $("#btn-add-client").classList.toggle("hidden", !!needsPort);
   $("#add-port").classList.toggle("hidden", !needsPort);
   if (needsPort) renderPortField($("#add-port-field"), null, kind);
@@ -665,12 +620,8 @@ form.addEventListener("submit", async (ev) => {
     overdue_hours: +f.overdue_hours.value || 0, allowed_mode: f.allowed_mode.value, allowed_from: f.allowed_from.value.trim(),
     redetect: !!(f.redetect && f.redetect.checked),
     retention: f.retention.value, keep, keep_within: f.keep_within.value.trim() };
-  const body = f.kind.value === "ssh" ? { ...common, public_key: f.public_key.value.trim() }
-    : f.kind.value === "shelly" ? { ...common, address: f.address.value.trim(), port: f.port.value.trim(), reboot_allowed: f.reboot_allowed.checked,
-        reboot_only_when_off: f.reboot_condition.value === "off", full_backup_from: f.full_backup_from.value,
-        full_backup_to: f.full_backup_to.value, reboot_max_watts: f.reboot_max_watts.value.trim() }
-    : f.kind.value === "fritzbox" ? { ...common, store_decrypted: f.store_decrypted.checked, export_password: f.export_password.value }
-    : common;
+  const ui = kindUi(f.kind.value);
+  const body = { ...common, ...(ui.formBody ? ui.formBody(f) : {}) };
   try {
     const c = editing ? await api("clients/" + encodeURIComponent(editing), "POST", body) : await api("clients", "POST", body);
     closeClientForm();
@@ -689,15 +640,13 @@ async function showSetup(name, setup, kind) {
     kind = c.kind;
   }
   $("#setup-name").textContent = `„${name}“`;
-  $("#setup-hint-ssh").classList.toggle("hidden", kind !== "ssh");
-  $("#setup-hint-ha").classList.toggle("hidden", kind !== "ha");
-  $("#setup-hint-sync").classList.toggle("hidden", kind !== "sync");
-  $("#setup-hint-fritzbox").classList.toggle("hidden", kind !== "fritzbox");
+  for (const [k, ui] of Object.entries(KIND_UI)) if (ui.setupHint) $(ui.setupHint).classList.toggle("hidden", k !== kind);
+  const custom = kindUi(kind).customSetup;
   $("#setup-password-note").classList.toggle("hidden", !setup.password);
-  $("#setup-sync").classList.toggle("hidden", kind !== "sync");
-  $("#setup-script").classList.toggle("hidden", kind === "sync");
-  $("#btn-copy-setup").classList.toggle("hidden", kind === "sync");
-  if (kind === "sync") renderSyncSetup(name, setup);
+  $("#setup-sync").classList.toggle("hidden", !custom);
+  $("#setup-script").classList.toggle("hidden", !!custom);
+  $("#btn-copy-setup").classList.toggle("hidden", !!custom);
+  if (custom) custom(name, setup);
   $("#setup-token-note").classList.toggle("hidden", !setup.token);
   $("#setup-script").textContent = setup.script;
   $("#setup-card").classList.remove("hidden");
@@ -869,9 +818,14 @@ $("#btn-bk-none").addEventListener("click", () => { bkSel.clear(); renderBackups
 $("#btn-bk-delete").addEventListener("click", async () => {
   const names = [...bkSel];
   const s = selectionSpace();
-  const ha = names.filter((n) => isHa((bkData.archives.find((a) => a.name === n) || {}).client)).length;
-  if (!confirm(`${names.length} Archiv(e) endgültig löschen?\n\nFrei würden ${size(s.freed)}${s.missing ? " (mindestens)" : ""}.` +
-    (ha ? `\n${ha} davon sind Home-Assistant-Backups; sie verschwinden auch aus der Liste in Home Assistant.` : ""))) return;
+  const perKind = {};
+  for (const n of names) {
+    const kind = archiveKind(bkData.archives.find((a) => a.name === n) || {});
+    perKind[kind] = (perKind[kind] || 0) + 1;
+  }
+  const warnings = Object.entries(perKind).map(([kind, count]) => kindUi(kind).deleteWarning ? kindUi(kind).deleteWarning(count) : "")
+    .filter(Boolean).map((w) => "\n" + w).join("");
+  if (!confirm(`${names.length} Archiv(e) endgültig löschen?\n\nFrei würden ${size(s.freed)}${s.missing ? " (mindestens)" : ""}.` + warnings)) return;
   try {
     await api("archives/delete", "POST", { names, compact: $("#bk-compact").checked });
     bkSel.clear();
@@ -885,10 +839,7 @@ let dlArchive = null;
 function openDownload(name) {
   dlArchive = bkData.archives.find((a) => a.name === name);
   $("#dl-name").textContent = name;
-  $("#dl-format").querySelector('[value="ha"]').disabled = !isHa(dlArchive.client);
-  $("#dl-format").querySelector('[value="ha-newkey"]').disabled = !isHa(dlArchive.client);
-  $("#dl-format").querySelector('[value="shelly"]').disabled = !String(dlArchive.client || "").startsWith("shelly-");
-  $("#dl-format").querySelector('[value="fritzbox"]').disabled = !String(dlArchive.client || "").startsWith("fritzbox-");
+  renderDownloadFormats(dlArchive);
   $("#dl-secret").classList.add("hidden");
   $("#dl-secret-value").textContent = "";
   $("#dl-format").value = "tar.gz";
@@ -901,6 +852,27 @@ function openDownload(name) {
   $("#dl-card").classList.remove("hidden");
   $("#dl-card").scrollIntoView({ behavior: "smooth" });
 }
+const BASIC_FORMATS = ["tar.gz", "zip", "7z"];
+
+function archiveKind(archive) {
+  const known = kindOfClient(archive.client);
+  if (known) return known;
+  const prefixed = ((state && state.kinds) || []).find((k) => k.name_prefix && String(archive.client || "").startsWith(k.name_prefix));
+  return prefixed ? prefixed.kind : null;
+}
+
+function renderDownloadFormats(archive) {
+  const kind = archiveKind(archive);
+  const own = ((state && state.kinds) || []).flatMap((k) => k.downloads.map((d) => ({ ...d, enabled: k.kind === kind })));
+  $("#dl-format").innerHTML = BASIC_FORMATS.map((f) => `<option value="${f}">${f}</option>`).join("")
+    + own.map((d) => `<option value="${esc(d.format)}"${d.enabled ? "" : " disabled"}>${esc(d.label)}</option>`).join("");
+}
+
+function downloadSecretHint(format) {
+  const d = ((state && state.kinds) || []).flatMap((k) => k.downloads).find((x) => x.format === format);
+  return d ? d.secret_hint : "";
+}
+
 function updateDlForm() {
   const f = $("#dl-format").value;
   $("#dl-password").disabled = !["zip", "7z"].includes(f);
@@ -910,9 +882,7 @@ $("#dl-format").addEventListener("change", updateDlForm);
 function showDlSecret(d) {
   $("#dl-secret").classList.toggle("hidden", !d.secret);
   if (!d.secret) return;
-  $("#dl-secret-text").textContent = d.fmt === "fritzbox"
-    ? "Neues Kennwort der Sicherungsdatei. Beim Einspielen in der Fritzbox (System → Sicherung → Wiederherstellen) eingeben. Es wird nur jetzt angezeigt:"
-    : "Neuer Schlüssel des Backups. Beim Wiederherstellen in Home Assistant eingeben. Er wird nur jetzt angezeigt:";
+  $("#dl-secret-text").textContent = downloadSecretHint(d.fmt);
   $("#dl-secret-value").textContent = d.secret;
 }
 $("#btn-dl-secret-copy").addEventListener("click", (e) => copyText($("#dl-secret-value").textContent, e.target));

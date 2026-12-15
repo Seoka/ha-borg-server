@@ -12,7 +12,7 @@ from .shelly import ShellySource
 from .ssh import SshSource
 from .syncthing import SyncthingSource
 
-CLASSES = (SshSource, HomeAssistantSource, SyncthingSource, ShellySource, FritzboxSource)
+CLASSES = (SshSource, SyncthingSource, HomeAssistantSource, ShellySource, FritzboxSource)
 DEFAULT = SshSource
 KINDS = tuple(cls.kind for cls in CLASSES)
 

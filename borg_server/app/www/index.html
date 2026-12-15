@@ -59,10 +59,6 @@
             <option value="tar.gz">tar.gz</option>
             <option value="zip">zip</option>
             <option value="7z">7z</option>
-            <option value="ha">HA-Backup (.tar, zum Wiederherstellen)</option>
-            <option value="ha-newkey">HA-Backup mit neuem Schlüssel (.tar, zum Wiederherstellen)</option>
-            <option value="shelly">Shelly-Backup (.zip, zum Wiederherstellen)</option>
-            <option value="fritzbox">Fritzbox-Sicherung mit neuem Kennwort (.export, zum Einspielen)</option>
           </select>
         </label>
         <label>Passwort (optional)
@@ -92,11 +88,6 @@
       <h2>Client hinzufügen</h2>
       <div class="add-kind">
         <select id="add-kind" aria-label="Art des Clients">
-          <option value="ssh">Rechner/Server (SSH)</option>
-          <option value="sync">Handy/Gerät (Syncthing)</option>
-          <option value="ha">Home Assistant</option>
-          <option value="shelly">Shelly (Heimnetz)</option>
-          <option value="fritzbox">Fritzbox (Push-Service)</option>
         </select>
         <button class="small" id="btn-add-client">Hinzufügen</button>
       </div>
@@ -112,11 +103,6 @@
       <form id="client-form" autocomplete="off">
         <label id="kind-label">Art des Clients
           <select name="kind">
-            <option value="ssh">Rechner/Server (SSH)</option>
-            <option value="sync">Handy/Gerät (Syncthing: Android, Windows, macOS, Linux)</option>
-            <option value="ha">Home Assistant (weitere Instanz als Backup-Speicherort)</option>
-            <option value="shelly">Shelly (Gen2 und neuer, im Heimnetz)</option>
-            <option value="fritzbox">Fritzbox (schickt ihre Sicherung per Push-Service-Mail)</option>
           </select>
           <small>Lässt sich später nicht ändern.</small>
         </label>
@@ -471,6 +457,7 @@ cat ~/.ssh/borg_ha.pub</pre>
   </section>
 </main>
 
+<script src="kinds.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

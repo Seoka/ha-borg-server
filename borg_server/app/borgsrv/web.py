@@ -178,6 +178,7 @@ def _state(app, request):
         "port": supervisor.ssh_port(),
         **{s.port_state_key: supervisor.lan_port(s.container_port) for s in app.sources.with_port()},
         **app.sources.views(),
+        "kinds": [s.describe() for s in app.sources],
         "disk_value": app.disk_value,
         "maintenance_time": app.opts.get("maintenance_time") or "05:00",
         "identity": identity.status(),

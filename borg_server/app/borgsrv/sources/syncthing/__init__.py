@@ -26,6 +26,18 @@ class SyncthingSource(Source):
 
     kind = "sync"
     label = "Syncthing"
+    display_label = "Handy/Gerät (Syncthing)"
+    option_label = "Handy/Gerät (Syncthing: Android, Windows, macOS, Linux)"
+    badge = "Syncthing"
+    add_text = ("Handy (Android), Windows-Rechner oder Mac ohne borg: Das Gerät schickt Ordner mit Syncthing hierher, "
+                "die App sichert sie als Archiv. Die Aufbewahrung regelt die App.")
+    port_example = 22000
+    port_question = "für Syncthing-Geräte"
+    port_after = "In bereits gekoppelten Geräten die Adresse dieses Servers anpassen."
+    port_note = ("Dafür braucht die App einen Port im LAN, über den sich die Geräte mit Syncthing verbinden "
+                 "(üblich: 22000).")
+    port_lost = ("Kein Port für Syncthing festgelegt: das Gerät erreicht die App nicht. Unter „Client hinzufügen“ → "
+                 "Handy/Gerät festlegen.")
     no_key_message = "Ein Syncthing-Client hat keinen SSH-Schlüssel, sondern eine Geräte-ID."
     container_port = syncthing.CONTAINER_PORT
     port_route = "sync-port"

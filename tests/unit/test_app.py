@@ -513,6 +513,7 @@ def test_ha_client_via_ui(app, monkeypatch):
     state = api(app, "GET", "/api/state")[1]
     assert {n: c["kind"] for n, c in ((c["name"], c) for c in state["clients"])} == {"homeassistant": "ha", "pi": "ha"}
     assert state["repos"]["pi"]["ha"]["pending"] == 0 and state["repos"]["pi"]["overdue"] is False
+    assert [k["kind"] for k in state["kinds"]] == ["ssh", "sync", "ha", "shelly", "fritzbox"]
     assert "pi" in api(app, "GET", "/api/archives")[1]["clients"]
     assert api(app, "DELETE", "/api/clients/pi")[0] == 200
 

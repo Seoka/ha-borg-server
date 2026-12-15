@@ -36,11 +36,19 @@ class ShellySource(Source):
 
     kind = "shelly"
     label = "Shelly"
+    option_label = "Shelly (Gen2 und neuer, im Heimnetz)"
+    add_label = "Shelly (Heimnetz)"
+    badge = "Shelly"
+    add_text = ("Ein Shelly im Heimnetz: Die App holt jeden Tag seine Einstellungen und im Zeitfenster das volle "
+                "Backup. Mehrere auf einmal: Einstellungen → Shellys suchen.")
+    name_placeholder = "z. B. kueche-schalter (wird zu shelly-…)"
+    shows_allowed = False
     name_prefix = options.PREFIX
     status_key = "shelly"
     settings_defaults = {"shelly_range": ""}
     downloads = {
-        "shelly": Download("-shelly-backup", "zip", 2, _check_shelly_download, _build_shelly_download),
+        "shelly": Download("-shelly-backup", "zip", 2, _check_shelly_download, _build_shelly_download,
+                           "Shelly-Backup (.zip, zum Wiederherstellen)"),
     }
 
     def __init__(self, core):

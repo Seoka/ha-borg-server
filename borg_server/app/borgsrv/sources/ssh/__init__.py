@@ -129,6 +129,8 @@ class SshSource(Source):
 
     kind = "ssh"
     label = "SSH"
+    display_label = "Rechner/Server (SSH)"
+    add_text = "Rechner, Server oder NAS sichern mit borg über einen SSH-Key. Die Aufbewahrung regelt die App."
     foreign_fields = ()
     stores_kind = False
 
