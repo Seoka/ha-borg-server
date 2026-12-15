@@ -1,12 +1,14 @@
 # Changelog
 
-## 0.5.13
+## Unveröffentlicht
 
 - **Innen aufgeräumt: Herkunftsarten als Plugins.** Home Assistant, Borg über
   SSH, Syncthing, Shelly und Fritzbox stecken jetzt je in einem eigenen
   Plugin (`borgsrv/sources/<art>/`) und sprechen mit dem Rest der App nur
   über eine Kern-Schnittstelle (`borgsrv/core.py`). Für Nutzer ändert sich
   nichts; Clients, Archive, Tresor und Einstellungen bleiben, wie sie sind.
+
+## 0.5.13
 
 - **Mit neuem Schlüssel herunterladen**: Verschlüsselt angekommene
   HA-Backups lassen sich als „HA-Backup mit neuem Schlüssel“ laden; die App
