@@ -403,12 +403,13 @@ def _keyring_for_rebuild(info, client):
     return keyring
 
 
-def rebuild_archive(name, info, dest, client=CLIENT):
+def rebuild_archive(name, info, dest, client=CLIENT, new_key=None):
     """Archiv ``name`` (HA-Format, ``info`` aus dem Kommentar) des HA-Clients ``client`` als HA-Backup-tar nach ``dest``.
 
-    Kam das Backup verschlüsselt an, wird es mit demselben Schlüssel wieder verschlüsselt.
+    Kam das Backup verschlüsselt an, wird es mit demselben Schlüssel wieder verschlüsselt, mit
+    ``new_key`` stattdessen mit diesem neuen Schlüssel.
     """
-    keyring = _keyring_for_rebuild(info, client)
+    keyring = hacrypt.NewKeyRing(new_key) if new_key else _keyring_for_rebuild(info, client)
     tmpdir = repo.workdir("tmp", f"rebuild-{secrets.token_hex(6)}")
     try:
         with repo.gate.read():

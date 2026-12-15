@@ -6,12 +6,24 @@ import logging
 import os
 import smtplib
 import threading
+import time
 from contextlib import contextmanager
 from email.message import EmailMessage
 
 import pytest
-from borgsrv import archivestatus, fritzmail, naming, repo, store, util
+from borgsrv import (
+    archivestatus,
+    downloads,
+    fritzexport,
+    fritzmail,
+    naming,
+    repo,
+    store,
+    util,
+    vault,
+)
 from conftest import as_borg
+from test_fritzexport import PASSWORD, VALUES, make_export
 
 EXPORT = b"**** FRITZ!Box 7520 CONFIGURATION EXPORT\nPassword=$$$$ABC\n" * 50
 
@@ -76,8 +88,9 @@ def _files(archive):
     return sorted(r.stdout.splitlines())
 
 
-def _extract(archive, path):
-    r = as_borg("borg", "extract", "--stdout", f"{repo.REPO}::{archive}", path, env={**os.environ, **util.borg_env()})
+def _extract(archive, path, encoding="utf-8"):
+    r = as_borg("borg", "extract", "--stdout", f"{repo.REPO}::{archive}", path, env={**os.environ, **util.borg_env()},
+                encoding=encoding)
     assert r.returncode == 0, r.stderr
     return r.stdout
 
@@ -314,3 +327,75 @@ def test_port_in_use_is_logged(mailbox, caplog):
     caplog.set_level(logging.INFO, logger="borg")
     assert mailbox.serve(port=mailbox.port) is None
     assert "nicht gestartet" in caplog.text
+
+
+def test_export_password_lives_in_the_vault(mounted):
+    st = store.Store()
+    st.upsert({"name": "7520", "kind": "fritzbox", "export_password": "geheim", "store_decrypted": True})
+    c = st.get("fritzbox-7520")
+    assert c["store_decrypted"] is True and "export_password" not in c
+    assert store.export_password("fritzbox-7520") == "geheim" and store.public_view(c)["export_password_set"] is True
+    assert "geheim" not in open(store.CLIENTS_FILE).read()
+    assert vault.read_json(store.EXPORT_PASSWORDS_SECRET, {}) == {"fritzbox-7520": "geheim"}
+    st.upsert({"title": "Flur", "export_password": ""}, original_name="fritzbox-7520")
+    assert store.export_password("fritzbox-7520") == "geheim", "leer behält das Kennwort"
+    for bad in ("x" * 129, "mit\nzeile"):
+        with pytest.raises(store.ValidationError, match="Kennwort der Sicherungsdatei"):
+            st.upsert({"export_password": bad}, original_name="fritzbox-7520")
+    st.upsert({"export_password": "-"}, original_name="fritzbox-7520")
+    assert store.export_password("fritzbox-7520") == ""
+    st.upsert({"export_password": "-"}, original_name="fritzbox-7520")
+    st.upsert({"export_password": "wieder"}, original_name="fritzbox-7520")
+    st.delete("fritzbox-7520")
+    assert vault.read_json(store.EXPORT_PASSWORDS_SECRET, {}) == {}
+
+
+def _download_fritzbox(archive, client):
+    it = downloads.start(archive, "fritzbox", "", [{"name": archive, "checkpoint": False, "client": client}])
+    for _ in range(600):
+        if it["state"] != "läuft":
+            break
+        time.sleep(0.05)
+        it = downloads.view(it["token"])
+    return {**it, **downloads._items[it["token"]]}
+
+
+def test_backup_is_stored_decrypted_and_downloadable_with_a_new_password(mailbox, caplog):
+    caplog.set_level(logging.INFO, logger="borg")
+    data = make_export()
+    name, password = _add(mailbox, store_decrypted=True, export_password=PASSWORD)
+    assert _send(mailbox, name, password, _mail(attachments=(("FRITZ.Box 7520.export", data),))) == {}
+    mailbox.tick()
+    archive = _archives(name)[0]["name"]
+    assert _files(archive) == ["FRITZ.Box 7520.export", "FRITZ.Box 7520.export.vorlage",
+                               "FRITZ.Box 7520.export.werte.json", "mail.json", "mail.txt"]
+    assert "wlan-schluessel-123" in _extract(archive, "FRITZ.Box 7520.export", "latin-1")
+    assert "bitgleich" in caplog.text and PASSWORD not in caplog.text
+    assert mailbox.view()["clients"][name]["note"] is None
+    it = _download_fritzbox(archive, name)
+    assert it["state"] == "bereit", it.get("message")
+    assert it["filename"] == archive + "-neues-kennwort.export"
+    new = downloads.view(it["token"])["secret"]
+    with open(it["path"], "rb") as f:
+        assert fritzexport.decrypt(f.read(), new)[2] == VALUES
+    with pytest.raises(downloads.DownloadError, match="nur Sicherungen von Fritzboxen"):
+        downloads.start("pc-1", "fritzbox", "", [{"name": "pc-1", "checkpoint": False, "client": "pc"}])
+    downloads.cleanup()
+
+
+def test_wrong_export_password_keeps_the_file_encrypted(mailbox):
+    data = make_export()
+    name, password = _add(mailbox, store_decrypted=True, export_password="falsch")
+    _send(mailbox, name, password, _mail(attachments=(("FRITZ.Box 7520.export", data), ("notiz.txt", b"hallo"))))
+    mailbox.tick()
+    archive = _archives(name)[0]["name"]
+    assert _extract(archive, "FRITZ.Box 7520.export", "latin-1").encode("latin-1") == data
+    assert "Kennwort" in mailbox.view()["clients"][name]["note"]
+    it = _download_fritzbox(archive, name)
+    assert it["state"] == "fehler" and "verschlüsselt im Archiv" in it["message"]
+
+
+def test_decrypting_needs_switch_and_password(mounted, tmp_path):
+    (tmp_path / "a.export").write_bytes(make_export())
+    assert fritzmail.decrypt_exports({"name": "fritzbox-x"}, str(tmp_path)) is None
+    assert "kein Kennwort" in fritzmail.decrypt_exports({"name": "fritzbox-x", "store_decrypted": True}, str(tmp_path))

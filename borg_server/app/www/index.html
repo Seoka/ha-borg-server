@@ -60,7 +60,9 @@
             <option value="zip">zip</option>
             <option value="7z">7z</option>
             <option value="ha">HA-Backup (.tar, zum Wiederherstellen)</option>
+            <option value="ha-newkey">HA-Backup mit neuem Schlüssel (.tar, zum Wiederherstellen)</option>
             <option value="shelly">Shelly-Backup (.zip, zum Wiederherstellen)</option>
+            <option value="fritzbox">Fritzbox-Sicherung mit neuem Kennwort (.export, zum Einspielen)</option>
           </select>
         </label>
         <label>Passwort (optional)
@@ -69,6 +71,11 @@
         </label>
       </div>
       <div class="muted" id="dl-status"></div>
+      <div class="note hidden" id="dl-secret">
+        <p id="dl-secret-text"></p>
+        <code id="dl-secret-value"></code>
+        <button class="small ghost" id="btn-dl-secret-copy" type="button">Kopieren</button>
+      </div>
       <div class="error hidden" id="dl-error"></div>
       <div class="actions">
         <button id="btn-dl-start">Herunterladen</button>
@@ -195,6 +202,24 @@
               <input name="reboot_max_watts" type="number" min="0" step="any" placeholder="5">
             </label>
           </div>
+        </div>
+
+        <div id="fritzbox-fields" class="hidden">
+          <label>Kennwort der Sicherungsdatei
+            <input name="export_password" type="password" autocomplete="new-password" spellcheck="false">
+            <small id="export-password-hint">Das Kennwort aus dem Push-Service (System → Push Service → „Einstellungen
+              sichern“). Leer lassen behält das gespeicherte, „-“ löscht es. Es liegt im Tresor.</small>
+          </label>
+          <label class="inline"><input type="checkbox" name="store_decrypted"> Entschlüsselt ablegen</label>
+          <details class="info"><summary>Was heißt das?</summary>
+            <p>Die Fritzbox verschlüsselt Kennwörter in ihrer Sicherungsdatei. Ist der Schalter an, entschlüsselt die App
+              sie beim Ankommen und legt sie lesbar ins Archiv. Vorher prüft sie, dass sich die Datei mit demselben
+              Kennwort wieder bitgleich herstellen lässt; klappt das nicht, bleibt die Datei verschlüsselt und die App
+              meldet es.</p>
+            <p>Beim Herunterladen gibt es dann „Fritzbox-Sicherung mit neuem Kennwort“: die App verschlüsselt die Datei
+              mit einem frisch erzeugten Kennwort, das sie einmal anzeigt. Damit lässt sie sich in der Fritzbox wieder
+              einspielen. Das Repo ist nicht verschlüsselt; wer an die Platte kommt, kann die Kennwörter dann lesen.</p>
+          </details>
         </div>
 
         <div id="sync-device" class="hidden">
