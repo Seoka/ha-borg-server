@@ -48,6 +48,10 @@ Der **Schutzmodus** kann an bleiben.
 
 ## Oberfläche
 
+Die Oberfläche ist auf Deutsch. Sie ist für weitere Sprachen vorbereitet:
+Gibt es eine Übersetzung, richtet sich die Sprache nach dem Browser. Datum,
+Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
+
 ### Übersicht
 
 - Platte: eingehängt, Belegung, Größe des Repos, Belegung des Puffers,
