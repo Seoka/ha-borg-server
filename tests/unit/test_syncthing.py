@@ -11,7 +11,7 @@ import urllib.request
 from contextlib import contextmanager
 
 import pytest
-from borgsrv import inbox, naming, repo, store, syncthing, util
+from borgsrv import inbox, naming, repo, store, syncthing, util, vault
 
 PHONE_GUI = "127.0.0.1:8385"
 PHONE_KEY = "phone-test-key"
@@ -208,7 +208,11 @@ def test_phone_pairs_shares_a_folder_and_the_inbox_becomes_an_archive(worker, tm
     assert options["urAccepted"] == -1 and options["listenAddresses"] == ["tcp://0.0.0.0:22000"]
     assert worker.syncthing.qr_png("x").startswith(b"\x89PNG")
     assert os.path.exists(os.path.join(util.DATA_DIR, "syncthing", "cert.pem"))
-    assert os.path.exists(os.path.join(util.MOUNT_POINT, ".borgsrv", "identity", "syncthing", "key.pem"))
+    assert os.path.exists(os.path.join(util.MOUNT_POINT, ".borgsrv", "identity", "keys.kdbx"))
+    assert not os.path.exists(os.path.join(util.MOUNT_POINT, ".borgsrv", "identity", "syncthing", "key.pem"))
+    link = os.path.join(util.DATA_DIR, "syncthing", "key.pem")
+    assert os.path.islink(link) and os.readlink(link) == vault.runtime_path(syncthing.KEY_SECRET)
+    assert vault.read(syncthing.KEY_SECRET).startswith(b"-----BEGIN")
 
     with _phone(tmp_path) as (phone_id, camera):
         _phone_shares_camera_with(worker.syncthing.device_id(), camera)

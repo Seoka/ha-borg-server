@@ -16,10 +16,10 @@ import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import haagent, identity, repo, supervisor, util
+from . import haagent, repo, supervisor, util, vault
 
 PORT = int(os.environ.get("HA_AGENT_PORT", "8775"))
-TOKEN_FILE = os.path.join(util.DATA_DIR, "ha_agent_token")
+TOKEN_SECRET = "ha_agent_token"
 INTERNAL_NET = ipaddress.ip_network("172.30.32.0/23")
 CHUNK = 1024 * 1024
 MAX_META = 256 * 1024
@@ -48,14 +48,12 @@ def _in_networks(addr, allowed_from):
 
 
 def token():
-    """Zugangstoken des Speicherorts (beim ersten Aufruf erzeugt und auf die Platte gespiegelt)."""
-    if not os.path.exists(TOKEN_FILE):
-        util.write_json(TOKEN_FILE, {"token": secrets.token_urlsafe(32)})
-        try:
-            identity.save()
-        except OSError as e:
-            util.log.warning(f"Token nicht auf die Platte gespiegelt: {e}")
-    return util.read_json(TOKEN_FILE, {})["token"]
+    """Zugangstoken des Speicherorts (beim ersten Aufruf erzeugt und im Tresor abgelegt)."""
+    stored = vault.read_json(TOKEN_SECRET, {}).get("token")
+    if not stored:
+        stored = secrets.token_urlsafe(32)
+        vault.write_json(TOKEN_SECRET, {"token": stored})
+    return stored
 
 
 def announce():

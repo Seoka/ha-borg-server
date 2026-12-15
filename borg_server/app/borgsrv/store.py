@@ -27,10 +27,11 @@ import subprocess
 import tempfile
 import threading
 
-from . import identity, mqttbrokers, naming, shelly, util
+from . import identity, mqttbrokers, naming, shelly, util, vault
 
 CLIENTS_FILE = os.path.join(util.DATA_DIR, "clients.json")
 SETTINGS_FILE = os.path.join(util.DATA_DIR, "settings.json")
+MQTT_SECRET = "mqtt_passwords.json"
 AUTH_FILE = os.environ.get("AUTH_FILE", "/etc/ssh/authorized_keys/borg")
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -637,7 +638,7 @@ class Store:
                         c.update(allowed_from=legacy_from, allowed_mode=ALLOWED_RANGE)
                         moved.append(c["name"])
                 self._save(clients)
-            util.write_json(SETTINGS_FILE, {k: v for k, v in stored.items() if k not in LEGACY_LAN_SETTINGS})
+            _write_settings({k: v for k, v in stored.items() if k not in LEGACY_LAN_SETTINGS})
             return moved
 
     def has_name_or_key(self, name, public_key):
@@ -809,7 +810,18 @@ class Store:
         s.update(util.read_json(SETTINGS_FILE, {}))
         if s.get("archive_template") == naming.OLD_DEFAULT:
             s["archive_template"] = naming.DEFAULT_TEMPLATE
-        return mqttbrokers.migrate(s)
+        return _with_mqtt_passwords(mqttbrokers.migrate(s))
+
+    def move_secrets_to_vault(self):
+        """Bis 0.5.12 standen MQTT-Passwörter in settings.json; sie wandern in den Tresor. Ergebnis: verschoben?"""
+        with self.lock:
+            stored = util.read_json(SETTINGS_FILE, {})
+            brokers = stored.get("mqtt_brokers") or []
+            if not stored.get("mqtt_password") and not any(b.get(mqttbrokers.SECRET) for b in brokers):
+                return False
+            _write_settings(self.settings())
+            mirror()
+            return True
 
     def set_settings(self, data):
         """Geänderte Einstellungen prüfen und speichern; fehlende Felder bleiben, wie sie sind."""
@@ -822,9 +834,28 @@ class Store:
             _apply_buffer_size(s, data)
             _apply_shelly(s, data)
             _apply_mqtt_brokers(s, data)
-            util.write_json(SETTINGS_FILE, s)
+            _write_settings(s)
             mirror()
             return s
+
+
+def _with_mqtt_passwords(settings):
+    passwords = vault.read_json(MQTT_SECRET, {})
+    for broker in settings.get("mqtt_brokers") or []:
+        if broker.get("source") == mqttbrokers.SOURCE_OWN and not broker.get(mqttbrokers.SECRET):
+            broker[mqttbrokers.SECRET] = passwords.get(broker["id"], "") if broker.get("user") else ""
+    return settings
+
+
+def _write_settings(settings):
+    brokers = settings.get("mqtt_brokers")
+    if brokers is not None:
+        passwords = {b["id"]: b[mqttbrokers.SECRET] for b in brokers if b.get(mqttbrokers.SECRET)}
+        if passwords != vault.read_json(MQTT_SECRET, {}):
+            vault.write_json(MQTT_SECRET, passwords)
+        settings = {**settings, "mqtt_brokers": [{k: v for k, v in b.items() if k != mqttbrokers.SECRET}
+                                                 for b in brokers]}
+    util.write_json(SETTINGS_FILE, settings)
 
 
 def authorized_keys_line(c):

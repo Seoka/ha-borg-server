@@ -12,8 +12,9 @@ anbietet, nimmt die App als „Nur empfangen“ an, Ziel
 ``<Platte>/eingang/<client>/<ordner>``. Was das Gerät löscht, verschwindet auch im
 Eingang; die Archive (``inbox``) behalten es nach der Aufbewahrung.
 
-Konfiguration und Schlüssel liegen in ``/data/syncthing`` (Schlüssel und Zertifikat
-wandern mit der Identität auf die Platte, die Geräte-ID bleibt also beim Umzug),
+Konfiguration und Zertifikat liegen in ``/data/syncthing``, der private Schlüssel im
+Tresor; ``key.pem`` dort zeigt auf die entschlüsselte Datei im Arbeitsspeicher. Beides
+wandert mit der Identität auf die Platte, die Geräte-ID bleibt also beim Umzug.
 Datenbank im Ordner ``.borgsrv/syncthing`` auf der Platte.
 """
 
@@ -25,15 +26,17 @@ import secrets
 import shutil
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import util
+from . import util, vault
 
 CONFIG_DIR = os.path.join(util.DATA_DIR, "syncthing")
+KEY_SECRET = "syncthing/key.pem"
 GUI_ADDRESS = os.environ.get("SYNCTHING_GUI", "127.0.0.1:8384")
 CONTAINER_PORT = 22000
 BINARY = os.environ.get("SYNCTHING_BINARY", "syncthing")
@@ -117,6 +120,32 @@ def folder_dir_name(label, folder_id, taken):
     return name
 
 
+def _ensure_key():
+    cert = os.path.join(CONFIG_DIR, "cert.pem")
+    link = os.path.join(CONFIG_DIR, "key.pem")
+    if vault.read(KEY_SECRET) is None or not os.path.exists(cert):
+        _generate_key(cert)
+    if os.path.islink(link) and os.readlink(link) == vault.runtime_path(KEY_SECRET):
+        return
+    if os.path.lexists(link):
+        os.unlink(link)
+    os.symlink(vault.runtime_path(KEY_SECRET), link)
+
+
+def _generate_key(cert):
+    os.makedirs(vault.SECRETS_DIR, exist_ok=True)
+    work = tempfile.mkdtemp(dir=vault.SECRETS_DIR)
+    try:
+        util.run([BINARY, "generate", f"--home={work}"], check=True)
+        with open(os.path.join(work, "key.pem"), "rb") as f:
+            vault.write(KEY_SECRET, f.read())
+        shutil.copyfile(os.path.join(work, "cert.pem"), cert + ".tmp")
+        os.replace(cert + ".tmp", cert)
+        util.log.info("Syncthing: neuer Schlüssel erzeugt (neue Geräte-ID).")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def _let_borg_pass_through(path):
     util.run(["chgrp", util.BORG_USER, path])
     os.chmod(path, os.stat(path).st_mode | stat.S_IXGRP)
@@ -175,10 +204,12 @@ class Syncthing:
         if not os.path.exists(config):
             with open(config, "w", encoding="utf-8") as f:
                 f.write(INITIAL_CONFIG)
+        _ensure_key()
         for path in (CONFIG_DIR, data_dir(), inbox_root()):
             util.run(["chown", "-R", f"{util.BORG_USER}:{util.BORG_USER}", path])
         os.chmod(CONFIG_DIR, 0o700)
         _let_borg_pass_through(util.DATA_DIR)
+        vault.hand_to(KEY_SECRET, util.BORG_USER)
 
     def _command(self):
         return ["su-exec", util.BORG_USER, BINARY, "serve", f"--config={CONFIG_DIR}", f"--data={data_dir()}",

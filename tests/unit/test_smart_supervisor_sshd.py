@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import json
 import os
+import stat
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 import pytest
-from borgsrv import smart, sshd, supervisor, util
+from borgsrv import smart, sshd, supervisor, util, vault
 
 
 def _smartctl(monkeypatch, outputs):
@@ -121,10 +122,7 @@ def test_supervisor_without_token(monkeypatch):
     assert supervisor.host_addresses() == []
 
 
-def test_host_keys(monkeypatch, tmp_path):
-    monkeypatch.setattr(sshd, "KEY_DIR", str(tmp_path))
-    monkeypatch.setattr(sshd, "ED25519", str(tmp_path / "ed"))
-    monkeypatch.setattr(sshd, "RSA", str(tmp_path / "rsa"))
+def test_host_keys(monkeypatch):
     monkeypatch.setattr(sshd, "_fp", {})
     assert sshd.host_key_fingerprint() == ""
     sshd.ensure_host_keys()
@@ -134,6 +132,20 @@ def test_host_keys(monkeypatch, tmp_path):
     assert sshd.host_key_pub().startswith("ssh-ed25519 ")
     fp = sshd.host_key_fingerprint()
     assert fp.startswith("SHA256:") and sshd.host_key_fingerprint() == fp
+    private = vault.runtime_path("ssh/ssh_host_ed25519_key")
+    assert vault.read("ssh/ssh_host_ed25519_key").startswith(b"-----BEGIN OPENSSH PRIVATE KEY")
+    assert stat.S_IMODE(os.stat(private).st_mode) == 0o600
+    assert not os.path.exists(sshd.ED25519), "kein privater Key in /data"
+    assert not [f for f in os.listdir(vault.SECRETS_DIR) if f.startswith("tmp")], "Arbeitsordner aufgeräumt"
+
+
+def test_missing_public_key_is_derived_from_the_vault(monkeypatch):
+    monkeypatch.setattr(sshd, "_fp", {})
+    sshd.ensure_host_keys()
+    first_key = sshd.host_key_pub()
+    os.unlink(sshd.ED25519 + ".pub")
+    sshd.ensure_host_keys()
+    assert sshd.host_key_pub() == first_key
 
 
 def test_sshd_supervises_and_restarts(monkeypatch):

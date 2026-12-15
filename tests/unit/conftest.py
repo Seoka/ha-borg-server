@@ -24,16 +24,19 @@ ENV = {
     "BORGSRV_SERVE_CONFIG": os.path.join(BASE, "etc", "serve.json"),
     "BORGSRV_SESSIONS": os.path.join(BASE, "run", "sessions"),
     "AUTH_FILE": os.path.join(BASE, "etc", "authorized_keys", "borg"),
+    "SECRETS_DIR": os.path.join(BASE, "shm", "borgsrv"),
+    "VAULT_KDF_MEMORY": str(1024 * 1024),
+    "VAULT_KDF_ITERATIONS": "1",
     "BORG_SERVER_TEST": "1",
     "TZ": "Europe/Berlin",
 }
 os.environ.update(ENV)
-for d in ("data", "disk", "etc", "run"):
+for d in ("data", "disk", "etc", "run", "shm"):
     os.makedirs(os.path.join(BASE, d), exist_ok=True)
 BORG = pwd.getpwnam("borg")
 os.chown(os.path.join(BASE, "disk"), BORG.pw_uid, BORG.pw_gid)
 
-from borgsrv import repo, util  # noqa: E402
+from borgsrv import repo, store, util, vault  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 KEYS = os.path.join(BASE, "keys")
@@ -48,10 +51,25 @@ def base():
     return BASE
 
 
+def reset_vault():
+    """Tresor im Speicher vergessen (wie nach einem Neustart der App)."""
+    vault._state.update(status=vault.LOCKED, secrets=None, db=None, on_change=None)
+    vault._opened.clear()
+
+
+@pytest.fixture(autouse=True)
+def _open_vault_like_the_app():
+    reset_vault()
+    vault.on_change(store.mirror)
+    vault.prepare()
+    yield
+    reset_vault()
+
+
 @pytest.fixture(autouse=True)
 def _empty_disk_data_and_caches_after_each_test(monkeypatch):
     yield
-    for d in ("data", "etc", "run", "src", "clients"):
+    for d in ("data", "etc", "run", "src", "clients", "shm"):
         p = os.path.join(BASE, d)
         shutil.rmtree(p, ignore_errors=True)
         os.makedirs(p, exist_ok=True)

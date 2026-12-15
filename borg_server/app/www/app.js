@@ -96,6 +96,25 @@ function renderBanner() {
   const s = state.server;
   const b = $("#banner");
   const idc = state.identity && state.identity.conflict;
+  const v = state.vault || {};
+  if (v.status && v.status !== "open") {
+    if (b.dataset.vault === v.status) return;
+    b.dataset.vault = v.status;
+    b.innerHTML = `<b>Tresor ist zu.</b> ${v.status === "wrong_key"
+      ? "Der gespeicherte Hauptschlüssel passt nicht zu keys.kdbx."
+      : "Der Hauptschlüssel fehlt (neuer Host oder Wiederherstellung aus einem HA-Backup)."}
+      Bis er eingegeben ist, nimmt die App keine Backups an.
+      <label>Hauptschlüssel oder Inhalt der Schlüsseldatei<textarea id="vault-input" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
+      <label>… oder Schlüsseldatei wählen<input type="file" id="vault-file" accept=".keyx,.key,.xml,text/*"></label>
+      <div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px"><button type="button" id="vault-unlock">Tresor öffnen</button>
+      <button type="button" class="ghost" id="vault-over">Ohne Schlüssel neu anfangen …</button></div>`;
+    b.classList.remove("hidden");
+    $("#vault-file").onchange = async (ev) => { const f = ev.target.files[0]; if (f) $("#vault-input").value = await f.text(); };
+    $("#vault-unlock").onclick = unlockVault;
+    $("#vault-over").onclick = startVaultOver;
+    return;
+  }
+  delete b.dataset.vault;
   if (!s.mounted) {
     b.innerHTML = `Platte nicht eingehängt: ${esc(s.disk_error || "unbekannt")}. Backups sind gerade nicht möglich.`;
     b.classList.remove("hidden");
@@ -110,6 +129,59 @@ function renderBanner() {
     $("#id-disk").onclick = () => resolveIdentity("disk");
     $("#id-data").onclick = () => resolveIdentity("data");
   } else b.classList.add("hidden");
+}
+
+async function unlockVault() {
+  try {
+    await api("vault/unlock", "POST", { key: $("#vault-input").value });
+    delete $("#banner").dataset.vault;
+    load();
+  } catch (e) { alert(e.message); }
+}
+
+async function startVaultOver() {
+  const answer = prompt("Ohne Hauptschlüssel neu anfangen?\n\nDie App erzeugt neue Host-Keys (Clients müssen den neuen " +
+    "Host-Key bestätigen), ein neues Token für Home Assistant und eine neue Syncthing-Geräte-ID (Handys neu koppeln). " +
+    "Backup-Schlüssel der HA-Clients und MQTT-Passwörter sind neu einzutragen. Die Archive bleiben.\n\n" +
+    "Zur Bestätigung NEU eintragen:");
+  if (answer === null) return;
+  try {
+    await api("vault/start-over", "POST", { confirm: answer.trim() });
+    delete $("#banner").dataset.vault;
+    load();
+  } catch (e) { alert(e.message); }
+}
+
+async function showMasterKey() {
+  if (!confirm("Hauptschlüssel anzeigen? Wer ihn und eine Kopie von keys.kdbx hat, kann alle Geheimnisse der App lesen. " +
+    "Nur für den Umzug oder zum sicheren Aufbewahren.")) return;
+  try {
+    const k = await api("vault/master-key", "POST", { confirm: true });
+    $("#vault-key-text").textContent = k.key;
+    const link = $("#vault-key-file");
+    if (link.href) URL.revokeObjectURL(link.href);
+    link.href = URL.createObjectURL(new Blob([k.file], { type: "application/xml" }));
+    link.download = k.file_name;
+    $("#vault-key").classList.remove("hidden");
+  } catch (e) { alert(e.message); }
+}
+
+function hideMasterKey() {
+  $("#vault-key-text").textContent = "";
+  const link = $("#vault-key-file");
+  if (link.href) URL.revokeObjectURL(link.href);
+  link.removeAttribute("href");
+  $("#vault-key").classList.add("hidden");
+}
+
+function renderVault() {
+  const v = (state && state.vault) || {};
+  const label = { open: "offen", locked: "zu (Hauptschlüssel fehlt)", wrong_key: "zu (Hauptschlüssel passt nicht)" };
+  $("#vault-info").innerHTML = `
+    <dt>Zustand</dt><dd>${esc(label[v.status] || v.status || "–")}</dd>
+    <dt>Datei</dt><dd><code>${esc(v.file || "keys.kdbx")}</code> (KeePass, KDBX 4, AES-256, Argon2id)</dd>
+    <dt>Inhalt</dt><dd>${(v.entries || []).length ? v.entries.map(esc).join(", ") : "noch leer"}</dd>`;
+  $("#vault-show").classList.toggle("hidden", v.status !== "open");
 }
 
 async function resolveIdentity(keep) {
@@ -1143,8 +1215,11 @@ async function loadSettings() {
       <dt>Platte</dt><dd><code>${esc(state.disk_value || "keine")}</code></dd>
       <dt>Identität</dt><dd>${state.identity && state.identity.on_disk ? "auch auf der Platte (Umstecken an einen anderen Host möglich)" : "nur in der App"}</dd>
       <dt>Wartung</dt><dd>täglich ${esc(state.maintenance_time)} (App-Konfiguration)</dd>`;
+    renderVault();
   }
 }
+$("#vault-show").onclick = showMasterKey;
+$("#vault-hide").onclick = hideMasterKey;
 sform.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {

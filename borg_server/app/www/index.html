@@ -420,6 +420,25 @@ cat ~/.ssh/borg_ha.pub</pre>
       <div class="error hidden" id="settings-error"></div>
       <button type="submit">Speichern</button>
     </form>
+    <div class="card" id="vault-card">
+      <h2>Tresor</h2>
+      <p>Alle Geheimnisse der App (Host-Keys, Token, Backup-Schlüssel, MQTT-Passwörter, Syncthing-Schlüssel) liegen
+        verschlüsselt in <code>keys.kdbx</code>, einer KeePass-Datei. Der Hauptschlüssel steht nur in dieser App und
+        ist nicht in den Backups von Home Assistant. Nach einer Wiederherstellung aus einem HA-Backup oder an einem
+        neuen Host fragt die App nach ihm: Bitte aufschreiben oder die Schlüsseldatei sicher aufbewahren
+        (zum Beispiel im eigenen Passwort-Manager).</p>
+      <dl id="vault-info"></dl>
+      <button type="button" class="ghost" id="vault-show">Hauptschlüssel anzeigen …</button>
+      <div class="hidden" id="vault-key">
+        <p><b>Hauptschlüssel</b> (64 Zeichen, Leerzeichen sind egal):</p>
+        <p><code id="vault-key-text"></code></p>
+        <div class="row" style="justify-content:flex-start;gap:8px">
+          <a class="button ghost" id="vault-key-file" download="borg-server-master.keyx">Schlüsseldatei herunterladen</a>
+          <button type="button" class="ghost" id="vault-hide">Ausblenden</button>
+        </div>
+        <p><small>Mit dieser Schlüsseldatei öffnen auch KeePassXC und KeePassDX die keys.kdbx.</small></p>
+      </div>
+    </div>
     <div class="card">
       <h2>Server</h2>
       <dl id="server-info"></dl>

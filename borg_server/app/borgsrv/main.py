@@ -32,6 +32,7 @@ from . import (
     transfer,
     usage,
     util,
+    vault,
     web,
 )
 
@@ -63,6 +64,7 @@ class App:
         self.repo_error = None
         self.jobs = jobs.Jobs(on_change=self.publish)
         self.stopping = threading.Event()
+        self.started = threading.Event()
         self.wake = threading.Event()
         self.smart = {"state": "unbekannt"}
         self.ha_status = {}
@@ -110,11 +112,8 @@ class App:
         if keep == "disk":
             identity.restore()
             util.log.info("Identität von der Platte übernommen (aus der Oberfläche).")
-            self._restart_sshd_with_new_host_key()
-            self.inbox.stop()
-            self.inbox.wake.set()
-            haapi.announce()
-            self.apply_mqtt()
+            if vault.reload() == vault.OPEN:
+                self._use_new_secrets()
         elif keep == "data":
             identity.save(force=True)
             util.log.info("Identität dieser Installation auf die Platte geschrieben (aus der Oberfläche).")
@@ -122,9 +121,30 @@ class App:
             raise ValueError("keep: disk oder data")
         self.refresh_status()
 
-    def _restart_sshd_with_new_host_key(self):
+    def _use_new_secrets(self):
+        self.store.move_secrets_to_vault()
+        sshd.ensure_host_keys()
+        haapi.token()
         self.sshd.stop()
         self.apply_clients()
+        self.inbox.stop()
+        self.inbox.wake.set()
+        haapi.announce()
+        self.apply_mqtt()
+
+    def unlock_vault(self, text):
+        """Hauptschlüssel aus der Oberfläche: Tresor öffnen; läuft die App schon, Dienste mit den Geheimnissen neu."""
+        vault.unlock(text)
+        if self.started.is_set():
+            self._use_new_secrets()
+        self.refresh_status()
+
+    def start_vault_over(self):
+        """Ohne Hauptschlüssel neu anfangen: leerer Tresor, neue Host-Keys, neues Token, neue Geräte-ID."""
+        vault.start_over()
+        if self.started.is_set():
+            self._use_new_secrets()
+        self.refresh_status()
 
     def template(self):
         """Aktuelles Namensschema der Archive."""
@@ -469,9 +489,23 @@ class App:
 
     def _take_identity_from_disk_then_mirror_new_keys(self):
         self.sync_identity()
+        if not self._open_vault():
+            return False
         sshd.ensure_host_keys()
         haapi.token()
         self.sync_identity()
+        return True
+
+    def _open_vault(self):
+        vault.on_change(store.mirror)
+        if vault.prepare() != vault.OPEN:
+            util.log.warning("Der Start wartet, bis in der Oberfläche der Hauptschlüssel eingegeben ist "
+                             "(Einstellungen → Tresor).")
+            if not vault.wait_open(self.stopping):
+                return False
+        if self.store.move_secrets_to_vault():
+            util.log.info("MQTT-Passwörter aus settings.json in den Tresor übernommen.")
+        return True
 
     def run(self):
         """App starten und bis zum Stoppsignal laufen lassen."""
@@ -479,7 +513,9 @@ class App:
         os.makedirs(util.STATE_DIR, exist_ok=True)
         web.serve(self)
         self.mount()
-        self._take_identity_from_disk_then_mirror_new_keys()
+        if not self._take_identity_from_disk_then_mirror_new_keys():
+            self.shutdown()
+            return
         util.log.info(f"Host-Key: {sshd.host_key_fingerprint()}")
 
         self.prepare_repo()
@@ -503,6 +539,7 @@ class App:
         self.inbox.start(self.stopping)
         self.shellys.start(self.stopping)
         self.fritzbox.start(self.stopping)
+        self.started.set()
         self.stopping.wait()
         self.shutdown()
 

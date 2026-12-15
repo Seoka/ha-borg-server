@@ -613,7 +613,9 @@ phone_backs_up_via_syncthing() {
     [[ "$(http_status)" == "200" ]] || fail "Gerät übernehmen"
     wait_for 120 handy_archives >/dev/null || fail "Eingang des Handys nicht gesichert"
     [[ "$(docker exec "$srv" ls /backup-disk/eingang/handy/Kamera | tr '\n' ' ')" == "a.jpg b.jpg " ]] || fail "Eingang: falscher Inhalt"
-    docker exec "$srv" test -f /backup-disk/.borgsrv/identity/syncthing/key.pem || fail "Syncthing-Schlüssel nicht auf der Platte"
+    docker exec "$srv" test -f /backup-disk/.borgsrv/identity/syncthing/cert.pem || fail "Syncthing-Zertifikat nicht auf der Platte"
+    docker exec "$srv" test ! -e /backup-disk/.borgsrv/identity/syncthing/key.pem || fail "Syncthing-Schlüssel im Klartext auf der Platte"
+    [[ "$(api GET state | jq -r '.vault.entries | index("Geräteschlüssel")')" != null ]] || fail "Syncthing-Schlüssel nicht im Tresor"
     [[ "$(srvlog)" == *"Syncthing-Eingang gesichert"* ]] || fail "Archiv nicht im Log"
     pass "Handy per Syncthing: koppeln, Ordner angenommen, Eingang als Archiv gesichert"
 
@@ -665,13 +667,25 @@ fritzbox_mails_its_settings
 
 identity_moves_with_disk_to_new_host() {
     hk_before="$(api GET state | jq -r .host_key)"
-    docker exec "$srv" test -f /backup-disk/.borgsrv/identity/ssh/ssh_host_ed25519_key || fail "Host-Key nicht auf der Platte"
+    docker exec "$srv" test -f /backup-disk/.borgsrv/identity/keys.kdbx || fail "Tresor nicht auf der Platte"
+    docker exec "$srv" test ! -e /backup-disk/.borgsrv/identity/ssh/ssh_host_ed25519_key || fail "privater Host-Key im Klartext auf der Platte"
+    [[ ! -e "$work/data/ssh/ssh_host_ed25519_key" && ! -e "$work/data/ha_agent_token" ]] || fail "Geheimnisse im Klartext in /data"
+    docker exec "$srv" test -f /dev/shm/borgsrv/ssh/ssh_host_ed25519_key || fail "Host-Key nicht im Arbeitsspeicher"
     [[ "$(docker exec "$srv" stat -c %a /backup-disk/.borgsrv/identity)" == "700" ]] || fail "Identität auf der Platte nicht 0700"
+    api POST vault/master-key '{}' | grep -q Bestätigung || fail "Hauptschlüssel ohne Bestätigung gezeigt"
+    master="$(api POST vault/master-key '{"confirm": true}' | jq -r .key)"
+    [[ "${#master}" == 71 ]] || fail "Hauptschlüssel nicht angezeigt"
     echo "borg-alt $(cut -d' ' -f1,2 "$work/data/ssh/ssh_host_ed25519_key.pub")" >"$work/client/known_hosts"
     docker rm -f "$srv" >/dev/null
     mv "$work/data" "$work/data-before-move" && mkdir "$work/data"
     start_srv "$opts" --network "$net" --privileged -v /dev:/dev -e MQTT_HOST="$mq" -e STATUS_INTERVAL=5 "${BUF[@]}"
     wait_log "Identität von der Platte übernommen" || fail "Identität nicht übernommen"
+    wait_log "wartet, bis in der Oberfläche der Hauptschlüssel" || fail "Start wartet nicht auf den Hauptschlüssel"
+    [[ "$(api GET state | jq -r .vault.status)" == "locked" ]] || fail "Tresor nicht als zu gemeldet"
+    [[ "$(srvlog)" != *"sshd läuft"* ]] || fail "sshd ohne Hauptschlüssel gestartet"
+    api POST vault/unlock '{"key": "0000000000000000000000000000000000000000000000000000000000000000"}' | grep -q "passt nicht" \
+        || fail "falscher Hauptschlüssel angenommen"
+    api POST vault/unlock "$(jq -n --arg k "$master" '{key: $k}')" | jq -e '.status == "open"' >/dev/null || fail "Tresor nicht geöffnet"
     wait_log "sshd läuft" || fail "sshd nach Umstecken"
     [[ "$(api GET state | jq -r .host_key)" == "$hk_before" ]] || fail "Host-Key nach Umstecken anders"
     [[ "$(api GET state | jq -r '[.clients[].name] | join(",")')" == "homeassistant,seoka" ]] || fail "Clients nach Umstecken"
@@ -679,8 +693,8 @@ identity_moves_with_disk_to_new_host() {
         -e BORG_UNKNOWN_UNENCRYPTED_REPO_ACCESS_IS_OK=yes -e BORG_BASE_DIR=/tmp/borg-good "$cli" borg list --short "$R" >/dev/null \
         || fail "Login mit altem known_hosts nach Umstecken"
     [[ "$(api GET settings | jq -r .archive_template)" == "$(jq -r .archive_template "$work/data-before-move/settings.json")" ]] || fail "Einstellungen nach Umstecken"
-    [[ "$(jq -r .token "$work/data/ha_agent_token")" == "$(jq -r .token "$work/data-before-move/ha_agent_token")" ]] || fail "Token nach Umstecken"
-    pass "Umstecken: neue Installation übernimmt Host-Key, Clients, Einstellungen und Token von der Platte"
+    [[ "$(api GET state | jq -r '.vault.entries | index("Token des Backup-Speicherorts")')" != null ]] || fail "Token nach Umstecken"
+    pass "Umstecken: neue Installation übernimmt Host-Key, Clients, Einstellungen und Tresor (nach Eingabe des Hauptschlüssels)"
 }
 identity_moves_with_disk_to_new_host
 
