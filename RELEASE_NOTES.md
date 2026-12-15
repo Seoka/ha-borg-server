@@ -1,5 +1,20 @@
 # Release Notes
 
+## 0.6.0 – Herkunftsarten als Plugins, vorbereitet für weitere Sprachen
+
+### Geändert
+
+- **Innen neu geordnet.** Home Assistant, Rechner über SSH, Syncthing-Geräte,
+  Shellys und Fritzboxen sind jetzt je ein eigener Baustein, der nur über
+  eine feste Schnittstelle mit dem Rest der App spricht. Neue Arten von
+  Sicherungsquellen lassen sich so leichter ergänzen. Für dich ändert sich
+  nichts: Clients, Archive, Tresor und Einstellungen bleiben, wie sie sind.
+- **Oberfläche holt die Arten vom Server.** Auswahl, Texte und Download-
+  Formate der Arten kommen aus diesen Bausteinen.
+- **Vorbereitet für weitere Sprachen.** Alle Texte sind übersetzbar; Deutsch
+  bleibt vorerst die einzige Sprache. Datum, Uhrzeit und Zahlen richten sich
+  nach der Sprache des Browsers; „vor 5 min“ heißt jetzt „vor 5 Minuten“.
+
 ## 0.5.14 – Tresor verständlicher, Versionsnummern in HACS
 
 ### Neu

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import pytest
 from borgsrv import legacyoptions, store
+from borgsrv.sources import ssh
 
 CURRENT = {"disk": "/dev/disk/by-id/ata-X", "hdd_idle_minutes": 0, "maintenance_time": "05:00"}
 FORMAT_LEFTOVERS = {"filesystem": "ext4", "label": "borgbackup", "format_erase": False, "format_confirm": ""}
@@ -95,7 +96,7 @@ def test_refused_write_is_reported(st, options):
 
 def test_has_name_or_key(st, ssh_key, other_ssh_key):
     st.upsert({"name": "laptop", "public_key": ssh_key})
-    assert st.has_name_or_key("laptop", "")
-    assert st.has_name_or_key("anders", "  " + ssh_key.replace(" ", "   ") + " ")
-    assert not st.has_name_or_key("anders", other_ssh_key)
-    assert not st.has_name_or_key("anders", "kaputt")
+    assert ssh.has_name_or_key(st, "laptop", "")
+    assert ssh.has_name_or_key(st, "anders", "  " + ssh_key.replace(" ", "   ") + " ")
+    assert not ssh.has_name_or_key(st, "anders", other_ssh_key)
+    assert not ssh.has_name_or_key(st, "anders", "kaputt")

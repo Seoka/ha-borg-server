@@ -18,16 +18,18 @@ import pytest
 from borgsrv import (
     disks,
     downloads,
-    fritzmail,
-    haagent,
     main,
     mqttbrokers,
     repo,
-    store,
     transfer,
     util,
     web,
 )
+from borgsrv.sources import ssh
+from borgsrv.sources.fritzbox import fritzmail
+from borgsrv.sources.homeassistant import haagent, haapi
+from borgsrv.sources.shelly import shelly, shellybackup
+from borgsrv.sources.syncthing import syncthing
 from conftest import borg_create, make_source
 from fakeshelly import FakeShelly
 
@@ -96,7 +98,7 @@ def test_ui_clients_settings_state(app, ssh_key):
     st, c, _ = api(app, "POST", "/api/clients", {"name": "seoka", "public_key": ssh_key})
     assert st == 200 and c["setup"]["repo"] == "ssh://borg@192.168.1.5:2222/borg"
     assert "seoka-" in c["setup"]["example_name"]
-    assert "--client seoka" in open(store.AUTH_FILE).read()
+    assert "--client seoka" in open(ssh.AUTH_FILE).read()
     assert api(app, "GET", "/api/clients/seoka")[1]["name"] == "seoka"
     assert api(app, "POST", "/api/clients/seoka", {"overdue_hours": 3})[1]["overdue_hours"] == 3
     assert api(app, "GET", "/api/clients/fehlt")[0] == 404
@@ -127,7 +129,7 @@ def test_ui_clients_settings_state(app, ssh_key):
     assert c3.getresponse().status == 413
     c3.close()
     assert api(app, "DELETE", "/api/clients/seoka")[1] == {"ok": True}
-    assert open(store.AUTH_FILE).read() == ""
+    assert open(ssh.AUTH_FILE).read() == ""
 
 
 def _check_downloads(app):
@@ -296,7 +298,7 @@ def test_status_publish_and_scheduler(app, monkeypatch):
     app.mqtt = SimpleNamespace(links={}, publish_state=lambda s, r: 1 / 0)
     app.publish()
     monkeypatch.setattr(app.archive_status, "refresh", lambda force=False: 1 / 0)
-    monkeypatch.setattr(main.haagent, "status", lambda: 1 / 0)
+    monkeypatch.setattr(haagent, "status", lambda: 1 / 0)
     app.refresh_status()
     monkeypatch.setattr(main.usage.tracker, "snapshot", lambda items: 1 / 0)
     assert "error" in app.usage_summary()
@@ -321,7 +323,7 @@ def _run_one_scheduler_round_with_due_maintenance(app, monkeypatch):
 
 def test_run_and_shutdown(app, monkeypatch):
     for name in ("serve", "announce"):
-        monkeypatch.setattr(main.haapi, name, lambda: None)
+        monkeypatch.setattr(haapi, name, lambda: None)
     monkeypatch.setattr(main.web, "serve", lambda a: None)
     monkeypatch.setattr(main.supervisor, "mqtt", lambda: None)
     monkeypatch.setattr(main.threading, "Thread", lambda **kw: SimpleNamespace(start=lambda: None))
@@ -370,7 +372,7 @@ def test_identity_and_network_settings(app, monkeypatch, ssh_key):
     assert api(app, "POST", "/api/identity", {"keep": "x"})[0] == 400
     restarted = []
     monkeypatch.setattr(app, "apply_mqtt", lambda: restarted.append(1))
-    monkeypatch.setattr(main.haapi, "announce", lambda: None)
+    monkeypatch.setattr(haapi, "announce", lambda: None)
     assert api(app, "POST", "/api/identity", {"keep": "disk"})[0] == 200 and restarted
     assert api(app, "POST", "/api/identity", {"keep": "data"})[0] == 200
     with pytest.raises(ValueError):
@@ -394,13 +396,13 @@ def _check_ha_lan_and_own_mqtt_broker(app, monkeypatch):
     assert shown["client_names"] == ["homeassistant"] and "clients" in shown["mqtt_data_groups"]
     assert shown["buffer_recommendation"] is None
     assert api(app, "POST", "/api/settings", {"mqtt_brokers": [{"host": "a b"}]})[0] == 400
-    assert app.ha_lan() is False, "ohne HA-Client auf einem anderen Gerät bleibt das LAN zu"
+    assert app.sources.get("ha").lan_open() is False, "ohne HA-Client auf einem anderen Gerät bleibt das LAN zu"
     monkeypatch.setattr(web.supervisor, "self_info", lambda: {"hostname": "abc-borg", "network": {"8775/tcp": 8775}})
     a = api(app, "GET", "/api/ha-agent")[1]
     assert "lan" not in a and a["lan_port"] == 8775 and a["lan_hosts"] == ["192.168.1.5"]
     assert a["client_host"] == ""
     assert api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha"})[0] == 200
-    assert app.ha_lan() is True
+    assert app.sources.get("ha").lan_open() is True
 
 
 def test_mqtt_brokers_follow_settings(app, monkeypatch):
@@ -459,8 +461,8 @@ def test_replace_client_key_via_ui(app, ssh_key, other_ssh_key, caplog):
     caplog.set_level(logging.INFO, logger="borg")
     api(app, "POST", "/api/clients", {"name": "handy", "public_key": ssh_key})
     st, c, _ = api(app, "POST", "/api/clients/handy/key", {"public_key": other_ssh_key})
-    assert st == 200 and c["fingerprint"] == store.fingerprint(other_ssh_key) and c["setup"]["repo"]
-    keys = open(store.AUTH_FILE).read()
+    assert st == 200 and c["fingerprint"] == ssh.fingerprint(other_ssh_key) and c["setup"]["repo"]
+    keys = open(ssh.AUTH_FILE).read()
     assert ssh_key.split()[1] not in keys and other_ssh_key.split()[1] in keys
     assert "Schlüssel für Client 'handy' ersetzt" in caplog.text
     assert api(app, "POST", "/api/clients/handy/key", {"public_key": other_ssh_key})[0] == 400
@@ -499,18 +501,19 @@ def test_ha_client_via_ui(app, monkeypatch):
     st, c, _ = api(app, "POST", "/api/clients", {"name": "pi", "kind": "ha", "overdue_hours": 30})
     assert st == 200 and c["kind"] == "ha" and c["setup"]["token"], "Token einmal direkt nach dem Anlegen"
     assert c["setup"]["token"] in c["setup"]["script"] and "token_hash" not in c
-    assert app.store.ha_client_for_token(c["setup"]["token"])["name"] == "pi"
+    assert app.sources.get("ha").client_for_token(c["setup"]["token"])["name"] == "pi"
     again = api(app, "GET", "/api/clients/pi")[1]
     assert again["setup"]["token"] is None and c["setup"]["token"] not in again["setup"]["script"]
     st, renewed, _ = api(app, "POST", "/api/clients/pi/token", {})
     assert st == 200 and renewed["setup"]["token"] not in (None, c["setup"]["token"])
-    assert app.store.ha_client_for_token(c["setup"]["token"]) is None
+    assert app.sources.get("ha").client_for_token(c["setup"]["token"]) is None
     assert api(app, "POST", "/api/clients/homeassistant/token", {})[0] == 400
     assert "Erkennung" in api(app, "GET", "/api/clients/homeassistant")[1]["setup"]["script"]
     assert api(app, "DELETE", "/api/clients/homeassistant")[0] == 400
     state = api(app, "GET", "/api/state")[1]
     assert {n: c["kind"] for n, c in ((c["name"], c) for c in state["clients"])} == {"homeassistant": "ha", "pi": "ha"}
     assert state["repos"]["pi"]["ha"]["pending"] == 0 and state["repos"]["pi"]["overdue"] is False
+    assert [k["kind"] for k in state["kinds"]] == ["ssh", "sync", "ha", "shelly", "fritzbox"]
     assert "pi" in api(app, "GET", "/api/archives")[1]["clients"]
     assert api(app, "DELETE", "/api/clients/pi")[0] == 200
 
@@ -567,21 +570,21 @@ def test_sync_client_via_ui(app, monkeypatch):
 
 def test_sync_qr_comes_from_syncthing(app, monkeypatch):
     assert api(app, "GET", "/api/sync/qr", raw=True)[0] == 503
-    monkeypatch.setattr(app.inbox.syncthing, "device_id", lambda: DEVICE)
-    monkeypatch.setattr(app.inbox.syncthing, "qr_png", lambda text: b"\x89PNG-" + text.encode())
+    monkeypatch.setattr(app.sources.get("sync").inbox.syncthing, "device_id", lambda: DEVICE)
+    monkeypatch.setattr(app.sources.get("sync").inbox.syncthing, "qr_png", lambda text: b"\x89PNG-" + text.encode())
     st, body, r = api(app, "GET", "/api/sync/qr", raw=True)
     assert st == 200 and body == b"\x89PNG-" + DEVICE.encode() and r.getheader("Content-Type") == "image/png"
 
     def broken(text):
-        raise web.syncthing.SyncthingError("weg")
-    monkeypatch.setattr(app.inbox.syncthing, "qr_png", broken)
+        raise syncthing.SyncthingError("weg")
+    monkeypatch.setattr(app.sources.get("sync").inbox.syncthing, "qr_png", broken)
     assert api(app, "GET", "/api/sync/qr", raw=True)[0] == 502
 
 
 def test_removing_a_sync_client_removes_its_inbox(app, monkeypatch):
     monkeypatch.setenv("LAN_PORT_22000", "22000")
     api(app, "POST", "/api/clients", {"name": "handy", "kind": "sync"})
-    inbox_dir = web.syncthing.inbox("handy")
+    inbox_dir = syncthing.inbox("handy")
     os.makedirs(os.path.join(inbox_dir, "Kamera"))
     assert api(app, "DELETE", "/api/clients/handy")[0] == 200
     assert not os.path.exists(inbox_dir)
@@ -614,8 +617,8 @@ def test_shellys_via_ui(app, monkeypatch, request):
     assert st == 200 and c["name"] == "shelly-kueche" and "nichts einzurichten" in c["setup"]["script"]
     state = api(app, "GET", "/api/state")[1]
     assert "shelly-kueche" in state["shelly"]["clients"] and state["shelly"]["running"] is None
-    in_range = web.shelly.addresses_in_range
-    monkeypatch.setattr(web.shelly, "addresses_in_range", lambda text: [device.address] if text else [])
+    in_range = shelly.addresses_in_range
+    monkeypatch.setattr(shelly, "addresses_in_range", lambda text: [device.address] if text else [])
     st, r, _ = api(app, "POST", "/api/shelly/scan", {"range": "egal"})
     assert st == 200 and r["found"][0]["client"] == "shelly-kueche"
     monkeypatch.delenv("HOME_NETWORK", raising=False)
@@ -623,14 +626,14 @@ def test_shellys_via_ui(app, monkeypatch, request):
     monkeypatch.setenv("HOME_NETWORK", "192.168.178.0/24")
     st, r, _ = api(app, "POST", "/api/shelly/scan", {})
     assert st == 200 and r["whole_network"] and r["range"] == "192.168.178.0/24"
-    monkeypatch.setattr(web.shelly, "addresses_in_range", in_range)
+    monkeypatch.setattr(shelly, "addresses_in_range", in_range)
     assert api(app, "POST", "/api/shelly/scan", {"range": "kaputt"})[0] == 400
     assert api(app, "POST", "/api/clients/shelly-kueche/shelly-now", {})[0] == 200
-    assert "shelly-kueche" in app.shellys.requested
+    assert "shelly-kueche" in app.sources.get("shelly").worker.requested
     assert api(app, "POST", "/api/clients/homeassistant/shelly-now", {})[0] == 400
-    os.makedirs(web.shellybackup.work_dir("shelly-kueche"))
+    os.makedirs(shellybackup.work_dir("shelly-kueche"))
     assert api(app, "DELETE", "/api/clients/shelly-kueche")[0] == 200
-    assert not os.path.exists(web.shellybackup.work_dir("shelly-kueche"))
+    assert not os.path.exists(shellybackup.work_dir("shelly-kueche"))
     assert json.dumps(state).count("geheim") == 0
 
 
@@ -648,12 +651,12 @@ def test_fritzbox_client_via_ui(app, monkeypatch, caplog):
     password = c["setup"]["password"]
     assert st == 200 and c["name"] == "fritzbox-7520" and c["has_password"] and password in c["setup"]["script"]
     assert c["setup"]["server"] == "192.168.1.5:2525" and "mail_password_hash" not in c
-    assert app.fritzbox.client_for_login("fritzbox-7520", password)["name"] == "fritzbox-7520"
+    assert app.sources.get("fritzbox").mailbox.client_for_login("fritzbox-7520", password)["name"] == "fritzbox-7520"
     again = api(app, "GET", "/api/clients/fritzbox-7520")[1]
     assert again["setup"]["password"] is None and password not in again["setup"]["script"]
     st, renewed, _ = api(app, "POST", "/api/clients/fritzbox-7520/mail-password", {})
     assert st == 200 and renewed["setup"]["password"] not in (None, password)
-    assert app.fritzbox.client_for_login("fritzbox-7520", password) is None
+    assert app.sources.get("fritzbox").mailbox.client_for_login("fritzbox-7520", password) is None
     assert api(app, "POST", "/api/clients/homeassistant/mail-password", {})[0] == 400
     state = api(app, "GET", "/api/state")[1]
     assert state["mail_port"] == 2525 and "fritzbox-7520" in state["fritzbox"]["clients"]
@@ -674,21 +677,21 @@ def test_vault_in_the_ui(app, monkeypatch):
 
     restarted = []
     monkeypatch.setattr(app, "apply_mqtt", lambda: restarted.append("mqtt"))
-    monkeypatch.setattr(main.haapi, "announce", lambda: restarted.append("ha"))
+    monkeypatch.setattr(haapi, "announce", lambda: restarted.append("ha"))
     app.started.set()
-    token = main.haapi.token()
+    token = haapi.token()
     os.unlink(vault.KEY_FILE)
     assert vault.reload() == vault.LOCKED
     assert api(app, "GET", "/api/state")[1]["vault"]["status"] == "locked"
     assert api(app, "POST", "/api/vault/master-key", {"confirm": True})[0] == 409
     assert api(app, "POST", "/api/vault/unlock", {"key": "0" * 64})[0] == 400
     assert api(app, "POST", "/api/vault/unlock", {"key": shown["key"]})[0] == 200
-    assert main.haapi.token() == token and restarted == ["ha", "mqtt"]
+    assert haapi.token() == token and restarted == ["ha", "mqtt"]
 
     os.unlink(vault.KEY_FILE)
     vault.reload()
     assert api(app, "POST", "/api/vault/start-over", {"confirm": "NEU"})[0] == 200
-    assert main.haapi.token() != token, "neuer Tresor, neues Token"
+    assert haapi.token() != token, "neuer Tresor, neues Token"
 
 
 def test_start_waits_for_the_master_key(app):

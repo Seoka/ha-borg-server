@@ -11,7 +11,8 @@ import threading
 from http.server import ThreadingHTTPServer
 
 import pytest
-from borgsrv import haagent, haapi, hatar, naming, repo, transfer, util
+from borgsrv import naming, repo, transfer, util
+from borgsrv.sources.homeassistant import haagent, haapi, hatar
 
 MiB = 1024 * 1024
 

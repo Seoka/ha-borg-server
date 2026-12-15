@@ -31,6 +31,8 @@ import zlib
 
 from Cryptodome.Cipher import AES
 
+from ...i18n import tr
+
 PREFIX = "$$$$"
 SECRET_RE = re.compile(r"\$\$\$\$([A-Z1-6]+)")
 PLACEHOLDER = "$$$$#{}#"
@@ -75,15 +77,15 @@ def _decode(token, key):
     extra = raw[len(raw) - len(raw) % 16:]
     raw = raw[:len(raw) - len(raw) % 16]
     if len(raw) < 32:
-        raise ExportError("Verschlüsselter Wert zu kurz.")
+        raise ExportError(tr("Verschlüsselter Wert zu kurz."))
     iv, ciphertext = raw[:16], raw[16:]
     plain = AES.new(key, AES.MODE_CBC, iv).decrypt(ciphertext)
     check, rest = plain[:4], plain[4:]
     if hashlib.md5(rest).digest()[:4] != check:
-        raise ExportError("Kennwort der Sicherungsdatei passt nicht.")
+        raise ExportError(tr("Kennwort der Sicherungsdatei passt nicht."))
     length = int.from_bytes(rest[:4], "big")
     if length > len(rest) - 4:
-        raise ExportError("Verschlüsselter Wert hat eine falsche Länge.")
+        raise ExportError(tr("Verschlüsselter Wert hat eine falsche Länge."))
     return iv, rest[4:4 + length], (rest[4 + length:], extra)
 
 
@@ -104,7 +106,7 @@ def _split(text):
     lines = text.split("\n")
     first = lines[0].rstrip("\r")
     if not first.startswith("**** ") or not first.endswith(HEADER_SUFFIX):
-        raise ExportError("Keine Sicherungsdatei einer FRITZ!Box.")
+        raise ExportError(tr("Keine Sicherungsdatei einer FRITZ!Box."))
     return lines
 
 
@@ -123,7 +125,7 @@ def checksum(text):
             return crc
         kind, _, name = line[5:].partition(":")
         if kind not in ("CFGFILE", "B64FILE"):
-            raise ExportError(f"Unbekannter Abschnitt: {line[:40]}")
+            raise ExportError(tr("Unbekannter Abschnitt: {line}", line=line[:40]))
         body = []
         i += 1
         while i < len(lines) and lines[i].rstrip("\r") != "**** END OF FILE ****":
@@ -136,7 +138,7 @@ def checksum(text):
         else:
             crc = zlib.crc32(base64.b64decode("".join(body)), crc)
         i += 1
-    raise ExportError("Ende der Sicherungsdatei fehlt.")
+    raise ExportError(tr("Ende der Sicherungsdatei fehlt."))
 
 
 def _with_checksum(text):
@@ -150,7 +152,7 @@ def _password_line(lines):
             break
         if line.startswith(PASSWORD_LINE):
             return i
-    raise ExportError("Die Sicherungsdatei hat kein Kennwort (Kopfzeile Password= fehlt).")
+    raise ExportError(tr("Die Sicherungsdatei hat kein Kennwort (Kopfzeile Password= fehlt)."))
 
 
 def decrypt(data, password):
@@ -161,11 +163,11 @@ def decrypt(data, password):
     text = data.decode("latin-1")
     lines = _split(text)
     if f"**** END OF EXPORT {checksum(text):08X} ****" not in text:
-        raise ExportError("Prüfsumme der Sicherungsdatei stimmt nicht.")
+        raise ExportError(tr("Prüfsumme der Sicherungsdatei stimmt nicht."))
     p = _password_line(lines)
     header_token = SECRET_RE.fullmatch(lines[p][len(PASSWORD_LINE):].rstrip("\r"))
     if not header_token:
-        raise ExportError("Kopfzeile Password= hat ein unbekanntes Format.")
+        raise ExportError(tr("Kopfzeile Password= hat ein unbekanntes Format."))
     header_iv, key_material, header_filler = _decode(header_token.group(1), _bootstrap_key(password))
     key = key_material[:16] + bytes(16)
     values, ivs, fillers = [], [], []
@@ -175,7 +177,7 @@ def decrypt(data, password):
     def take(match):
         iv, plain, filler = _decode(match.group(1), key)
         if not plain.endswith(b"\0"):
-            raise ExportError("Verschlüsselter Wert ohne Abschluss.")
+            raise ExportError(tr("Verschlüsselter Wert ohne Abschluss."))
         values.append(plain[:-1].decode("latin-1"))
         ivs.append(iv)
         fillers.append(filler)
@@ -184,7 +186,7 @@ def decrypt(data, password):
     template = head + SECRET_RE.sub(take, body)
     again = _fill(template, values, key, password, key_material, ivs, fillers, header_iv, header_filler)
     if again.encode("latin-1") != data:
-        raise ExportError("Wiederverschlüsseln ergibt nicht dieselbe Datei; sie bleibt verschlüsselt.")
+        raise ExportError(tr("Wiederverschlüsseln ergibt nicht dieselbe Datei; sie bleibt verschlüsselt."))
     readable = _with_checksum(PLACEHOLDER_RE.sub(lambda m: values[int(m.group(1))].replace("\\", "\\\\"), template))
     return readable, template, values
 

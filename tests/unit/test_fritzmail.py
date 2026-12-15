@@ -13,15 +13,17 @@ from email.message import EmailMessage
 import pytest
 from borgsrv import (
     archivestatus,
+    core,
     downloads,
-    fritzexport,
-    fritzmail,
     naming,
     repo,
+    sources,
     store,
     util,
     vault,
 )
+from borgsrv.sources import ssh
+from borgsrv.sources.fritzbox import fritzexport, fritzmail, passwords
 from conftest import as_borg
 from test_fritzexport import PASSWORD, VALUES, make_export
 
@@ -38,8 +40,8 @@ def mailbox(borg_repo):
         with repo.write_lock:
             yield
 
-    box = fritzmail.Mailbox(st, lambda: naming.DEFAULT_TEMPLATE, st.client_names, lambda: changes.append(1),
-                            repo_turn, threading.Lock())
+    box = fritzmail.Mailbox(core.Core(st, lambda: naming.DEFAULT_TEMPLATE, st.client_names,
+                                      lambda: changes.append(1), repo_turn, threading.Lock()))
     box.changes = changes
     server = box.serve(port=0)
     box.port = server.server_address[1]
@@ -49,8 +51,8 @@ def mailbox(borg_repo):
 
 
 def _add(box, name="7520", **extra):
-    client = box.store.upsert({"name": name, "kind": "fritzbox", **extra})
-    return client["name"], box.store.new_mail_password(client["name"])
+    client = box.core.store.upsert({"name": name, "kind": "fritzbox", **extra})
+    return client["name"], _source(box.core.store, "fritzbox").new_mail_password(client["name"])
 
 
 def _mail(subject="FRITZ!Box: Sicherung der Einstellungen", attachments=(("FRITZ.Box 7520.export", EXPORT),),
@@ -98,10 +100,10 @@ def _extract(archive, path, encoding="utf-8"):
 def test_store_validates_fritzbox_clients(mounted):
     st = store.Store()
     c = st.upsert({"name": "7520", "kind": "fritzbox", "title": "Fritzbox Flur", "public_key": "egal"})
-    assert c["name"] == "fritzbox-7520" and store.is_fritzbox(c) and not store.is_ssh(c) and "public_key" not in c
+    assert c["name"] == "fritzbox-7520" and c["kind"] == "fritzbox" and not ssh.is_ssh(c) and "public_key" not in c
     assert store.public_view(c)["has_password"] is False
-    password = st.new_mail_password("fritzbox-7520")
-    assert len(password) == store.FRITZBOX_PASSWORD_LENGTH and not set("0O1lI") & set(password)
+    password = _source(st, "fritzbox").new_mail_password("fritzbox-7520")
+    assert len(password) == passwords.MAIL_PASSWORD_LENGTH and not set("0O1lI") & set(password)
     saved = st.get("fritzbox-7520")
     assert saved["mail_password_hash"] == store.hash_token(password)
     view = store.public_view(saved)
@@ -109,9 +111,9 @@ def test_store_validates_fritzbox_clients(mounted):
     again = st.upsert({"title": "Neu", "mail_password_hash": "untergeschoben"}, original_name="fritzbox-7520")
     assert again["mail_password_hash"] == saved["mail_password_hash"], "Hash bleibt, nicht über die Oberfläche setzbar"
     with pytest.raises(store.ValidationError):
-        st.new_mail_password("homeassistant")
+        _source(st, "fritzbox").new_mail_password("homeassistant")
     with pytest.raises(store.ValidationError, match="SSH"):
-        st.replace_key("fritzbox-7520", "ssh-ed25519 AAAA")
+        ssh.replace_key(st, "fritzbox-7520", "ssh-ed25519 AAAA")
     with pytest.raises(store.ValidationError):
         st.upsert({"name": "x", "kind": "fritzbox", "allowed_mode": "detected"})
 
@@ -188,7 +190,7 @@ def test_only_allowed_addresses(mailbox):
     name, password = _add(mailbox, allowed_mode="static", allowed_from="192.168.178.1")
     with pytest.raises(smtplib.SMTPAuthenticationError):
         _send(mailbox, name, password, _mail())
-    client = mailbox.store.get(name)
+    client = mailbox.core.store.get(name)
     assert fritzmail.address_allowed(client, "192.168.178.1")
     assert not fritzmail.address_allowed(client, "192.168.178.2")
     assert not fritzmail.address_allowed({**client, "allowed_mode": "any"}, "8.8.8.8"), "nie aus dem Internet"
@@ -248,7 +250,7 @@ def test_delivery_needs_the_disk(mailbox, monkeypatch):
 
 def test_unreadable_and_unsaved_mails(mailbox, monkeypatch):
     name, password = _add(mailbox)
-    client = mailbox.store.get(name)
+    client = mailbox.core.store.get(name)
     monkeypatch.setattr(fritzmail, "parse_message", lambda raw: 1 / 0)
     with pytest.raises(fritzmail.Rejected) as e:
         mailbox.deliver(client, b"x")
@@ -287,7 +289,7 @@ def test_failed_archive_is_retried_later(mailbox, monkeypatch):
     mailbox.tick()
     assert mailbox.errors() == {name: "borg create: Repo gesperrt"}
     assert len(fritzmail.pending_deliveries(name)) == 1
-    statuses = archivestatus.ArchiveStatus(mailbox.store, device_errors=mailbox.errors)
+    statuses = archivestatus.ArchiveStatus(mailbox.core.store, device_errors=mailbox.errors)
     statuses.refresh()
     assert statuses.status()[name]["state"] == "fehler"
     monkeypatch.setattr(fritzmail, "create_archive", original)
@@ -307,7 +309,7 @@ def test_borg_error_is_reported(mailbox, monkeypatch):
     delivery = fritzmail.pending_deliveries(name)[0]
     monkeypatch.setattr(repo, "REPO", repo.REPO + "-fehlt")
     with pytest.raises(RuntimeError, match="borg create"):
-        fritzmail.create_archive(name, delivery, naming.DEFAULT_TEMPLATE, mailbox.client_names(), util.now())
+        fritzmail.create_archive(mailbox.core, name, delivery, util.now())
 
 
 def test_removal_and_loop(mailbox, monkeypatch):
@@ -334,20 +336,20 @@ def test_export_password_lives_in_the_vault(mounted):
     st.upsert({"name": "7520", "kind": "fritzbox", "export_password": "geheim", "store_decrypted": True})
     c = st.get("fritzbox-7520")
     assert c["store_decrypted"] is True and "export_password" not in c
-    assert store.export_password("fritzbox-7520") == "geheim" and store.public_view(c)["export_password_set"] is True
+    assert passwords.export_password("fritzbox-7520") == "geheim" and store.public_view(c)["export_password_set"] is True
     assert "geheim" not in open(store.CLIENTS_FILE).read()
-    assert vault.read_json(store.EXPORT_PASSWORDS_SECRET, {}) == {"fritzbox-7520": "geheim"}
+    assert vault.read_json(passwords.EXPORT_PASSWORDS_SECRET, {}) == {"fritzbox-7520": "geheim"}
     st.upsert({"title": "Flur", "export_password": ""}, original_name="fritzbox-7520")
-    assert store.export_password("fritzbox-7520") == "geheim", "leer behält das Kennwort"
+    assert passwords.export_password("fritzbox-7520") == "geheim", "leer behält das Kennwort"
     for bad in ("x" * 129, "mit\nzeile"):
         with pytest.raises(store.ValidationError, match="Kennwort der Sicherungsdatei"):
             st.upsert({"export_password": bad}, original_name="fritzbox-7520")
     st.upsert({"export_password": "-"}, original_name="fritzbox-7520")
-    assert store.export_password("fritzbox-7520") == ""
+    assert passwords.export_password("fritzbox-7520") == ""
     st.upsert({"export_password": "-"}, original_name="fritzbox-7520")
     st.upsert({"export_password": "wieder"}, original_name="fritzbox-7520")
     st.delete("fritzbox-7520")
-    assert vault.read_json(store.EXPORT_PASSWORDS_SECRET, {}) == {}
+    assert vault.read_json(passwords.EXPORT_PASSWORDS_SECRET, {}) == {}
 
 
 def _download_fritzbox(archive, client):
@@ -399,3 +401,7 @@ def test_decrypting_needs_switch_and_password(mounted, tmp_path):
     (tmp_path / "a.export").write_bytes(make_export())
     assert fritzmail.decrypt_exports({"name": "fritzbox-x"}, str(tmp_path)) is None
     assert "kein Kennwort" in fritzmail.decrypt_exports({"name": "fritzbox-x", "store_decrypted": True}, str(tmp_path))
+
+
+def _source(st, kind):
+    return sources.Sources(core.Core(st)).get(kind)

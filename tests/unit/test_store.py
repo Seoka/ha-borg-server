@@ -2,7 +2,8 @@
 import os
 
 import pytest
-from borgsrv import mqttbrokers, naming, store, util
+from borgsrv import core, mqttbrokers, naming, sources, store, util
+from borgsrv.sources import ssh
 
 
 @pytest.fixture
@@ -45,8 +46,8 @@ def test_validate_rejects(ssh_key, data, msg):
 
 
 def test_key_regex_alone_is_not_enough():
-    assert not store._is_valid_public_key("ssh-ed25519 AAAAnichtbase64fürssh")
-    assert store.fingerprint("kein key") == ""
+    assert not ssh.is_valid_public_key("ssh-ed25519 AAAAnichtbase64fürssh")
+    assert ssh.fingerprint("kein key") == ""
 
 
 def test_keep_rules():
@@ -81,21 +82,21 @@ def test_crud(st, ssh_key):
 
 def test_replace_key(st, ssh_key, other_ssh_key):
     st.upsert({"name": "handy", "public_key": ssh_key, "overdue_hours": 48, "retention": "lang"})
-    client, old_fingerprint = st.replace_key("handy", "  " + other_ssh_key + "\n")
-    assert old_fingerprint == store.fingerprint(ssh_key)
+    client, old_fingerprint = ssh.replace_key(st, "handy", "  " + other_ssh_key + "\n")
+    assert old_fingerprint == ssh.fingerprint(ssh_key)
     assert client["public_key"] == other_ssh_key and st.get("handy")["public_key"] == other_ssh_key
     assert st.get("handy")["overdue_hours"] == 48 and st.get("handy")["retention"] == "lang"
     with pytest.raises(store.ValidationError, match="bisherige"):
-        st.replace_key("handy", other_ssh_key.replace(" test", " neuer-kommentar"))
+        ssh.replace_key(st, "handy", other_ssh_key.replace(" test", " neuer-kommentar"))
     with pytest.raises(store.ValidationError, match="kein gültiger"):
-        st.replace_key("handy", "ssh-ed25519 kaputt")
+        ssh.replace_key(st, "handy", "ssh-ed25519 kaputt")
     st.upsert({"name": "laptop", "public_key": ssh_key})
     with pytest.raises(store.ValidationError, match="gehört schon zu „laptop“"):
-        st.replace_key("handy", ssh_key)
+        ssh.replace_key(st, "handy", ssh_key)
     with pytest.raises(store.ValidationError, match="Token"):
-        st.replace_key("homeassistant", other_ssh_key)
+        ssh.replace_key(st, "homeassistant", other_ssh_key)
     with pytest.raises(store.ValidationError, match="gibt es nicht"):
-        st.replace_key("fehlt", other_ssh_key)
+        ssh.replace_key(st, "fehlt", other_ssh_key)
 
 
 def test_old_records_are_cleaned_on_read(st, ssh_key):
@@ -126,17 +127,17 @@ def test_lan_settings_from_0_5_9_move_to_ha_clients(st):
     st.upsert({"name": "pi", "kind": "ha"})
     st.upsert({"name": "garten", "kind": "ha", "allowed_mode": "static", "allowed_from": "10.0.0.9"})
     util.write_json(store.SETTINGS_FILE, {"ha_lan": True, "ha_lan_from": "192.168.178.97, 10.0.0.0/8", "check": "mon"})
-    assert st.migrate_lan_settings() == ["pi"]
+    assert _source(st, "ha").migrate_lan_settings() == ["pi"]
     assert st.get("pi")["allowed_from"] == "192.168.178.97,10.0.0.0/8" and st.get("pi")["allowed_mode"] == "range"
     assert st.get("garten")["allowed_from"] == "10.0.0.9", "eigener Filter bleibt"
     assert util.read_json(store.SETTINGS_FILE, {}) == {"check": "mon"}
-    assert st.migrate_lan_settings() == [], "nur einmal"
+    assert _source(st, "ha").migrate_lan_settings() == [], "nur einmal"
     assert [str(n) for n in store.lan_networks("192.168.178.97,10.0.0.0/8")] == ["192.168.178.97/32", "10.0.0.0/8"]
 
 
 def test_lan_settings_without_filter_are_just_dropped(st):
     util.write_json(store.SETTINGS_FILE, {"ha_lan": False})
-    assert st.migrate_lan_settings() == []
+    assert _source(st, "ha").migrate_lan_settings() == []
     assert "ha_lan" not in util.read_json(store.SETTINGS_FILE, {})
 
 
@@ -148,12 +149,12 @@ def test_allowed_modes(st, ssh_key):
     assert ssh["allowed_from"] == "10.8.0.*", "SSH darf Muster wie in authorized_keys"
     st.upsert({"name": "pi", "kind": "ha", "allowed_mode": "detected", "allowed_from": "1.2.3.4"})
     assert st.get("pi")["allowed_from"] == "", "erkannt wird erst beim ersten Kontakt"
-    assert st.remember_address("pi", "192.168.1.20") is True
-    assert st.remember_address("pi", "192.168.1.99") is False, "danach fest"
+    assert _source(st, "ha").remember_address("pi", "192.168.1.20") is True
+    assert _source(st, "ha").remember_address("pi", "192.168.1.99") is False, "danach fest"
     assert st.upsert({"overdue_hours": 5}, original_name="pi")["allowed_from"] == "192.168.1.20"
     assert st.upsert({"redetect": True}, original_name="pi")["allowed_from"] == ""
     assert "redetect" not in st.get("pi")
-    assert st.remember_address("laptop", "1.1.1.1") is False
+    assert _source(st, "ha").remember_address("laptop", "1.1.1.1") is False
     assert st.upsert({"allowed_mode": "any", "allowed_from": "9.9.9.9"}, original_name="pi")["allowed_from"] == ""
     assert st.upsert({"allowed_mode": "static", "allowed_from": " 10.0.0.5 "}, original_name="pi")["allowed_from"] == "10.0.0.5"
 
@@ -163,7 +164,7 @@ def test_display_name(st, ssh_key):
     c = st.upsert({"name": "laptop", "public_key": ssh_key, "title": "  Martins   Laptop "})
     assert c["title"] == "Martins Laptop" and store.public_view(c)["display_name"] == "Martins Laptop"
     assert store.display_name(st.upsert({"title": ""}, original_name="laptop")) == "laptop"
-    assert [c["name"] for c in st.remote_ha_clients()] == []
+    assert [c["name"] for c in _source(st, "ha").remote_clients()] == []
 
 
 def test_mqtt_brokers_default_is_supervisor_with_everything(st):
@@ -245,18 +246,18 @@ def test_mqtt_broker_validation(st, brokers, msg):
 
 def test_authorized_keys(st, ssh_key):
     c = st.upsert({"name": "seoka", "public_key": ssh_key, "allowed_from": "10.0.0.1"})
-    store.write_authorized_keys([c], mounted=True)
-    line = open(store.AUTH_FILE).read()
+    ssh.write_authorized_keys([c], mounted=True)
+    line = open(ssh.AUTH_FILE).read()
     assert line.startswith('restrict,command="/usr/local/bin/borgsrv-serve --client seoka",from="10.0.0.1" ')
-    assert oct(os.stat(store.AUTH_FILE).st_mode & 0o777) == "0o644"
-    store.write_authorized_keys([c], mounted=False)
-    assert open(store.AUTH_FILE).read() == ""
+    assert oct(os.stat(ssh.AUTH_FILE).st_mode & 0o777) == "0o644"
+    ssh.write_authorized_keys([c], mounted=False)
+    assert open(ssh.AUTH_FILE).read() == ""
 
 
 def test_ha_clients(st, ssh_key):
     local = st.clients()[0]
-    assert local["name"] == "homeassistant" and store.is_ha(local) and local["overdue_hours"] == 0
-    assert st.ha_client_names() == ["homeassistant"] and st.ssh_clients() == []
+    assert local["name"] == "homeassistant" and local["kind"] == "ha" and local["overdue_hours"] == 0
+    assert _source(st, "ha").client_names() == ["homeassistant"] and not [c for c in st.clients() if ssh.is_ssh(c)]
     with pytest.raises(store.ValidationError, match="schon"):
         st.upsert({"name": "homeassistant", "kind": "ha"})
     with pytest.raises(store.ValidationError, match="Art"):
@@ -269,20 +270,20 @@ def test_ha_clients(st, ssh_key):
     assert pi["kind"] == "ha" and "public_key" not in pi and "token_hash" not in pi
     assert store.keep_rules(pi) == {"daily": 7, "weekly": 4, "monthly": 12}, "die App regelt die Aufbewahrung"
     assert store.keep_rules(st.get("homeassistant")) == {}, "eigenes HA behält anfangs alles"
-    assert [c["name"] for c in st.remote_ha_clients()] == ["pi"]
-    token = st.new_ha_token("pi")
-    assert st.ha_client_for_token(token)["name"] == "pi"
-    assert st.ha_client_for_token("falsch") is None and st.ha_client_for_token("") is None
+    assert [c["name"] for c in _source(st, "ha").remote_clients()] == ["pi"]
+    token = _source(st, "ha").new_token("pi")
+    assert _source(st, "ha").client_for_token(token)["name"] == "pi"
+    assert _source(st, "ha").client_for_token("falsch") is None and _source(st, "ha").client_for_token("") is None
     assert token not in open(store.CLIENTS_FILE).read(), "nur der Hash wird gespeichert"
-    renewed = st.new_ha_token("pi")
-    assert st.ha_client_for_token(token) is None and st.ha_client_for_token(renewed)["name"] == "pi"
+    renewed = _source(st, "ha").new_token("pi")
+    assert _source(st, "ha").client_for_token(token) is None and _source(st, "ha").client_for_token(renewed)["name"] == "pi"
     assert st.upsert({"overdue_hours": 30}, original_name="pi")["token_hash"] == store.hash_token(renewed)
 
     with pytest.raises(store.ValidationError, match="Erkennung"):
-        st.new_ha_token("homeassistant")
+        _source(st, "ha").new_token("homeassistant")
     st.upsert({"name": "seoka", "public_key": ssh_key})
     with pytest.raises(store.ValidationError, match="kein Home-Assistant"):
-        st.new_ha_token("seoka")
+        _source(st, "ha").new_token("seoka")
     assert st.upsert({"overdue_hours": 48}, original_name="homeassistant")["overdue_hours"] == 48
     assert [c["name"] for c in util.read_json(store.CLIENTS_FILE, [])] == ["homeassistant", "pi", "seoka"]
     with pytest.raises(store.ValidationError, match="immer"):
@@ -292,8 +293,8 @@ def test_ha_clients(st, ssh_key):
     assert view["kind"] == "ha" and view["has_token"] and not view["local"] and "token_hash" not in view
     assert store.public_view(st.get("homeassistant"))["local"] is True
     assert store.public_view(st.get("seoka"))["kind"] == "ssh"
-    store.write_authorized_keys(st.clients(), True)
-    keys = open(store.AUTH_FILE).read()
+    ssh.write_authorized_keys(st.clients(), True)
+    keys = open(ssh.AUTH_FILE).read()
     assert "--client seoka" in keys and "--client pi" not in keys and "--client homeassistant" not in keys
 
 
@@ -319,7 +320,7 @@ def test_key_since_follows_key_changes(st, ssh_key, other_ssh_key, monkeypatch):
     first = st.get("handy")["key_since"]
     st.upsert({"name": "handy", "public_key": ssh_key + " anderer-kommentar", "overdue_hours": 12}, original_name="handy")
     assert st.get("handy")["key_since"] == first
-    st.replace_key("handy", other_ssh_key)
+    ssh.replace_key(st, "handy", other_ssh_key)
     replaced = st.get("handy")["key_since"]
     assert replaced != first
     assert store.public_view(st.get("handy"))["key_since"] == replaced
@@ -328,3 +329,7 @@ def test_key_since_follows_key_changes(st, ssh_key, other_ssh_key, monkeypatch):
 def test_key_since_falls_back_to_created_at(ssh_key):
     old = {"name": "alt", "public_key": ssh_key, "created_at": "2025-05-05T05:05:05+02:00"}
     assert store.public_view(old)["key_since"] == old["created_at"]
+
+
+def _source(st, kind):
+    return sources.Sources(core.Core(st)).get(kind)

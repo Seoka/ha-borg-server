@@ -1,12 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Archive aus der Oberfläche herunterladen: tar.gz (direkt), zip und 7z (optional mit Passwort),
-für HA-Archive auch als HA-Backup (.tar), auf Wunsch mit neuem Schlüssel, für Shelly-Archive das volle
-Backup als ZIP für den Shelly, für entschlüsselt abgelegte Fritzbox-Sicherungen die Sicherungsdatei mit
-neuem Kennwort. Neuer Schlüssel und neues Kennwort stehen nur im Eintrag des Downloads (``secret``).
+"""Archive aus der Oberfläche herunterladen: tar.gz (direkt), zip und 7z (optional mit Passwort) und die
+eigenen Formate der Herkunftsarten (``Source.downloads``, z. B. HA-Backup, Shelly-ZIP, Fritzbox-Sicherung mit
+neuem Kennwort). Ein neuer Schlüssel oder ein neues Kennwort steht nur im Eintrag des Downloads (``secret``).
 
-tar.gz wird beim Herunterladen erzeugt. zip, 7z und HA-Backup werden vorher auf
-der Platte gebaut (7z/zip brauchen die Dateien entpackt) und 24 Stunden bzw.
-bis zum Neustart zum Herunterladen bereitgehalten.
+tar.gz wird beim Herunterladen erzeugt. Alle anderen Formate werden vorher auf
+der Platte gebaut und 24 Stunden bzw. bis zum Neustart zum Herunterladen bereitgehalten.
 """
 
 import os
@@ -16,17 +14,24 @@ import subprocess
 import threading
 import time
 
-from . import fritzexport, haagent, hacrypt, hatar, repo, shellybackup, store, util
+from . import repo, sources, store, util
+from .i18n import tr
 
-FORMATS = ("tar.gz", "zip", "7z", "ha", "ha-newkey", "shelly", "fritzbox")
+BASIC_FORMATS = ("tar.gz", "zip", "7z")
 KEEP_SECONDS = 24 * 3600
 
 _lock = threading.Lock()
 _items = {}
+_special = {fmt: d for cls in sources.CLASSES for fmt, d in cls.downloads.items()}
 
 
 class DownloadError(Exception):
     pass
+
+
+def formats():
+    """Alle Formate, die sich anfordern lassen."""
+    return BASIC_FORMATS + tuple(_special)
 
 
 def _dir():
@@ -63,34 +68,26 @@ def view(tok):
 
 
 def _filename(archive, fmt):
-    extension = {"ha": "tar", "ha-newkey": "tar", "shelly": "zip", "fritzbox": "export"}.get(fmt, fmt)
-    suffix = {"shelly": "-shelly-backup", "ha-newkey": "-neuer-schluessel", "fritzbox": "-neues-kennwort"}
-    return f"{archive}{suffix.get(fmt, '')}.{extension}"
+    special = _special.get(fmt)
+    if special:
+        return f"{archive}{special.suffix}.{special.extension}"
+    return f"{archive}.{fmt}"
 
 
 def start(archive, fmt, password, archives):
     """Download anfordern. Liefert den Eintrag (state 'bereit' sofort bei tar.gz)."""
-    if fmt not in FORMATS:
-        raise DownloadError("Format: tar.gz, zip, 7z, ha, ha-newkey, shelly oder fritzbox.")
+    if fmt not in formats():
+        raise DownloadError(tr("Format: {formats} oder {last}.", formats=", ".join(formats()[:-1]), last=formats()[-1]))
     a = next((x for x in archives if x["name"] == archive), None)
     if not a or a["checkpoint"]:
-        raise DownloadError("Archiv nicht gefunden.")
+        raise DownloadError(tr("Archiv nicht gefunden."))
     if password and fmt not in ("zip", "7z"):
-        raise DownloadError("Ein Passwort geht nur bei zip und 7z.")
-    if fmt in ("ha", "ha-newkey"):
-        info = hatar.decode_comment(a.get("comment"))
-        if not haagent.is_ha_client(a.get("client")) or not info:
-            raise DownloadError("Als HA-Backup lassen sich nur Archive von Home Assistant herunterladen.")
-        if fmt == "ha-newkey" and hatar.stored_encrypted(info["layout"]):
-            raise DownloadError("Teile dieses Backups liegen noch verschlüsselt im Archiv (beim Ankommen fehlte "
-                                "der Schlüssel); mit neuem Schlüssel geht es deshalb nicht.")
-        if fmt == "ha-newkey" and not hatar.key_fingerprints(info["layout"]):
-            raise DownloadError("Dieses Backup kam unverschlüsselt an; einen neuen Schlüssel gibt es nur für "
-                                "verschlüsselt angekommene und entschlüsselt abgelegte Backups.")
-    if fmt == "fritzbox" and not str(a.get("client") or "").startswith(store.FRITZBOX_PREFIX):
-        raise DownloadError("Mit neuem Kennwort lassen sich nur Sicherungen von Fritzboxen herunterladen.")
-    if fmt == "shelly" and not str(a.get("client") or "").startswith(store.SHELLY_PREFIX):
-        raise DownloadError("Als Shelly-Backup lassen sich nur Archive von Shellys herunterladen.")
+        raise DownloadError(tr("Ein Passwort geht nur bei zip und 7z."))
+    if fmt in _special:
+        try:
+            _special[fmt].check(a)
+        except store.ValidationError as e:
+            raise DownloadError(str(e)) from e
     tok = secrets.token_urlsafe(18)
     it = {"token": tok, "archive": archive, "fmt": fmt, "filename": _filename(archive, fmt),
           "state": "bereit" if fmt == "tar.gz" else "läuft", "message": "", "expires": time.time() + KEEP_SECONDS,
@@ -105,21 +102,13 @@ def start(archive, fmt, password, archives):
 def _build(it, a, password):
     tmp = os.path.join(repo.workdir("tmp"), f"dl-{it['token'][:10]}")
     out = os.path.join(_dir(), f"{it['token'][:10]}-{it['filename']}")
+    special = _special.get(it["fmt"])
     try:
-        need = (a.get("size") or 0) * (1 if it["fmt"] in ("ha", "ha-newkey") else 2)
+        need = (a.get("size") or 0) * (special.needs_space if special else 2)
         if need and need > util.free_bytes():
-            raise DownloadError(f"Zu wenig Platz auf der Platte (brauche etwa {need / 2**30:.1f} GiB).")
-        if it["fmt"] in ("ha", "ha-newkey"):
-            new_key = hacrypt.new_key() if it["fmt"] == "ha-newkey" else None
-            haagent.rebuild_archive(a["name"], hatar.decode_comment(a.get("comment")), out, a.get("client"),
-                                    new_key)
-            it["secret"] = new_key
-        elif it["fmt"] == "shelly":
-            _extract(a["name"], tmp)
-            _pack_shelly_backup(tmp, out)
-        elif it["fmt"] == "fritzbox":
-            _extract(a["name"], tmp)
-            it["secret"] = _pack_fritzbox_export(tmp, out)
+            raise DownloadError(tr("Zu wenig Platz auf der Platte (brauche etwa {gib} GiB).", gib=f"{need / 2**30:.1f}"))
+        if special:
+            it["secret"] = special.build(a, tmp, out, lambda: _extract(a["name"], tmp))
         else:
             _extract(a["name"], tmp)
             cmd = [util.SEVENZIP, "a", "-bd", "-y", "-snl", f"-t{it['fmt']}", out, "."]
@@ -148,30 +137,6 @@ def _extract(archive, tmp):
                            capture_output=True, text=True, env=util.borg_ro_env(), timeout=48 * 3600)
     if r.returncode not in (0, 1):
         raise DownloadError(f"Entpacken: {(r.stderr or r.stdout).strip()[-300:]}")
-
-
-def _pack_shelly_backup(tmp, out):
-    source = os.path.join(tmp, shellybackup.BACKUP_DIR)
-    if os.path.isdir(source):
-        info = util.read_json(os.path.join(tmp, "backup-info.json"), {})
-        shellybackup.pack_backup(source, info.get("zip_entries") or [], out)
-    elif os.path.isfile(os.path.join(tmp, "backup.zip")):
-        shutil.copyfile(os.path.join(tmp, "backup.zip"), out)
-    else:
-        raise DownloadError("Dieses Archiv enthält kein volles Backup des Shellys (nur Einstellungen).")
-
-
-def _pack_fritzbox_export(tmp, out):
-    names = sorted(f[:-len(fritzexport.TEMPLATE_SUFFIX)] for f in os.listdir(tmp)
-                   if f.endswith(fritzexport.TEMPLATE_SUFFIX))
-    if not names:
-        raise DownloadError("Diese Sicherung liegt verschlüsselt im Archiv (kein Kennwort hinterlegt oder "
-                            "Entschlüsseln aus); sie lässt sich so, wie sie ist, als zip oder tar.gz laden.")
-    template, values = fritzexport.load_decrypted(tmp, names[0])
-    password = fritzexport.new_password()
-    with open(out, "wb") as f:
-        f.write(fritzexport.with_new_password(template, values, password))
-    return password
 
 
 def stream_targz(archive, wfile):

@@ -73,6 +73,24 @@ MQTT und den Betrieb ohne Platte. Der HA-Test sichert ein echtes
 Home Assistant in Borg und stellt es daraus wieder her, einmal
 unverschlüsselt und einmal verschlüsselt übertragen (`ENCRYPTED=1`).
 
+### Übersetzungen
+
+Alle sichtbaren Texte stehen im Code auf Deutsch in `tr("…")` (Python und
+Oberfläche, Platzhalter als `{name}`); der deutsche Text ist zugleich der
+Schlüssel. Eine weitere Sprache ist eine Datei
+`borg_server/app/locales/<sprache>.json`:
+
+```sh
+tools/i18n.py update en     # locales/en.json anlegen oder angleichen (neue Texte leer)
+tools/i18n.py check         # unbekannte Texte und falsche Platzhalter finden
+```
+
+Die Sprache richtet sich nach dem Browser; fehlt eine Übersetzung, bleibt
+der deutsche Text. Datum, Uhrzeit, Zahlen und „vor … Minuten“ formatiert
+der Browser passend zur Sprache. Meldungen, die ohne Anfrage entstehen
+(Protokoll, Plattenfehler, Wartung, Archivkommentare, MQTT-Namen), bleiben
+vorerst deutsch.
+
 In dieses Repo gehören keine Geheimnisse. Public-Keys, Passphrasen und
 Adressen stehen nur in der App-Konfiguration in Home Assistant.
 

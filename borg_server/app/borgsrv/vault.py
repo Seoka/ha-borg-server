@@ -28,6 +28,7 @@ import tempfile
 import threading
 
 from . import util
+from .i18n import tr, tr_later
 
 DB_FILE = os.path.join(util.DATA_DIR, "keys.kdbx")
 KEY_DIR = os.path.join(util.DATA_DIR, "vault")
@@ -40,14 +41,14 @@ KEY_BYTES = 32
 PATH_FIELD = "borg-server-pfad"
 ROOT_GROUP = "Borg Server"
 ENTRIES = {
-    "ssh/ssh_host_ed25519_key": ("SSH", "Host-Key ed25519"),
-    "ssh/ssh_host_rsa_key": ("SSH", "Host-Key RSA"),
-    "ha_agent_token": ("Home Assistant", "Token des Backup-Speicherorts"),
-    "ha_backup_keys.json": ("Home Assistant", "Backup-Schlüssel der HA-Clients"),
-    "mqtt_passwords.json": ("MQTT", "Passwörter der Broker"),
-    "shelly_backup_keys.json": ("Shelly", "Einmalschlüssel laufender Sicherungen"),
-    "syncthing/key.pem": ("Syncthing", "Geräteschlüssel"),
-    "fritzbox_passwords.json": ("Fritzbox", "Kennwörter der Sicherungsdateien"),
+    "ssh/ssh_host_ed25519_key": ("SSH", tr_later("Host-Key ed25519")),
+    "ssh/ssh_host_rsa_key": ("SSH", tr_later("Host-Key RSA")),
+    "ha_agent_token": ("Home Assistant", tr_later("Token des Backup-Speicherorts")),
+    "ha_backup_keys.json": ("Home Assistant", tr_later("Backup-Schlüssel der HA-Clients")),
+    "mqtt_passwords.json": ("MQTT", tr_later("Passwörter der Broker")),
+    "shelly_backup_keys.json": ("Shelly", tr_later("Einmalschlüssel laufender Sicherungen")),
+    "syncthing/key.pem": ("Syncthing", tr_later("Geräteschlüssel")),
+    "fritzbox_passwords.json": ("Fritzbox", tr_later("Kennwörter der Sicherungsdateien")),
 }
 LEGACY_FILES = ("ssh/ssh_host_ed25519_key", "ssh/ssh_host_rsa_key", "ha_agent_token", "ha_backup_keys.json",
                 "syncthing/key.pem")
@@ -91,17 +92,17 @@ def parse_key(text):
     if "<KeyFile" in text:
         match = re.search(r"<Data(?:\s+Hash=\"([0-9A-Fa-f]{8})\")?\s*>([^<]*)</Data>", text)
         if not match:
-            raise InvalidKey("Die Schlüsseldatei enthält keinen Schlüssel.")
+            raise InvalidKey(tr("Die Schlüsseldatei enthält keinen Schlüssel."))
         hex_key = re.sub(r"\s+", "", match.group(2))
         if not HEX_RE.match(hex_key):
-            raise InvalidKey("Die Schlüsseldatei hat ein unbekanntes Format.")
+            raise InvalidKey(tr("Die Schlüsseldatei hat ein unbekanntes Format."))
         key = bytes.fromhex(hex_key)
         if match.group(1) and hashlib.sha256(key).hexdigest()[:8].upper() != match.group(1).upper():
-            raise InvalidKey("Die Schlüsseldatei ist beschädigt (Prüfsumme passt nicht).")
+            raise InvalidKey(tr("Die Schlüsseldatei ist beschädigt (Prüfsumme passt nicht)."))
         return key
     hex_key = re.sub(r"[\s-]+", "", text)
     if not HEX_RE.match(hex_key):
-        raise InvalidKey("Der Hauptschlüssel besteht aus 64 Zeichen 0–9 und A–F (Leerzeichen sind egal).")
+        raise InvalidKey(tr("Der Hauptschlüssel besteht aus 64 Zeichen 0–9 und A–F (Leerzeichen sind egal)."))
     return bytes.fromhex(hex_key)
 
 
@@ -145,7 +146,7 @@ def _load(key):
     try:
         db = pykeepass.PyKeePass(DB_FILE, keyfile=_key_stream(key))
     except Exception as e:
-        raise InvalidKey("Der Hauptschlüssel passt nicht zu keys.kdbx.") from e
+        raise InvalidKey(tr("Der Hauptschlüssel passt nicht zu keys.kdbx.")) from e
     found = {}
     for entry in db.entries:
         rel = entry.get_custom_property(PATH_FIELD)
@@ -249,13 +250,13 @@ def prepare():
             _notify()
             return OPEN
         if key is None:
-            return _lock_up(LOCKED, "Tresor ist zu: Hauptschlüssel fehlt (neuer Host oder Wiederherstellung "
-                                    "aus einem HA-Backup). Bitte in der Oberfläche eingeben.")
+            return _lock_up(LOCKED, tr("Tresor ist zu: Hauptschlüssel fehlt (neuer Host oder Wiederherstellung "
+                                    "aus einem HA-Backup). Bitte in der Oberfläche eingeben."))
         try:
             db, found = _load(key)
         except InvalidKey:
-            return _lock_up(WRONG_KEY, "Tresor ist zu: Der Hauptschlüssel passt nicht zu keys.kdbx. "
-                                       "Bitte in der Oberfläche den richtigen eingeben.")
+            return _lock_up(WRONG_KEY, tr("Tresor ist zu: Der Hauptschlüssel passt nicht zu keys.kdbx. "
+                                       "Bitte in der Oberfläche den richtigen eingeben."))
         _become_open(db, found)
         return OPEN
 
@@ -280,9 +281,9 @@ def unlock(text):
     key = parse_key(text)
     with _lock:
         if is_open():
-            raise InvalidKey("Der Tresor ist schon offen.")
+            raise InvalidKey(tr("Der Tresor ist schon offen."))
         if not os.path.exists(DB_FILE):
-            raise InvalidKey("Es gibt keine keys.kdbx.")
+            raise InvalidKey(tr("Es gibt keine keys.kdbx."))
         db, found = _load(key)
         _write_key(key)
         util.log.info("Tresor mit dem eingegebenen Hauptschlüssel geöffnet.")
@@ -294,7 +295,7 @@ def start_over():
     """Neuen, leeren Tresor mit neuem Hauptschlüssel anlegen; alle bisherigen Geheimnisse sind verloren."""
     with _lock:
         if is_open():
-            raise InvalidKey("Der Tresor ist offen; neu anfangen geht nur, solange der Hauptschlüssel fehlt.")
+            raise InvalidKey(tr("Der Tresor ist offen; neu anfangen geht nur, solange der Hauptschlüssel fehlt."))
         old = DB_FILE + ".alt"
         if os.path.exists(DB_FILE):
             os.replace(DB_FILE, old)
@@ -339,14 +340,14 @@ def status():
     with _lock:
         found = _state["secrets"] or {}
         return {"status": _state["status"], "file": os.path.basename(DB_FILE),
-                "entries": [ENTRIES[rel][1] for rel in sorted(found)], "runtime_dir": SECRETS_DIR}
+                "entries": [tr(ENTRIES[rel][1]) for rel in sorted(found)], "runtime_dir": SECRETS_DIR}
 
 
 def master_key():
     """Hauptschlüssel zum Aufschreiben: 64 Hex-Zeichen in Achtergruppen, dazu die Schlüsseldatei."""
     with _lock:
         if not is_open():
-            raise Locked("Der Tresor ist zu.")
+            raise Locked(tr("Der Tresor ist zu."))
         key = _read_key()
     hex_key = key.hex().upper()
     return {"key": " ".join(hex_key[i:i + 8] for i in range(0, len(hex_key), 8)), "file": key_file_text(key),
@@ -373,10 +374,10 @@ def read_json(rel, default):
 def write(rel, data):
     """Geheimnis setzen (``None`` löscht es) und keys.kdbx sofort neu schreiben."""
     if rel not in ENTRIES:
-        raise ValueError(f"Unbekanntes Geheimnis: {rel}")
+        raise ValueError(tr("Unbekanntes Geheimnis: {name}", name=rel))
     with _lock:
         if not is_open():
-            raise Locked("Der Tresor ist zu; Geheimnisse lassen sich erst nach Eingabe des Hauptschlüssels ändern.")
+            raise Locked(tr("Der Tresor ist zu; Geheimnisse lassen sich erst nach Eingabe des Hauptschlüssels ändern."))
         found = dict(_state["secrets"])
         if data is None:
             if found.pop(rel, None) is None:

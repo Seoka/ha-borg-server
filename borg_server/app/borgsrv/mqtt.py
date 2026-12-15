@@ -13,6 +13,7 @@ import threading
 import paho.mqtt.client as paho
 
 from . import util
+from .i18n import tr, tr_later
 
 PREFIX = "homeassistant"
 BASE = "borg_server"
@@ -28,7 +29,7 @@ GROUP_FIELDS = {
 REPO_ENTITIES = (("sensor", "last_backup"), ("sensor", "archives"), ("sensor", "size"), ("sensor", "exclusive"),
                  ("sensor", "shared"), ("sensor", "maintenance"), ("binary_sensor", "overdue"),
                  ("binary_sensor", "error"), ("binary_sensor", "running"))
-COMMANDS = (("maintenance", "Wartung starten", "mdi:broom"), ("check", "Prüfung starten", "mdi:shield-check"))
+COMMANDS = (("maintenance", tr_later("Wartung starten"), "mdi:broom"), ("check", tr_later("Prüfung starten"), "mdi:shield-check"))
 
 
 def _client(client_id="borg_server"):
@@ -203,41 +204,41 @@ class Mqtt:
 
     def _publish_disk(self, dev):
         self._cfg("sensor", "borg_server_free_space", {
-            "name": "Freier Platz", "state_topic": STATE, "value_template": "{{ value_json.free_gib }}",
+            "name": tr("Freier Platz"), "state_topic": STATE, "value_template": "{{ value_json.free_gib }}",
             "unit_of_measurement": "GiB", "device_class": "data_size", "state_class": "measurement",
             "icon": "mdi:harddisk", "device": dev})
         self._cfg("sensor", "borg_server_used_percent", {
-            "name": "Belegt", "state_topic": STATE, "value_template": "{{ value_json.used_percent }}",
+            "name": tr("Belegt"), "state_topic": STATE, "value_template": "{{ value_json.used_percent }}",
             "unit_of_measurement": "%", "state_class": "measurement", "icon": "mdi:chart-donut", "device": dev})
         self._cfg("sensor", "borg_server_buffer_used", {
-            "name": "Puffer belegt", "state_topic": STATE, "value_template": "{{ value_json.buffer_used_gib }}",
+            "name": tr("Puffer belegt"), "state_topic": STATE, "value_template": "{{ value_json.buffer_used_gib }}",
             "unit_of_measurement": "GiB", "device_class": "data_size", "state_class": "measurement",
             "icon": "mdi:tray-full", "device": dev})
         self._cfg("binary_sensor", "borg_server_disk_mounted", {
-            "name": "Platte eingehängt", "state_topic": STATE,
+            "name": tr("Platte eingehängt"), "state_topic": STATE,
             "value_template": "{{ 'ON' if value_json.mounted else 'OFF' }}", "device_class": "connectivity",
             "entity_category": "diagnostic", "device": dev})
         self._cfg("binary_sensor", "borg_server_disk_problem", {
-            "name": "Plattenproblem", "state_topic": STATE,
+            "name": tr("Plattenproblem"), "state_topic": STATE,
             "value_template": "{{ 'ON' if value_json.disk_problem else 'OFF' }}", "device_class": "problem",
             "device": dev})
 
     def _publish_smart(self, dev):
         self._cfg("sensor", "borg_server_smart", {
-            "name": "SMART", "state_topic": STATE, "value_template": "{{ value_json.smart }}",
+            "name": tr("SMART"), "state_topic": STATE, "value_template": "{{ value_json.smart }}",
             "icon": "mdi:harddisk-plus", "entity_category": "diagnostic", "device": dev})
         self._cfg("sensor", "borg_server_disk_temperature", {
-            "name": "Plattentemperatur", "state_topic": STATE, "value_template": "{{ value_json.temperature }}",
+            "name": tr("Plattentemperatur"), "state_topic": STATE, "value_template": "{{ value_json.temperature }}",
             "unit_of_measurement": "°C", "device_class": "temperature", "state_class": "measurement",
             "entity_category": "diagnostic", "device": dev})
 
     def _publish_maintenance(self, dev):
         self._cfg("sensor", "borg_server_last_maintenance", {
-            "name": "Letzte Wartung", "state_topic": STATE, "value_template": "{{ value_json.last_maintenance }}",
+            "name": tr("Letzte Wartung"), "state_topic": STATE, "value_template": "{{ value_json.last_maintenance }}",
             "device_class": "timestamp", "entity_category": "diagnostic", "device": dev})
         for cmd, label, icon in COMMANDS:
             self._cfg("button", f"borg_server_{cmd}", {
-                "name": label, "command_topic": f"{BASE}/cmd/{cmd}", "payload_press": "PRESS",
+                "name": tr(label), "command_topic": f"{BASE}/cmd/{cmd}", "payload_press": "PRESS",
                 "icon": icon, "device": dev})
 
     def _publish_repo_discovery(self, name):
@@ -245,33 +246,33 @@ class Mqtt:
         st = f"{BASE}/repo/{name}"
         uid = _uid(name)
         self._cfg("sensor", f"{uid}_last_backup", {
-            "name": "Letztes Backup", "state_topic": st, "value_template": "{{ value_json.last_backup }}",
+            "name": tr("Letztes Backup"), "state_topic": st, "value_template": "{{ value_json.last_backup }}",
             "device_class": "timestamp", "icon": "mdi:archive-clock", "device": dev})
         self._cfg("sensor", f"{uid}_archives", {
-            "name": "Archive", "state_topic": st, "value_template": "{{ value_json.archives }}",
+            "name": tr("Archive"), "state_topic": st, "value_template": "{{ value_json.archives }}",
             "state_class": "measurement", "icon": "mdi:archive", "device": dev})
         self._cfg("sensor", f"{uid}_size", {
-            "name": "Größe letztes Backup", "state_topic": st, "value_template": "{{ value_json.size_gib }}",
+            "name": tr("Größe letztes Backup"), "state_topic": st, "value_template": "{{ value_json.size_gib }}",
             "unit_of_measurement": "GiB", "device_class": "data_size", "state_class": "measurement", "device": dev})
         self._cfg("sensor", f"{uid}_exclusive", {
-            "name": "Exklusiv belegt", "state_topic": st, "value_template": "{{ value_json.exclusive_gib }}",
+            "name": tr("Exklusiv belegt"), "state_topic": st, "value_template": "{{ value_json.exclusive_gib }}",
             "unit_of_measurement": "GiB", "device_class": "data_size", "state_class": "measurement",
             "icon": "mdi:database-lock", "device": dev})
         self._cfg("sensor", f"{uid}_shared", {
-            "name": "Gemeinsam genutzt", "state_topic": st, "value_template": "{{ value_json.shared_gib }}",
+            "name": tr("Gemeinsam genutzt"), "state_topic": st, "value_template": "{{ value_json.shared_gib }}",
             "unit_of_measurement": "GiB", "device_class": "data_size", "state_class": "measurement",
             "icon": "mdi:database-sync", "device": dev})
         self._cfg("sensor", f"{uid}_maintenance", {
-            "name": "Wartung", "state_topic": st, "value_template": "{{ value_json.maintenance }}",
+            "name": tr("Wartung"), "state_topic": st, "value_template": "{{ value_json.maintenance }}",
             "icon": "mdi:broom", "device": dev})
         self._cfg("binary_sensor", f"{uid}_running", {
-            "name": "Backup läuft", "state_topic": st, "value_template": "{{ 'ON' if value_json.running else 'OFF' }}",
+            "name": tr("Backup läuft"), "state_topic": st, "value_template": "{{ 'ON' if value_json.running else 'OFF' }}",
             "device_class": "running", "icon": "mdi:cloud-upload", "device": dev})
         self._cfg("binary_sensor", f"{uid}_overdue", {
-            "name": "Backup überfällig", "state_topic": st, "value_template": "{{ 'ON' if value_json.overdue else 'OFF' }}",
+            "name": tr("Backup überfällig"), "state_topic": st, "value_template": "{{ 'ON' if value_json.overdue else 'OFF' }}",
             "device_class": "problem", "device": dev})
         self._cfg("binary_sensor", f"{uid}_error", {
-            "name": "Repo-Fehler", "state_topic": st, "value_template": "{{ 'ON' if value_json.error_flag else 'OFF' }}",
+            "name": tr("Repo-Fehler"), "state_topic": st, "value_template": "{{ 'ON' if value_json.error_flag else 'OFF' }}",
             "device_class": "problem",
             "json_attributes_topic": st, "json_attributes_template": "{{ {'fehler': value_json.error} | tojson }}",
             "device": dev})

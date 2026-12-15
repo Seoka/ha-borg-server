@@ -34,6 +34,8 @@ import time
 import zlib
 from contextlib import contextmanager
 
+from .i18n import tr
+
 DEFAULT_SIZE = 20 * 1024 ** 3
 DEFAULT_EXTENT = 64 * 1024 ** 2
 OWNER = "borg"
@@ -167,7 +169,7 @@ class Buffer:
             if os.path.exists(self.path) and os.path.getsize(self.path) == self.size and len(t["owners"]) == self.count:
                 return False
             if any(t["owners"]) and os.path.exists(self.path):
-                raise BufferStorageError("Puffergröße geändert, aber der Puffer ist nicht leer.")
+                raise BufferStorageError(tr("Puffergröße geändert, aber der Puffer ist nicht leer."))
             if os.path.exists(self.path):
                 os.unlink(self.path)
             tmp = self.path + ".new"
@@ -242,7 +244,7 @@ class Buffer:
         while len(out) < n:
             chunk = os.pread(self._file(), n - len(out), pos + len(out))
             if not chunk:
-                raise BufferStorageError("Puffer kürzer als erwartet.")
+                raise BufferStorageError(tr("Puffer kürzer als erwartet."))
             out += chunk
         return bytes(out)
 
@@ -343,7 +345,7 @@ class ObjectUnit:
 
     def _extent_with_room(self, need):
         if need > self.buf.extent:
-            raise BufferStorageError("Objekt größer als ein Pufferblock.")
+            raise BufferStorageError(tr("Objekt größer als ein Pufferblock."))
         if self.write_position and self.write_position[1] + need <= self.buf.extent:
             return self.write_position
         e = self.buf.alloc(self.uid)
@@ -429,7 +431,7 @@ def read_record(buf, e, off, n):
     magic, length, crc = RECORD_HEADER.unpack_from(raw)
     data = raw[RECORD_HEADER.size:]
     if magic != RECORD_MAGIC or length != n or zlib.crc32(data) != crc:
-        raise BufferStorageError(f"Pufferdatensatz beschädigt (Block {e}, Offset {off}).")
+        raise BufferStorageError(tr("Pufferdatensatz beschädigt (Block {block}, Offset {offset}).", block=e, offset=off))
     return data
 
 

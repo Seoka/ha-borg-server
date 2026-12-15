@@ -31,10 +31,11 @@ import os
 import re
 import shutil
 import socketserver
-import subprocess
 import threading
 
-from . import fritzexport, repo, store, util
+from ... import repo, store, util
+from ...i18n import tr
+from . import fritzexport, passwords
 
 CONTAINER_PORT = int(os.environ.get("FRITZ_MAIL_PORT", "2525"))
 MAX_MESSAGE_BYTES = 32 * 2**20
@@ -44,7 +45,7 @@ MAX_RECIPIENTS = 20
 IDLE_TIMEOUT_SECONDS = 120
 TICK_SECONDS = int(os.environ.get("FRITZ_MAIL_TICK_SECONDS", "30"))
 RETRY_SECONDS = int(os.environ.get("FRITZ_MAIL_RETRY_SECONDS", "600"))
-COMPRESSION = "auto,zstd,3"
+KIND = "fritzbox"
 MAIL_JSON = "mail.json"
 MAIL_TEXT = "mail.txt"
 RESERVED_NAMES = (MAIL_JSON, MAIL_TEXT)
@@ -160,29 +161,22 @@ def _hand_to_borg(path):
         os.chown(os.path.join(path, name), uid, gid)
 
 
-def create_archive(client_name, delivery, template, clients, now):
-    """Eine Lieferung als Archiv ins Repo schreiben (Aufrufer hält ``repo.write_lock``); liefert den Namen."""
+def create_archive(core, client_name, delivery, now):
+    """Eine Lieferung als Archiv ins Repo schreiben (Aufrufer hält ``core.repo_turn``); liefert den Namen."""
     info = util.read_json(os.path.join(delivery, MAIL_JSON), {})
     files = sorted(os.listdir(delivery))
     _hand_to_borg(delivery)
-    name = repo.new_archive_name(template, client_name, clients, now)
-    comment = "Fritzbox: " + (info.get("subject") or "Sicherung per Mail")
-    cmd = ["su-exec", util.BORG_USER, "borg", "create", "--lock-wait", repo.LOCK_WAIT, "--compression", COMPRESSION,
-           "--comment", comment, f"{repo.REPO}::{name}", *files]
-    r = subprocess.run(cmd, cwd=delivery, capture_output=True, text=True, env={**os.environ, **util.borg_env()},
-                       timeout=3600)
-    if r.returncode not in (0, 1):
-        raise RuntimeError(f"borg create: {repo.short_error(r)}")
-    return name
+    comment = "Fritzbox: " + (info.get("subject") or tr("Sicherung per Mail"))
+    return core.create_archive(client_name, delivery, files, comment, now)
 
 
 def decrypt_exports(client, delivery):
     """Sicherungsdateien der Lieferung entschlüsseln, wenn der Client es will. Ergebnis: Hinweis oder None."""
     if not client.get("store_decrypted"):
         return None
-    password = store.export_password(client["name"])
+    password = passwords.export_password(client["name"])
     if not password:
-        return "Entschlüsselt ablegen ist an, aber kein Kennwort der Sicherungsdatei hinterlegt."
+        return tr("Entschlüsselt ablegen ist an, aber kein Kennwort der Sicherungsdatei hinterlegt.")
     notes = []
     for name in sorted(os.listdir(delivery)):
         path = os.path.join(delivery, name)
@@ -232,9 +226,9 @@ class Session:
     def run(self):
         """Gespräch führen, bis QUIT, Verbindungsende oder zu viele Fehlversuche."""
         if not self._peer_is_private():
-            self.reply(554, "Nur aus dem Heimnetz.")
+            self.reply(554, tr("Nur aus dem Heimnetz."))
             return
-        self.reply(220, f"{HOSTNAME} ESMTP Briefkasten für Fritzbox-Sicherungen")
+        self.reply(220, tr("{hostname} ESMTP Briefkasten für Fritzbox-Sicherungen", hostname=HOSTNAME))
         while True:
             line = self.read_line()
             if line is None:
@@ -274,7 +268,7 @@ class Session:
         self.reply(250, "OK")
 
     def _cmd_QUIT(self, argument):
-        self.reply(221, "Tschüss.")
+        self.reply(221, tr("Tschüss."))
         return False
 
     def _cmd_AUTH(self, argument):
@@ -286,7 +280,7 @@ class Session:
         elif mechanism.upper() == "LOGIN":
             user, password = self._login_credentials(initial)
         else:
-            raise Rejected(504, "Nur PLAIN oder LOGIN.")
+            raise Rejected(504, tr("Nur PLAIN oder LOGIN."))
         self._log_in(user, password)
 
     def _plain_credentials(self, initial):
@@ -295,7 +289,7 @@ class Session:
             initial = self._read_auth_answer()
         parts = self._decoded(initial).split("\0")
         if len(parts) != 3:
-            raise self._auth_failed("Anmeldung unvollständig.")
+            raise self._auth_failed(tr("Anmeldung unvollständig."))
         return parts[1], parts[2]
 
     def _login_credentials(self, initial):
@@ -316,7 +310,7 @@ class Session:
         try:
             return base64.b64decode(text, validate=True).decode("utf-8")
         except (binascii.Error, UnicodeDecodeError) as e:
-            raise self._auth_failed("Anmeldung nicht lesbar.") from e
+            raise self._auth_failed(tr("Anmeldung nicht lesbar.")) from e
 
     def _auth_failed(self, text):
         self.auth_failures += 1
@@ -326,10 +320,10 @@ class Session:
         client = self.mailbox.client_for_login(user, password)
         if not client:
             util.log.warning(f"Fritzbox-Briefkasten: Anmeldung als „{_one_line(user, 40)}“ von {self.peer} abgelehnt.")
-            raise self._auth_failed("Benutzername oder Kennwort falsch.")
+            raise self._auth_failed(tr("Benutzername oder Kennwort falsch."))
         if not address_allowed(client, self.peer):
             util.log.warning(f"[{client['name']}] Fritzbox-Briefkasten: Adresse {self.peer} ist nicht erlaubt.")
-            raise self._auth_failed("Von dieser Adresse nicht erlaubt.")
+            raise self._auth_failed(tr("Von dieser Adresse nicht erlaubt."))
         self.client = client
         self.reply(235, "Angemeldet.")
 
@@ -340,7 +334,7 @@ class Session:
             raise Rejected(501, "MAIL FROM:<adresse>")
         size = re.search(r"\bSIZE=(\d+)", argument, re.IGNORECASE)
         if size and int(size.group(1)) > MAX_MESSAGE_BYTES:
-            raise Rejected(552, "Mail zu groß.")
+            raise Rejected(552, tr("Mail zu groß."))
         self.sender = argument[5:].strip()
         self.recipients = []
         self.reply(250, "OK")
@@ -351,18 +345,18 @@ class Session:
         if not argument.upper().startswith("TO:"):
             raise Rejected(501, "RCPT TO:<adresse>")
         if len(self.recipients) >= MAX_RECIPIENTS:
-            raise Rejected(452, "Zu viele Empfänger.")
+            raise Rejected(452, tr("Zu viele Empfänger."))
         self.recipients.append(argument[3:].strip())
         self.reply(250, "OK")
 
     def _cmd_DATA(self, argument):
         if not self.recipients:
             raise Rejected(503, "Erst RCPT TO.")
-        self.reply(354, "Mail senden, Ende mit <CRLF>.<CRLF>")
+        self.reply(354, tr("Mail senden, Ende mit <CRLF>.<CRLF>"))
         raw = self._read_data()
         try:
             if raw is None:
-                raise Rejected(552, "Mail zu groß.")
+                raise Rejected(552, tr("Mail zu groß."))
             self.reply(250, self.mailbox.deliver(self.client, raw))
         finally:
             self._reset()
@@ -372,7 +366,7 @@ class Session:
         while True:
             line = self.read_line()
             if line is None:
-                raise ConnectionError("Verbindung während DATA abgebrochen")
+                raise ConnectionError(tr("Verbindung während DATA abgebrochen"))
             if line.rstrip(b"\r\n") == b".":
                 return None if too_big else b"".join(lines)
             if line.startswith(b"."):
@@ -418,13 +412,8 @@ class _Server(socketserver.ThreadingTCPServer):
 class Mailbox:
     """SMTP-Empfänger und Hintergrund-Thread, der die Lieferungen als Archive ins Repo schreibt."""
 
-    def __init__(self, st, template_fn, client_names_fn, on_change, repo_turn, disk_lock):
-        self.store = st
-        self.template = template_fn
-        self.client_names = client_names_fn
-        self.on_change = on_change
-        self.repo_turn = repo_turn
-        self.disk_lock = disk_lock
+    def __init__(self, core):
+        self.core = core
         self.archiving = None
         self.server = None
         self.wake = threading.Event()
@@ -432,12 +421,12 @@ class Mailbox:
 
     def clients(self):
         """Alle Fritzbox-Clients."""
-        return [c for c in self.store.clients() if store.is_fritzbox(c)]
+        return self.core.clients(KIND)
 
     def client_for_login(self, user, password):
         """Fritzbox-Client zu Benutzername und Kennwort oder None."""
-        client = self.store.get(str(user or "").strip())
-        if not client or not store.is_fritzbox(client) or not client.get("mail_password_hash") or not password:
+        client = self.core.client(str(user or "").strip(), KIND)
+        if not client or not client.get("mail_password_hash") or not password:
             return None
         if not hmac.compare_digest(client["mail_password_hash"], store.hash_token(password)):
             return None
@@ -447,27 +436,27 @@ class Mailbox:
         """Angenommene Mail verarbeiten; liefert den Text der SMTP-Antwort oder wirft ``Rejected``."""
         name = client["name"]
         if not util.is_mounted():
-            raise Rejected(451, "Backup-Platte gerade nicht bereit, bitte später erneut senden.")
+            raise Rejected(451, tr("Backup-Platte gerade nicht bereit, bitte später erneut senden."))
         try:
             mail = parse_message(raw)
         except Exception as e:
             util.log.warning(f"[{name}] Fritzbox-Mail nicht lesbar: {e}")
-            raise Rejected(554, "Mail nicht lesbar.") from e
+            raise Rejected(554, tr("Mail nicht lesbar.")) from e
         received_at = util.now()
         if mail["attachments"]:
             try:
                 save_delivery(name, mail, received_at)
             except OSError as e:
                 util.log.warning(f"[{name}] Fritzbox-Mail nicht gespeichert: {e}")
-                raise Rejected(451, "Speichern fehlgeschlagen, bitte später erneut senden.") from e
+                raise Rejected(451, tr("Speichern fehlgeschlagen, bitte später erneut senden.")) from e
         names = ", ".join(n for n, _ in mail["attachments"])
         util.log.info(f"[{name}] Mail von der Fritzbox: „{mail['subject']}“"
                       + (f", Anhang: {names}" if names else ", ohne Anhang"))
         self._remember(name, last_mail={"at": util.iso(received_at), "subject": mail["subject"],
                                         "attachments": [n for n, _ in mail["attachments"]]})
         self.wake.set()
-        self.on_change()
-        return "Sicherung angenommen." if mail["attachments"] else "Mail angenommen (ohne Anhang, nichts zu sichern)."
+        self.core.changed()
+        return tr("Sicherung angenommen.") if mail["attachments"] else tr("Mail angenommen (ohne Anhang, nichts zu sichern).")
 
     def _remember(self, name, **values):
         with self._state_lock:
@@ -493,13 +482,13 @@ class Mailbox:
 
     def _loop(self, stopping):
         while not stopping.is_set():
-            if self.disk_lock.acquire(blocking=False):
+            if self.core.disk_lock.acquire(blocking=False):
                 try:
                     self.tick()
                 except Exception as e:
                     util.log.warning(f"Fritzbox-Briefkasten: {e}")
                 finally:
-                    self.disk_lock.release()
+                    self.core.disk_lock.release()
             self.wake.wait(TICK_SECONDS)
             self.wake.clear()
         if self.server:
@@ -507,7 +496,7 @@ class Mailbox:
 
     def tick(self):
         """Ein Durchlauf: alle fälligen Lieferungen als Archive ins Repo schreiben."""
-        if not util.is_mounted() or not repo.exists():
+        if not self.core.ready():
             return
         memories = util.read_json(state_file(), {})
         now = util.now()
@@ -523,12 +512,12 @@ class Mailbox:
     def _archive(self, client, delivery):
         name = client["name"]
         self.archiving = {"client": name, "since": util.iso(util.now())}
-        self.on_change()
+        self.core.changed()
         try:
             note = decrypt_exports(client, delivery)
-            with self.repo_turn():
+            with self.core.repo_turn():
                 when = util.now()
-                archive = create_archive(name, delivery, self.template(), self.client_names(), when)
+                archive = create_archive(self.core, name, delivery, when)
         except Exception as e:
             util.log.warning(f"[{name}] Fritzbox-Sicherung nicht archiviert: {e}")
             retry = util.iso(util.now() + dt.timedelta(seconds=RETRY_SECONDS))
@@ -536,11 +525,11 @@ class Mailbox:
             return False
         finally:
             self.archiving = None
-        repo.invalidate()
+        self.core.archives_changed()
         shutil.rmtree(delivery, ignore_errors=True)
         self._remember(name, last_archive=util.iso(when), archive=archive, error=None, retry_at=None, note=note)
         util.log.info(f"[{name}] Fritzbox-Sicherung archiviert: {archive}")
-        self.on_change()
+        self.core.changed()
         return True
 
     def errors(self):

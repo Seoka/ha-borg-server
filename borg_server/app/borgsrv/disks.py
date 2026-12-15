@@ -12,6 +12,7 @@ import stat
 import threading
 
 from . import util
+from .i18n import tr
 
 INSPECT_MNT = "/mnt/inspect"
 _inspect_lock = threading.Lock()
@@ -179,7 +180,7 @@ def inspect_fs(dev, fs, mounted_dev):
         fstype = "ntfs3" if fs == "ntfs" else fs
         r = util.run(["mount", "-t", fstype, "-o", _ro_opts(fs), dev, INSPECT_MNT])
         if r.returncode != 0:
-            return {"error": f"Dateisystem {fs} lässt sich hier nicht lesen"}
+            return {"error": tr("Dateisystem {fs} lässt sich hier nicht lesen", fs=fs)}
         try:
             top, count = _top(INSPECT_MNT)
             return {**_usage(INSPECT_MNT), "top": top, "count": count}

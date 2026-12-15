@@ -7,7 +7,7 @@ import os
 import secrets
 
 import pytest
-from borgsrv import fritzexport as fe
+from borgsrv.sources.fritzbox import fritzexport as fe
 
 PASSWORD = "Sicherung!2026"
 VALUES = ["wlan-schluessel-123", "", "C:\\pfad\\mit\\backslash", "ä" * 40, "x" * 15, "y" * 24]
