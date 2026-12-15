@@ -179,7 +179,7 @@ function renderVault() {
   const label = { open: "offen", locked: "zu (Hauptschlüssel fehlt)", wrong_key: "zu (Hauptschlüssel passt nicht)" };
   $("#vault-info").innerHTML = `
     <dt>Zustand</dt><dd>${esc(label[v.status] || v.status || "–")}</dd>
-    <dt>Datei</dt><dd><code>${esc(v.file || "keys.kdbx")}</code> (KeePass, KDBX 4, AES-256, Argon2id)</dd>
+    <dt>Datei</dt><dd><code>${esc(v.file || "keys.kdbx")}</code> (KeePass-Format)</dd>
     <dt>Inhalt</dt><dd>${(v.entries || []).length ? v.entries.map(esc).join(", ") : "noch leer"}</dd>`;
   $("#vault-show").classList.toggle("hidden", v.status !== "open");
 }
