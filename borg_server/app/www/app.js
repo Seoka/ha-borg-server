@@ -104,8 +104,8 @@ function renderBanner() {
       ? "Der gespeicherte Hauptschlüssel passt nicht zu keys.kdbx."
       : "Der Hauptschlüssel fehlt (neuer Host oder Wiederherstellung aus einem HA-Backup)."}
       Bis er eingegeben ist, nimmt die App keine Backups an.
-      <label>Hauptschlüssel oder Inhalt der Schlüsseldatei<textarea id="vault-input" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
-      <label>… oder Schlüsseldatei wählen<input type="file" id="vault-file" accept=".keyx,.key,.xml,text/*"></label>
+      <label>Hauptschlüssel (die 64 Zeichen, die du aufbewahrt hast)<textarea id="vault-input" rows="3" autocomplete="off" spellcheck="false"></textarea></label>
+      <label>… oder die Schlüsseldatei wählen, falls du sie heruntergeladen hast<input type="file" id="vault-file" accept=".keyx,.key,.xml,text/*"></label>
       <div class="row" style="justify-content:flex-start;gap:8px;margin-top:8px"><button type="button" id="vault-unlock">Tresor öffnen</button>
       <button type="button" class="ghost" id="vault-over">Ohne Schlüssel neu anfangen …</button></div>`;
     b.classList.remove("hidden");
@@ -154,7 +154,7 @@ async function startVaultOver() {
 
 async function showMasterKey() {
   if (!confirm("Hauptschlüssel anzeigen? Wer ihn und eine Kopie von keys.kdbx hat, kann alle Geheimnisse der App lesen. " +
-    "Nur für den Umzug oder zum sicheren Aufbewahren.")) return;
+    "Zum sicheren Aufbewahren oder für einen Umzug.")) return;
   try {
     const k = await api("vault/master-key", "POST", { confirm: true });
     $("#vault-key-text").textContent = k.key;
@@ -163,6 +163,7 @@ async function showMasterKey() {
     link.href = URL.createObjectURL(new Blob([k.file], { type: "application/xml" }));
     link.download = k.file_name;
     $("#vault-key").classList.remove("hidden");
+    $("#vault-show").classList.add("hidden");
   } catch (e) { alert(e.message); }
 }
 
@@ -172,6 +173,7 @@ function hideMasterKey() {
   if (link.href) URL.revokeObjectURL(link.href);
   link.removeAttribute("href");
   $("#vault-key").classList.add("hidden");
+  $("#vault-show").classList.remove("hidden");
 }
 
 function renderVault() {
@@ -179,9 +181,9 @@ function renderVault() {
   const label = { open: "offen", locked: "zu (Hauptschlüssel fehlt)", wrong_key: "zu (Hauptschlüssel passt nicht)" };
   $("#vault-info").innerHTML = `
     <dt>Zustand</dt><dd>${esc(label[v.status] || v.status || "–")}</dd>
-    <dt>Datei</dt><dd><code>${esc(v.file || "keys.kdbx")}</code> (KeePass, KDBX 4, AES-256, Argon2id)</dd>
+    <dt>Datei</dt><dd><code>${esc(v.file || "keys.kdbx")}</code> (KeePass-Format)</dd>
     <dt>Inhalt</dt><dd>${(v.entries || []).length ? v.entries.map(esc).join(", ") : "noch leer"}</dd>`;
-  $("#vault-show").classList.toggle("hidden", v.status !== "open");
+  $("#vault-show").classList.toggle("hidden", v.status !== "open" || !$("#vault-key").classList.contains("hidden"));
 }
 
 async function resolveIdentity(keep) {
@@ -1241,6 +1243,7 @@ async function loadSettings() {
 }
 $("#vault-show").onclick = showMasterKey;
 $("#vault-hide").onclick = hideMasterKey;
+$("#vault-copy").onclick = (e) => copyText($("#vault-key-text").textContent, e.target);
 sform.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   try {

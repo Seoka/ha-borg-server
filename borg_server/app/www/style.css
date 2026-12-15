@@ -84,6 +84,8 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 13px; }
 .job { font-size: 13.5px; } .job + .job { margin-top: 4px; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; margin: 0; }
 dt { color: var(--muted); } dd { margin: 0; word-break: break-all; }
+dl + button, dl + a.button, dl + .row, dl + .actions { margin-top: 14px; }
+#vault-key { margin-top: 14px; } #vault-key > p:first-child { margin-top: 0; }
 .note { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 label.inline { display: flex; gap: 8px; align-items: center; margin: 0; font-weight: 400; }
 label.inline select { width: auto; margin: 0; }

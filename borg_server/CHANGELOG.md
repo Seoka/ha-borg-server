@@ -1,5 +1,17 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **Tresor verständlicher**: Die Karte „Tresor“ sagt jetzt klar, dass die
+  64 Zeichen sicher aufzubewahren sind (Passwort-Manager oder ausgedruckt)
+  und was ohne sie verloren geht (nur Zugangsdaten, keine Backups). Die
+  Schlüsseldatei steht eingeklappt unter „Tresor mit KeePass öffnen“. Neu ist ein Knopf
+  „Kopieren“.
+
+- **GitHub-Releases**: Nach jedem Release legt ein Ablauf das GitHub-Release mit
+  den Versionshinweisen an. HACS zeigt beim Update der Integration dann die
+  Versionsnummer statt einer Commit-Kennung.
+
 ## 0.5.13
 
 - **Mit neuem Schlüssel herunterladen**: Verschlüsselt angekommene
