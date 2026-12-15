@@ -76,6 +76,12 @@ gefiltert. Jedes Archiv lässt sich herunterladen:
 | tar.gz | wird beim Herunterladen erzeugt |
 | zip, 7z | wird vorher auf der Platte gebaut, optional mit **Passwort** (AES-256; bei 7z sind auch die Dateinamen verschlüsselt) |
 | HA-Backup (.tar) | nur für Archive von Home Assistant: wieder zusammengebautes Backup zum Hochladen und Wiederherstellen in HA |
+| HA-Backup mit neuem Schlüssel (.tar) | wie HA-Backup, aber mit einem frisch erzeugten Schlüssel verschlüsselt (nur für verschlüsselt angekommene Backups, siehe „Verschlüsselt übertragen“) |
+| Shelly-Backup (.zip) | nur für Archive von Shellys: volles Backup zum Einspielen am Shelly (siehe „Shellys“) |
+| Fritzbox-Sicherung mit neuem Kennwort (.export) | nur für entschlüsselt abgelegte Sicherungen von Fritzboxen (siehe „Fritzboxen“) |
+
+Neuer Schlüssel und neues Kennwort erscheinen **nur einmal** unter dem
+Download; die App speichert sie nicht. Gleich in den Passwortmanager.
 
 Vorbereitete Dateien bleiben 24 Stunden bzw. bis zum Neustart der App
 liegen. Für zip und 7z braucht die App vorübergehend etwa doppelt so viel
@@ -349,6 +355,12 @@ der Inhalt der Backups trotzdem nur verschlüsselt durchs Netz.
   Backup wieder mit demselben Schlüssel und derselben SecureTar-Version.
   Home Assistant bekommt also ein gültiges verschlüsseltes Backup und fragt
   beim Wiederherstellen wie gewohnt nach dem Schlüssel.
+- **Mit neuem Schlüssel herunterladen**: Format „HA-Backup mit neuem
+  Schlüssel“. Die App verschlüsselt das Backup dann mit einem frisch
+  erzeugten Schlüssel im Format von Home Assistant (sieben Vierergruppen) und
+  zeigt ihn einmal an. Praktisch, wenn der alte Schlüssel nicht mehr
+  weitergegeben werden soll. Geht nur für Backups, die verschlüsselt ankamen
+  und entschlüsselt abgelegt sind.
 - **Schlüssel gewechselt**: Den neuen einfach hinterlegen. Der alte bleibt
   gespeichert, damit ältere Backups weiter zurückgebaut werden können (die
   Karte zeigt „dazu N ältere“). „Backup-Schlüssel entfernen“ löscht alle
@@ -616,6 +628,32 @@ Einrichten:
 Wiederherstellen: unter „Backups“ das Archiv herunterladen (zip), die Datei
 `….export` entpacken und in der Fritzbox unter **System → Sicherung →
 Wiederherstellen** mit dem Kennwort der Sicherungsdatei einspielen.
+
+### Entschlüsselt ablegen (optional)
+
+In der Sicherungsdatei sind Kennwörter und Schlüssel einzeln verschlüsselt.
+Wer sie im Archiv lesen oder mit einem neuen Kennwort weitergeben will,
+trägt beim Client das **Kennwort der Sicherungsdatei** ein (das aus dem
+Push-Service; es liegt im Tresor) und schaltet **„Entschlüsselt ablegen“**
+ein. Standard ist aus.
+
+- Beim Ankommen entschlüsselt die App die Werte und prüft vorher, dass das
+  Wiederverschlüsseln mit demselben Kennwort und denselben Zufallswerten
+  **bitgleich** die angekommene Datei ergibt. Nur dann legt sie ab:
+  `….export` lesbar (Prüfsumme angepasst), dazu `….export.vorlage` und
+  `….export.werte.json`, aus denen sie die Datei wieder baut.
+- Passt das Kennwort nicht oder ist die Datei nicht bitgleich herstellbar,
+  bleibt sie unverändert verschlüsselt im Archiv; die Übersicht nennt den
+  Grund beim Client.
+- Download „Fritzbox-Sicherung mit neuem Kennwort (.export)“: die App
+  verschlüsselt die Werte mit einem frisch erzeugten Kennwort, berechnet die
+  Prüfsumme neu und zeigt das Kennwort einmal an. Diese Datei in der
+  Fritzbox mit dem neuen Kennwort einspielen.
+- Das Repo ist nicht verschlüsselt: Mit „Entschlüsselt ablegen“ kann jeder,
+  der an die Platte kommt, WLAN- und Zugangskennwörter der Fritzbox lesen.
+- Das Format der Sicherungsdatei ist nicht offiziell beschrieben; die App
+  folgt dem, was das Projekt fritzdecode herausgefunden hat. Das Einspielen
+  einer neu verschlüsselten Datei vorher einmal ausprobieren.
 
 Eine Fritzbox, die keine FRITZ!OS-Updates mehr bekommt, schickt von selbst
 keine Sicherung mehr; sie einmal von Hand sichern (System → Sicherung) und

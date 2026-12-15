@@ -7,9 +7,11 @@ import json
 import os
 import stat
 import tarfile
+import time
 
 import pytest
 from borgsrv import (
+    downloads,
     haagent,
     hacrypt,
     hakeys,
@@ -118,6 +120,53 @@ def test_encrypted_backup_is_stored_decrypted_and_rebuilt_encrypted(agent, versi
         assert archive.validate(inner)
     st, downloaded = call(port, "GET", "/api/ha/backups/sec1/download")
     assert st == 200 and decrypt_like_home_assistant(downloaded, KEY) == decrypt_like_home_assistant(blob, KEY)
+
+
+def _download(archive, fmt):
+    it = downloads.start(archive["name"], fmt, "", [archive])
+    for _ in range(600):
+        if it["state"] != "läuft":
+            break
+        time.sleep(0.05)
+        it = downloads.view(it["token"])
+    return {**it, **downloads._items[it["token"]]}
+
+
+def test_download_with_new_key_restores_with_new_key_only(agent):  # noqa: F811
+    port, _ = agent
+    plain, _ = make_ha_backup("nk1")
+    blob = encrypt_like_home_assistant(plain, KEY)
+    hakeys.add(haagent.CLIENT, KEY)
+    assert upload(port, "nk1", blob)[0] == 200
+    haagent._process_queue({})
+    a, _ = archive_of("nk1")
+    it = _download(a, "ha-newkey")
+    assert it["state"] == "bereit", it.get("message")
+    new = downloads.view(it["token"])["secret"]
+    assert it["filename"].endswith("-neuer-schluessel.tar") and new != KEY
+    assert len(new) == 34 and new.count("-") == 6
+    with open(it["path"], "rb") as f:
+        restored = f.read()
+    assert decrypt_like_home_assistant(restored, new) == decrypt_like_home_assistant(blob, KEY)
+    with pytest.raises((hacrypt.InvalidPasswordError, hacrypt.SecureTarError)):
+        decrypt_like_home_assistant(restored, KEY)
+    assert hakeys.keys(haagent.CLIENT) == [KEY], "der neue Schlüssel wird nirgends gespeichert"
+    assert new not in json.dumps(vault.read_json(hacrypt.hakeys.KEYS_SECRET, {}))
+    downloads.cleanup()
+
+
+def test_download_with_new_key_needs_a_decrypted_encrypted_backup(agent):  # noqa: F811
+    port, _ = agent
+    assert upload(port, "nk2", make_ha_backup("nk2")[0])[0] == 200
+    haagent._process_queue({})
+    a, _ = archive_of("nk2")
+    with pytest.raises(downloads.DownloadError, match="unverschlüsselt an"):
+        downloads.start(a["name"], "ha-newkey", "", [a])
+    assert upload(port, "nk3", encrypt_like_home_assistant(make_ha_backup("nk3")[0], KEY))[0] == 200
+    haagent._process_queue({})
+    a, _ = archive_of("nk3")
+    with pytest.raises(downloads.DownloadError, match="noch verschlüsselt"):
+        downloads.start(a["name"], "ha-newkey", "", [a])
 
 
 def test_second_encrypted_backup_deduplicates(agent):  # noqa: F811
