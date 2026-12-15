@@ -163,6 +163,7 @@ async function showMasterKey() {
     link.href = URL.createObjectURL(new Blob([k.file], { type: "application/xml" }));
     link.download = k.file_name;
     $("#vault-key").classList.remove("hidden");
+    $("#vault-show").classList.add("hidden");
   } catch (e) { alert(e.message); }
 }
 
@@ -172,6 +173,7 @@ function hideMasterKey() {
   if (link.href) URL.revokeObjectURL(link.href);
   link.removeAttribute("href");
   $("#vault-key").classList.add("hidden");
+  $("#vault-show").classList.remove("hidden");
 }
 
 function renderVault() {
@@ -181,7 +183,7 @@ function renderVault() {
     <dt>Zustand</dt><dd>${esc(label[v.status] || v.status || "–")}</dd>
     <dt>Datei</dt><dd><code>${esc(v.file || "keys.kdbx")}</code> (KeePass-Format)</dd>
     <dt>Inhalt</dt><dd>${(v.entries || []).length ? v.entries.map(esc).join(", ") : "noch leer"}</dd>`;
-  $("#vault-show").classList.toggle("hidden", v.status !== "open");
+  $("#vault-show").classList.toggle("hidden", v.status !== "open" || !$("#vault-key").classList.contains("hidden"));
 }
 
 async function resolveIdentity(keep) {
