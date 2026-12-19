@@ -333,3 +333,22 @@ def test_key_since_falls_back_to_created_at(ssh_key):
 
 def _source(st, kind):
     return sources.Sources(core.Core(st)).get(kind)
+
+
+def test_overview_layout_keeps_only_known_entries(st, ssh_key):
+    st.upsert({"name": "seoka", "public_key": ssh_key})
+    assert st.overview_layout() == {"groups": [], "order": [], "collapsed": []}
+    saved = st.set_overview_layout({"groups": ["ha", "fehlt", "ssh", "ssh"], "order": ["seoka", "weg", "homeassistant"],
+                                    "collapsed": ["shelly"]})
+    assert saved == {"groups": ["ha", "ssh"], "order": ["seoka", "homeassistant"], "collapsed": ["shelly"]}
+    assert st.set_overview_layout({"collapsed": []})["order"] == ["seoka", "homeassistant"]
+    st.delete("seoka")
+    assert st.overview_layout()["order"] == ["homeassistant"]
+    st.set_settings({"buffer_gib": 3})
+    assert st.overview_layout()["groups"] == ["ha", "ssh"]
+
+
+@pytest.mark.parametrize("data", [[], {"order": "seoka"}, {"groups": [1]}, {"order": ["x"] * 501}])
+def test_overview_layout_rejects_nonsense(st, data):
+    with pytest.raises(store.ValidationError, match="Reihenfolge"):
+        st.set_overview_layout(data)

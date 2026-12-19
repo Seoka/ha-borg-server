@@ -67,6 +67,12 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
   **überträgt** (blinkt: die App schreibt den Puffer ins Repo), danach
   **ok**. Außerdem **wartet** (Puffer voll, oder eine zweite Sitzung desselben
   Clients), überfällig, Fehler.
+- Die Clients stehen in Gruppen nach Art (Home Assistant, Rechner/Server,
+  Handy/Gerät, Shelly, Fritzbox). Ein Klick auf den Gruppennamen klappt die
+  Gruppe ein oder aus; eingeklappt zeigt sie nur, ob alle ok sind bzw. welche
+  Zustände es gibt. „Reihenfolge ändern“ blendet Pfeile ein, mit denen sich
+  Gruppen und Clients innerhalb einer Gruppe verschieben lassen. Reihenfolge
+  und eingeklappte Gruppen merkt sich die App (für alle Browser gleich).
 - Buttons „Wartung jetzt“ (prune je Client, compact, am Prüftag check) und
   „Prüfung jetzt“; je Client „Aufräumen“.
 

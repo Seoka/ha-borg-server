@@ -2,6 +2,11 @@
 
 ## Unveröffentlicht
 
+- **Übersicht gruppiert**: Die Clients stehen in der Übersicht in Gruppen nach
+  Art; jede Gruppe lässt sich einklappen und zeigt dann eine Kurzfassung der
+  Zustände. Mit „Reihenfolge ändern“ lassen sich Gruppen und Clients per
+  Pfeil verschieben; die App merkt sich beides.
+
 - **GitHub-Releases als Vorabversion**: Der Release-Ablauf legt jedes
   Release als Vorabversion an.
 
