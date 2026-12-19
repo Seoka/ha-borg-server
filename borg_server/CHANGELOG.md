@@ -1,5 +1,10 @@
 # Changelog
 
+## Unveröffentlicht
+
+- **GitHub-Releases als Vorabversion**: Der Release-Ablauf legt jedes
+  Release als Vorabversion an.
+
 ## 0.6.0
 
 - **Innen aufgeräumt: Herkunftsarten als Plugins.** Home Assistant, Borg über
