@@ -15,7 +15,7 @@ import os
 import re
 import threading
 
-from . import core, identity, mqttbrokers, naming, sources, util, vault
+from . import core, identity, mqttbrokers, naming, overview, sources, util, vault
 from .i18n import tr, tr_later, tr_plural
 
 CLIENTS_FILE = os.path.join(util.DATA_DIR, "clients.json")
@@ -67,8 +67,6 @@ DEFAULT_SETTINGS = {
     "buffer_gib": 20,
 }
 BUFFER_GIB_MAX = 2000
-LAYOUT_LISTS = ("groups", "order", "collapsed")
-LAYOUT_MAX_ENTRIES = 500
 
 
 ValidationError = core.ValidationError
@@ -363,34 +361,6 @@ def _apply_mqtt_brokers(settings, data):
         raise ValidationError(str(e)) from e
 
 
-def overview_layout(settings, clients):
-    """Gruppen-Reihenfolge, Client-Reihenfolge und eingeklappte Gruppen der Übersicht, bereinigt um Unbekanntes."""
-    stored = settings.get("overview_layout") or {}
-    known = {"groups": set(sources.KINDS), "order": {c["name"] for c in clients}, "collapsed": set(sources.KINDS)}
-    return {key: _known_unique(stored.get(key), known[key]) for key in LAYOUT_LISTS}
-
-
-def _known_unique(values, known):
-    if not isinstance(values, list):
-        return []
-    return list(dict.fromkeys(v for v in values if isinstance(v, str) and v in known))
-
-
-def _validated_layout(data, current):
-    if not isinstance(data, dict):
-        raise ValidationError(tr("Reihenfolge der Übersicht: ungültige Angabe."))
-    layout = dict(current)
-    for key in LAYOUT_LISTS:
-        if key not in data:
-            continue
-        values = data[key]
-        if not isinstance(values, list) or len(values) > LAYOUT_MAX_ENTRIES \
-                or not all(isinstance(v, str) for v in values):
-            raise ValidationError(tr("Reihenfolge der Übersicht: ungültige Angabe."))
-        layout[key] = values
-    return layout
-
-
 class Store:
     """Clients und Einstellungen der App, gespeichert als JSON in /data."""
 
@@ -510,15 +480,15 @@ class Store:
 
     def overview_layout(self):
         """Wie die Übersicht Clients gruppiert, ordnet und einklappt (siehe ``overview_layout``)."""
-        return overview_layout(self.settings(), self.clients())
+        return overview.layout(self.settings().get("overview_layout"), self.clients())
 
     def set_overview_layout(self, data):
         """Reihenfolge bzw. eingeklappte Gruppen der Übersicht ändern; fehlende Listen bleiben, wie sie sind."""
         with self.lock:
             s = self.settings()
             clients = self.clients()
-            s["overview_layout"] = overview_layout({"overview_layout": _validated_layout(data, overview_layout(s, clients))},
-                                                   clients)
+            current = overview.layout(s.get("overview_layout"), clients)
+            s["overview_layout"] = overview.layout(overview.validated(data, current), clients)
             _write_settings(s)
             mirror()
             return s["overview_layout"]

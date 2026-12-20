@@ -80,7 +80,7 @@ function renderDevelop() {
 async function load() {
   try {
     state = await api("state");
-    renderDevelop(); renderBanner(); renderServer(); renderRepos(); renderJobs(); renderClients();
+    renderDevelop(); renderBanner(); renderServer(); if (!customizing) renderRepos(); renderJobs(); renderClients();
   } catch (e) {
     $("#banner").textContent = `${tr("Keine Verbindung zur App:")} ` + e.message;
     $("#banner").classList.remove("hidden");
@@ -216,98 +216,7 @@ function renderServer() {
     ${s.maintenance_repo && s.maintenance_repo.state === "fehler" ? `<div class="error">${tr("Wartung: {message}", { message: esc(s.maintenance_repo.message) })}</div>` : ""}`;
 }
 
-const LEVEL = { ok: 0, info: 1, run: 2, warn: 3, bad: 4 };
-let reordering = false;
-
-function overviewState(c) {
-  const r = state.repos[c.name] || {};
-  const m = r.maintenance || {};
-  const act = r.active || {};
-  const ui = kindUi(c.kind);
-  const waitText = { client: tr("wartet (Sitzung läuft)"), puffer: tr("wartet (Puffer voll)"), repo: tr("wartet auf Repo") };
-  const own = ui.overviewState && ui.overviewState(c);
-  if (own) return own;
-  if (act.state === "sichert") return { text: tr("sichert"), cls: "run" };
-  if (act.state === "wartet") return { text: waitText[act.reason] || tr("wartet"), cls: "info" };
-  if (act.state === "verbunden") return { text: tr("verbunden"), cls: "info" };
-  if (r.transferring) return { text: tr("überträgt"), cls: "run" };
-  if (r.buffered) return { text: tr("gepuffert"), cls: "info" };
-  const waiting = ui.waitingState && ui.waitingState(c);
-  if (waiting) return waiting;
-  if (r.state === "leer") return { text: r.checkpoints ? tr("erstes Backup unvollständig") : (ui.emptyText && ui.emptyText(c)) || tr("wartet auf erstes Backup"), cls: "warn" };
-  if (r.state === "fehler" || m.state === "fehler") return { text: tr("Fehler"), cls: "bad" };
-  if (r.overdue) return { text: tr("überfällig"), cls: "bad" };
-  return { text: "ok", cls: "ok" };
-}
-
-function overviewLayout() {
-  return state.overview_layout || { groups: [], order: [], collapsed: [] };
-}
-
-function groupOrder() {
-  const chosen = overviewLayout().groups;
-  return [...chosen, ...(state.kinds || []).map((k) => k.kind).filter((k) => !chosen.includes(k))];
-}
-
-function overviewGroups() {
-  const order = overviewLayout().order;
-  const position = (name) => (order.includes(name) ? order.indexOf(name) : order.length);
-  const clients = state.clients.map((c, i) => ({ c, i }))
-    .sort((a, b) => position(a.c.name) - position(b.c.name) || a.i - b.i).map((x) => x.c);
-  return groupOrder().map((kind) => ({ kind, clients: clients.filter((c) => c.kind === kind) }))
-    .filter((g) => g.clients.length);
-}
-
-function moveButtons(what, id, first, last) {
-  if (!reordering) return "";
-  return `<span class="move"><button class="small ghost" data-move="${what}" data-id="${esc(id)}" data-step="-1" ${first ? "disabled" : ""}
-      aria-label="${tr("nach oben")}">▲</button><button class="small ghost" data-move="${what}" data-id="${esc(id)}" data-step="1" ${last ? "disabled" : ""}
-      aria-label="${tr("nach unten")}">▼</button></span>`;
-}
-
-function groupSummary(states) {
-  const problems = states.filter((s) => s.cls !== "ok");
-  if (!problems.length) return badge(tr("alle ok"), "ok");
-  const counted = new Map();
-  problems.sort((a, b) => LEVEL[b.cls] - LEVEL[a.cls]).forEach((s) => {
-    const seen = counted.get(s.text) || { ...s, n: 0 };
-    counted.set(s.text, { ...seen, n: seen.n + 1 });
-  });
-  return [...counted.values()].map((s) => badge(s.n > 1 ? `${s.n}× ${s.text}` : s.text, s.cls)).join(" ");
-}
-
-function renderRepos() {
-  const list = $("#repo-list");
-  $("#btn-reorder").classList.toggle("hidden", !state.clients.length);
-  $("#btn-reorder").textContent = reordering ? tr("Fertig") : tr("Reihenfolge ändern");
-  if (!state.clients.length) {
-    list.innerHTML = `<div class="card"><h2>${tr("Noch keine Clients")}</h2><p class="muted">${tr("Unter „Clients“ einen Rechner hinzufügen, der hierher sichern darf.")}</p>
-      <button onclick="show('clients'); openClientForm()">${tr("Client hinzufügen")}</button></div>`;
-    return;
-  }
-  const groups = overviewGroups();
-  const collapsed = overviewLayout().collapsed;
-  list.innerHTML = groups.map((g, gi) => {
-    const states = g.clients.map(overviewState);
-    return `<details class="group" data-kind="${esc(g.kind)}" ${collapsed.includes(g.kind) && !reordering ? "" : "open"}>
-      <summary class="row"><h2>${esc(kindInfo(g.kind).label || g.kind)} <span class="muted">${g.clients.length}</span></h2>
-        <span>${groupSummary(states)}${moveButtons("group", g.kind, gi === 0, gi === groups.length - 1)}</span></summary>
-      ${g.clients.map((c, ci) => repoCard(c, states[ci], ci === 0, ci === g.clients.length - 1)).join("")}
-    </details>`;
-  }).join("");
-  list.querySelectorAll("details.group").forEach((d) =>
-    d.addEventListener("toggle", () => { if (!reordering) setCollapsed(d.dataset.kind, !d.open); }));
-  list.querySelectorAll("[data-move]").forEach((b) =>
-    b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); move(b.dataset.move, b.dataset.id, Number(b.dataset.step)); }));
-  list.querySelectorAll("[data-shelly-now]").forEach((b) =>
-    b.addEventListener("click", () => backUpShellyNow(b.dataset.shellyNow)));
-  list.querySelectorAll("[data-run]").forEach((b) =>
-    b.addEventListener("click", () => run(b.dataset.run, b.dataset.name)));
-  list.querySelectorAll("[data-backups]").forEach((b) =>
-    b.addEventListener("click", () => { bkFilter = b.dataset.backups; show("backups"); }));
-}
-
-function repoCard(c, st, first, last) {
+function repoCard(c, st, tools) {
   const r = state.repos[c.name] || {};
   const m = r.maintenance || {};
   const act = r.active || {};
@@ -317,7 +226,7 @@ function repoCard(c, st, first, last) {
   const kindError = ui.error ? ui.error(c) : "";
   const err = r.error || (m.state === "fehler" ? m.message : "") || kindError;
   return `<div class="card" data-client="${esc(c.name)}">
-      <div class="row"><h2>${esc(clientTitle(c))} ${info.badge ? badge(info.badge, "info") : ""}</h2><span>${badge(st.text, st.cls)}${moveButtons("client", c.name, first, last)}</span></div>
+      <div class="row"><h2>${esc(clientTitle(c))} ${info.badge ? badge(info.badge, "info") : ""}</h2><span>${badge(st.text, st.cls)}${tools}</span></div>
       <div class="kv">
         <div><span>${tr("Letztes Backup")}</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
         <div><span>${tr("Archive")}</span><b>${r.archives ?? 0}${r.checkpoints ? ` ${tr("+ {checkpoints} unvollst.", { checkpoints: r.checkpoints })}` : ""}${buf && buf.archives ? ` ${tr("+ {archives} gepuffert", { archives: buf.archives })}` : ""}</b></div>
@@ -338,42 +247,7 @@ function repoCard(c, st, first, last) {
       </div></div>`;
 }
 
-function swapped(list, item, step) {
-  const i = list.indexOf(item);
-  const j = i + step;
-  if (i < 0 || j < 0 || j >= list.length) return list;
-  const copy = [...list];
-  [copy[i], copy[j]] = [copy[j], copy[i]];
-  return copy;
-}
-
-async function move(what, id, step) {
-  const groups = overviewGroups();
-  const layout = overviewLayout();
-  let change;
-  if (what === "group") {
-    const shown = swapped(groups.map((g) => g.kind), id, step);
-    change = { groups: [...shown, ...groupOrder().filter((k) => !shown.includes(k))] };
-  } else {
-    change = { order: groups.flatMap((g) => swapped(g.clients.map((c) => c.name), id, step)) };
-  }
-  await saveLayout({ ...layout, ...change });
-}
-
-async function setCollapsed(kind, isCollapsed) {
-  const layout = overviewLayout();
-  const others = layout.collapsed.filter((k) => k !== kind);
-  if (isCollapsed === layout.collapsed.includes(kind)) return;
-  await saveLayout({ ...layout, collapsed: isCollapsed ? [...others, kind] : others });
-}
-
-async function saveLayout(layout) {
-  state.overview_layout = layout;
-  renderRepos();
-  try { state.overview_layout = await api("overview-layout", "POST", layout); } catch (e) { alert(e.message); load(); }
-}
-
-$("#btn-reorder").addEventListener("click", () => { reordering = !reordering; renderRepos(); });
+setUpOverview();
 
 function renderJobs() {
   const jobs = state.jobs || [];
