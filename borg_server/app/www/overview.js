@@ -15,6 +15,7 @@ const FIELD_OPS = { kind: ["is"], name: ["is", "contains", "starts", "ends"], st
 const STATE_LABELS = { ok: tr("ok"), problem: tr("hat ein Problem"), active: tr("ist gerade aktiv") };
 let customizing = false;
 let draft = null;
+const openNow = {};
 
 function overviewState(c) {
   const r = state.repos[c.name] || {};
@@ -38,11 +39,11 @@ function overviewState(c) {
 }
 
 function overviewLayout() {
-  return state.overview_layout || { groups: null, assign: {}, order: [], collapsed: [] };
+  return state.overview_layout || { groups: null, assign: {}, order: [] };
 }
 
 function kindGroups() {
-  return (state.kinds || []).map((k) => ({ id: "art-" + k.kind, name: k.label, match: "any", sort: "manual",
+  return (state.kinds || []).map((k) => ({ id: "art-" + k.kind, name: k.label, match: "any", sort: "manual", folded: false,
     rules: [{ field: "kind", op: "is", value: k.kind }] }));
 }
 
@@ -122,7 +123,8 @@ function groupChoice(c) {
 function groupHead(g, gi, count, manage, summary) {
   const tools = manage && g.id !== REST
     ? `${moveButtons("group", g.id, gi === 0, gi === count - 1)}<button class="small ghost" data-edit-group="${esc(g.id)}">${tr("Bearbeiten")}</button>` : "";
-  const sorted = manage && g.sort !== "manual" ? ` <span class="muted">· ${esc(SORT_LABELS[g.sort])}</span>` : "";
+  const notes = manage ? [g.sort !== "manual" ? SORT_LABELS[g.sort] : "", g.folded ? tr("anfangs eingeklappt") : ""].filter(Boolean) : [];
+  const sorted = notes.length ? ` <span class="muted">· ${esc(notes.join(" · "))}</span>` : "";
   return `<summary class="row"><h2>${esc(g.name)} <span class="muted">${g.clients.length}</span>${sorted}</h2>
     <span class="group-tools">${summary ? groupSummary(g.states) : ""}${tools}</span></summary>`;
 }
@@ -133,9 +135,8 @@ function clientTools(g, c, ci) {
 
 function groupedHtml(groups, card, manage, summary) {
   const movable = groups.filter((g) => g.id !== REST).length;
-  const collapsed = overviewLayout().collapsed;
   const newGroup = manage ? (draft && draft.isNew ? groupEditor() : `<div class="actions"><button class="small ghost" id="btn-add-group">${tr("Gruppe hinzufügen")}</button></div>`) : "";
-  return newGroup + groups.map((g, gi) => `<details class="group" data-group="${esc(g.id)}" ${collapsed.includes(g.id) && !manage ? "" : "open"}>
+  return newGroup + groups.map((g, gi) => `<details class="group" data-group="${esc(g.id)}" ${manage || isOpen(g) ? "open" : ""}>
       ${groupHead(g, gi, movable, manage, summary)}
       ${manage && draft && !draft.isNew && draft.id === g.id ? groupEditor() : ""}
       ${g.clients.map((c, ci) => card(c, g.states[ci], manage ? clientTools(g, c, ci) : "")).join("")}
@@ -211,6 +212,7 @@ function groupEditor() {
       <label>${tr("Name")}<input data-g="name" maxlength="40" value="${esc(draft.name)}"></label>
       <label>${tr("Sortierung")}<select data-g="sort">${options(Object.keys(SORT_LABELS), SORT_LABELS, draft.sort)}</select></label>
     </div>
+    <label class="check"><input type="checkbox" data-g="folded" ${draft.folded ? "checked" : ""}> ${tr("Anfangs eingeklappt")}</label>
     <label>${tr("Automatisch hierher, wenn")}<select data-g="match">${options(["any", "all"], { any: tr("eine Regel passt"), all: tr("alle Regeln passen") }, draft.match)}</select></label>
     <div class="rules">${rules || `<small>${tr("Keine Regeln: nur von Hand zugeordnete Clients.")}</small>`}</div>
     <button class="small ghost" type="button" data-add-rule>${tr("+ Regel")}</button>
@@ -225,7 +227,7 @@ function groupEditor() {
 
 function readGroupEditor(editor) {
   const g = (f) => $(`[data-g="${f}"]`, editor).value;
-  draft = { ...draft, name: g("name"), sort: g("sort"), match: g("match"),
+  draft = { ...draft, name: g("name"), sort: g("sort"), match: g("match"), folded: $('[data-g="folded"]', editor).checked,
     rules: draft.rules.map((r, i) => {
       const f = (name) => $(`[data-rule="${i}"][data-f="${name}"]`, editor).value;
       return { field: f("field"), op: f("op"), value: f("value") };
@@ -250,7 +252,7 @@ function bindGroupEditor(editor) {
 
 function editGroup(id) {
   const g = id && groupList().find((x) => x.id === id);
-  draft = g ? JSON.parse(JSON.stringify(g)) : { id: "g-" + Date.now().toString(36), isNew: true, name: "", match: "any", sort: "manual", rules: [] };
+  draft = g ? JSON.parse(JSON.stringify(g)) : { id: "g-" + Date.now().toString(36), isNew: true, name: "", match: "any", sort: "manual", folded: false, rules: [] };
   renderGrouped();
   const name = $("#client-list .group-edit [data-g=name]");
   if (name) name.focus();
@@ -263,6 +265,7 @@ async function saveGroup() {
   const groups = isNew ? [group, ...groupList()] : groupList().map((g) => (g.id === group.id ? group : g));
   try {
     await saveLayout({ ...overviewLayout(), groups }, true);
+    delete openNow[group.id];
     draft = null;
     renderGrouped();
   } catch (e) {
@@ -308,13 +311,13 @@ async function assignClient(name, groupId) {
   await saveLayout({ ...layout, groups: groupList(), assign });
 }
 
-async function setCollapsed(id, isCollapsed) {
-  const layout = overviewLayout();
-  if (isCollapsed === layout.collapsed.includes(id)) return;
-  const others = layout.collapsed.filter((k) => k !== id);
-  state.overview_layout = { ...layout, collapsed: isCollapsed ? [...others, id] : others };
+function isOpen(g) {
+  return g.id in openNow ? openNow[g.id] : !g.folded;
+}
+
+function setCollapsed(id, isCollapsed) {
+  openNow[id] = !isCollapsed;
   syncCollapsed(id, isCollapsed);
-  try { state.overview_layout = await api("overview-layout", "POST", { collapsed: state.overview_layout.collapsed }); } catch (e) { alert(e.message); }
 }
 
 function syncCollapsed(id, isCollapsed) {

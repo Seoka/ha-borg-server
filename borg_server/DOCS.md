@@ -69,11 +69,12 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
   Clients), überfällig, Fehler.
 - **Gruppen**: Am Anfang steht je Art eine Gruppe (Home Assistant,
   Rechner/Server, Handy/Gerät, Shelly, Fritzbox). Ein Klick auf den
-  Gruppennamen klappt die Gruppe ein oder aus; eingeklappt zeigt sie nur, ob
-  alle ok sind bzw. welche Zustände es gibt.
+  Gruppennamen klappt die Gruppe ein oder aus; eingeklappt zeigt sie in der
+  Übersicht nur, ob alle ok sind bzw. welche Zustände es gibt.
 - **Gruppen verwalten** (Seite „Clients“): Der Knopf blendet die Werkzeuge ein.
   - „Gruppe hinzufügen“ bzw. „Bearbeiten“: Name, Sortierung (von Hand, nach
-    Name, neuestes Backup zuerst, Probleme zuerst) und Regeln. Eine Regel
+    Name, neuestes Backup zuerst, Probleme zuerst), ob die Gruppe beim Öffnen
+    der Seite eingeklappt ist, und Regeln. Eine Regel
     prüft die Art, den Namen (ist, enthält, beginnt mit, endet auf; Groß-
     und Kleinschreibung egal) oder den Zustand (ok, hat ein Problem, ist
     gerade aktiv). Wahlweise muss eine Regel passen oder alle.
@@ -85,8 +86,9 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
     Neue Gruppen stehen oben. Eine Gruppe nach Zustand (z. B. „Probleme“)
     ganz oben sammelt alles, was gerade nicht stimmt.
   - Alles speichert die App sofort (für alle Browser gleich).
-- Übersicht und „Clients“ zeigen dieselben Gruppen in derselben Reihenfolge;
-  eingeklappte Gruppen sind auf beiden Seiten dieselben.
+- Übersicht und „Clients“ zeigen dieselben Gruppen in derselben Reihenfolge.
+  Ein- und Ausklappen per Klick gilt auf beiden Seiten, bis die Seite neu
+  geladen wird; danach gilt wieder „anfangs eingeklappt“ der Gruppe.
 - Buttons „Wartung jetzt“ (prune je Client, compact, am Prüftag check) und
   „Prüfung jetzt“; je Client „Aufräumen“.
 

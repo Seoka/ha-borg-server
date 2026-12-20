@@ -338,16 +338,15 @@ def _source(st, kind):
 
 def test_overview_layout_follows_clients_and_groups(st, ssh_key):
     st.upsert({"name": "seoka", "public_key": ssh_key})
-    assert st.overview_layout() == {"groups": None, "assign": {}, "order": [], "collapsed": []}
-    st.set_overview_layout({"order": ["seoka", "weg", "seoka", "homeassistant"], "collapsed": ["art-ssh", "art-fehlt"],
-                            "assign": {"seoka": "rest", "weg": "rest", "homeassistant": "g-nix"}})
-    assert st.overview_layout() == {"groups": None, "assign": {"seoka": "rest"}, "order": ["seoka", "homeassistant"],
-                                    "collapsed": ["art-ssh"]}
+    assert st.overview_layout() == {"groups": None, "assign": {}, "order": []}
+    st.set_overview_layout({"order": ["seoka", "weg", "seoka", "homeassistant"],
+                            "assign": {"seoka": "rest", "weg": "art-ssh", "homeassistant": "g-nix"}})
+    assert st.overview_layout() == {"groups": None, "assign": {"seoka": "rest"}, "order": ["seoka", "homeassistant"]}
     haus = {"id": "g-haus", "name": " Haus ", "rules": [{"field": "name", "op": "contains", "value": " sEo "}]}
-    saved = st.set_overview_layout({"groups": [haus], "assign": {"seoka": "g-haus"}, "collapsed": ["g-haus", "art-ssh"]})
-    assert saved["groups"] == [{"id": "g-haus", "name": "Haus", "match": "any", "sort": "manual",
+    saved = st.set_overview_layout({"groups": [haus], "assign": {"seoka": "g-haus"}})
+    assert saved["groups"] == [{"id": "g-haus", "name": "Haus", "match": "any", "sort": "manual", "folded": False,
                                 "rules": [{"field": "name", "op": "contains", "value": "sEo"}]}]
-    assert saved["assign"] == {"seoka": "g-haus"} and saved["collapsed"] == ["g-haus"]
+    assert saved["assign"] == {"seoka": "g-haus"}
     st.set_settings({"buffer_gib": 3})
     assert st.overview_layout()["groups"][0]["name"] == "Haus"
     st.delete("seoka")
@@ -355,12 +354,12 @@ def test_overview_layout_follows_clients_and_groups(st, ssh_key):
     assert st.set_overview_layout({"groups": None})["groups"] is None
 
 
-GOOD_GROUP = {"id": "g-1", "name": "Haus", "match": "all", "sort": "state",
+GOOD_GROUP = {"id": "g-1", "name": "Haus", "match": "all", "sort": "state", "folded": True,
               "rules": [{"field": "kind", "op": "is", "value": "shelly"}, {"field": "state", "op": "is", "value": "problem"}]}
 
 
 @pytest.mark.parametrize("data", [
-    [], {"order": "seoka"}, {"collapsed": [1]}, {"order": ["x"] * 501}, {"assign": []}, {"assign": {"a": 1}},
+    [], {"order": "seoka"}, {"order": [1]}, {"order": ["x"] * 501}, {"assign": []}, {"assign": {"a": 1}},
     {"groups": "x"}, {"groups": ["x"]}, {"groups": [GOOD_GROUP] * 2}, {"groups": [{**GOOD_GROUP, "id": "Gross"}]},
     {"groups": [{**GOOD_GROUP, "id": "rest"}]}, {"groups": [{**GOOD_GROUP, "name": " "}]},
     {"groups": [{**GOOD_GROUP, "name": "x" * 41}]}, {"groups": [{**GOOD_GROUP, "match": "manchmal"}]},

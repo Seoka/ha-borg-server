@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Eigene Gruppen der Übersicht: Name, Regeln, Sortierung, Reihenfolge und eingeklappte Gruppen.
+"""Eigene Gruppen der Übersicht: Name, Regeln, Sortierung, anfangs eingeklappt und Reihenfolge.
 
 Gespeichert in settings.json unter ``overview_layout``. Die Regeln wertet die Oberfläche aus (sie kennt
 den Zustand jedes Clients); hier wird nur geprüft und bereinigt. ``groups`` ist None, solange niemand
@@ -41,8 +41,7 @@ def layout(stored, clients):
     assign = stored.get("assign") if isinstance(stored.get("assign"), dict) else {}
     return {"groups": groups,
             "assign": {n: g for n, g in assign.items() if n in names and g in group_ids},
-            "order": _known_unique(stored.get("order"), names),
-            "collapsed": _known_unique(stored.get("collapsed"), group_ids)}
+            "order": _known_unique(stored.get("order"), names)}
 
 
 def validated(data, current):
@@ -54,9 +53,8 @@ def validated(data, current):
         result["groups"] = None if data["groups"] is None else _groups(data["groups"])
     if "assign" in data:
         result["assign"] = _assign(data["assign"])
-    for key in ("order", "collapsed"):
-        if key in data:
-            result[key] = _strings(data[key])
+    if "order" in data:
+        result["order"] = _strings(data["order"])
     return result
 
 
@@ -110,7 +108,8 @@ def _group(value):
     sort = value.get("sort") or "manual"
     if match not in MATCHES or sort not in SORTS:
         _reject()
-    return {"id": group_id, "name": name, "match": match, "sort": sort, "rules": [_rule(r) for r in rules]}
+    return {"id": group_id, "name": name, "match": match, "sort": sort, "folded": value.get("folded") is True,
+            "rules": [_rule(r) for r in rules]}
 
 
 def _rule(value):
