@@ -1,6 +1,7 @@
 "use strict";
 
-// Übersicht: Clients in eigenen Gruppen (Gegenstück zu borgsrv/overview.py). Ein Client kommt in die
+// Clients in eigenen Gruppen, in der Übersicht und unter „Clients“ (Gegenstück zu borgsrv/overview.py).
+// Verwaltet werden die Gruppen unter „Clients“ („Gruppen verwalten“). Ein Client kommt in die
 // Gruppe, der er von Hand zugeordnet ist, sonst in die erste Gruppe, deren Regeln passen, sonst nach
 // „Ohne Gruppe“. Solange niemand Gruppen angelegt hat, gibt es eine Gruppe je Art.
 
@@ -118,51 +119,50 @@ function groupChoice(c) {
     `<option value="${esc(id)}" ${id === chosen ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>`;
 }
 
-function groupHead(g, gi, count) {
-  const tools = customizing && g.id !== REST
+function groupHead(g, gi, count, manage, summary) {
+  const tools = manage && g.id !== REST
     ? `${moveButtons("group", g.id, gi === 0, gi === count - 1)}<button class="small ghost" data-edit-group="${esc(g.id)}">${tr("Bearbeiten")}</button>` : "";
-  const sorted = customizing && g.sort !== "manual" ? ` <span class="muted">· ${esc(SORT_LABELS[g.sort])}</span>` : "";
+  const sorted = manage && g.sort !== "manual" ? ` <span class="muted">· ${esc(SORT_LABELS[g.sort])}</span>` : "";
   return `<summary class="row"><h2>${esc(g.name)} <span class="muted">${g.clients.length}</span>${sorted}</h2>
-    <span class="group-tools">${groupSummary(g.states)}${tools}</span></summary>`;
+    <span class="group-tools">${summary ? groupSummary(g.states) : ""}${tools}</span></summary>`;
+}
+
+function clientTools(g, c, ci) {
+  return `${groupChoice(c)}${g.sort === "manual" ? moveButtons("client", c.name, ci === 0, ci === g.clients.length - 1) : ""}`;
+}
+
+function groupedHtml(groups, card, manage, summary) {
+  const movable = groups.filter((g) => g.id !== REST).length;
+  const collapsed = overviewLayout().collapsed;
+  const newGroup = manage ? (draft && draft.isNew ? groupEditor() : `<div class="actions"><button class="small ghost" id="btn-add-group">${tr("Gruppe hinzufügen")}</button></div>`) : "";
+  return newGroup + groups.map((g, gi) => `<details class="group" data-group="${esc(g.id)}" ${collapsed.includes(g.id) && !manage ? "" : "open"}>
+      ${groupHead(g, gi, movable, manage, summary)}
+      ${manage && draft && !draft.isNew && draft.id === g.id ? groupEditor() : ""}
+      ${g.clients.map((c, ci) => card(c, g.states[ci], manage ? clientTools(g, c, ci) : "")).join("")}
+    </details>`).join("");
 }
 
 function renderRepos() {
   const list = $("#repo-list");
-  $("#btn-reorder").classList.toggle("hidden", !state.clients.length);
-  $("#btn-reorder").textContent = customizing ? tr("Fertig") : tr("Anpassen");
   if (!state.clients.length) {
     list.innerHTML = `<div class="card"><h2>${tr("Noch keine Clients")}</h2><p class="muted">${tr("Unter „Clients“ einen Rechner hinzufügen, der hierher sichern darf.")}</p>
       <button onclick="show('clients'); openClientForm()">${tr("Client hinzufügen")}</button></div>`;
     return;
   }
-  const groups = overviewGroups();
-  const movable = groups.filter((g) => g.id !== REST).length;
-  const collapsed = overviewLayout().collapsed;
-  const newGroup = customizing ? (draft && draft.isNew ? groupEditor() : `<div class="actions"><button class="small ghost" id="btn-add-group">${tr("Gruppe hinzufügen")}</button></div>`) : "";
-  list.innerHTML = newGroup + groups.map((g, gi) => `<details class="group" data-group="${esc(g.id)}" ${collapsed.includes(g.id) && !customizing ? "" : "open"}>
-      ${groupHead(g, gi, movable)}
-      ${draft && !draft.isNew && draft.id === g.id ? groupEditor() : ""}
-      ${g.clients.map((c, ci) => repoCard(c, g.states[ci], customizing
-        ? `${groupChoice(c)}${g.sort === "manual" ? moveButtons("client", c.name, ci === 0, ci === g.clients.length - 1) : ""}` : "")).join("")}
-    </details>`).join("");
-  bindOverview(list);
-}
-
-function groupedCards(groups, card) {
-  const collapsed = overviewLayout().collapsed;
-  return groups.map((g) => `<details class="group" data-group="${esc(g.id)}" ${collapsed.includes(g.id) ? "" : "open"}>
-      <summary class="row"><h2>${esc(g.name)} <span class="muted">${g.clients.length}</span></h2></summary>
-      ${g.clients.map(card).join("")}
-    </details>`).join("");
-}
-
-function bindCollapse(list) {
-  list.querySelectorAll("details.group").forEach((d) =>
-    d.addEventListener("toggle", () => { if (!customizing) setCollapsed(d.dataset.group, !d.open); }));
-}
-
-function bindOverview(list) {
+  list.innerHTML = groupedHtml(overviewGroups(false), repoCard, false, true);
   bindCollapse(list);
+  list.querySelectorAll("[data-shelly-now]").forEach((b) =>
+    b.addEventListener("click", () => backUpShellyNow(b.dataset.shellyNow)));
+  list.querySelectorAll("[data-run]").forEach((b) =>
+    b.addEventListener("click", () => run(b.dataset.run, b.dataset.name)));
+  list.querySelectorAll("[data-backups]").forEach((b) =>
+    b.addEventListener("click", () => { bkFilter = b.dataset.backups; show("backups"); }));
+}
+
+function renderClientGroups(list, card) {
+  $("#btn-groups").textContent = customizing ? tr("Fertig") : tr("Gruppen verwalten");
+  list.innerHTML = groupedHtml(overviewGroups(), card, customizing, false);
+  bindCollapse(list, customizing);
   list.querySelectorAll("summary button").forEach((b) => b.addEventListener("click", (ev) => ev.preventDefault()));
   list.querySelectorAll("[data-move]").forEach((b) =>
     b.addEventListener("click", () => move(b.dataset.move, b.dataset.id, Number(b.dataset.step))));
@@ -174,12 +174,16 @@ function bindOverview(list) {
   if (add) add.addEventListener("click", () => editGroup(null));
   const editor = $(".group-edit", list);
   if (editor) bindGroupEditor(editor);
-  list.querySelectorAll("[data-shelly-now]").forEach((b) =>
-    b.addEventListener("click", () => backUpShellyNow(b.dataset.shellyNow)));
-  list.querySelectorAll("[data-run]").forEach((b) =>
-    b.addEventListener("click", () => run(b.dataset.run, b.dataset.name)));
-  list.querySelectorAll("[data-backups]").forEach((b) =>
-    b.addEventListener("click", () => { bkFilter = b.dataset.backups; show("backups"); }));
+}
+
+function renderGrouped() {
+  renderRepos();
+  renderClients();
+}
+
+function bindCollapse(list, manage = false) {
+  list.querySelectorAll("details.group").forEach((d) =>
+    d.addEventListener("toggle", () => { if (!manage) setCollapsed(d.dataset.group, !d.open); }));
 }
 
 function options(values, labels, chosen) {
@@ -229,7 +233,7 @@ function readGroupEditor(editor) {
 }
 
 function bindGroupEditor(editor) {
-  const redraw = (change) => { readGroupEditor(editor); change(); renderRepos(); };
+  const redraw = (change) => { readGroupEditor(editor); change(); renderGrouped(); };
   editor.querySelectorAll('[data-f="field"]').forEach((s) => s.addEventListener("change", () => redraw(() => {
     const rule = draft.rules[s.dataset.rule];
     rule.op = FIELD_OPS[rule.field][0];
@@ -238,7 +242,7 @@ function bindGroupEditor(editor) {
   $("[data-add-rule]", editor).addEventListener("click", () => redraw(() => draft.rules.push({ field: "name", op: "contains", value: "" })));
   editor.querySelectorAll("[data-remove-rule]").forEach((b) =>
     b.addEventListener("click", () => redraw(() => draft.rules.splice(Number(b.dataset.removeRule), 1))));
-  $("[data-cancel-group]", editor).addEventListener("click", () => { draft = null; renderRepos(); });
+  $("[data-cancel-group]", editor).addEventListener("click", () => { draft = null; renderGrouped(); });
   $("[data-save-group]", editor).addEventListener("click", () => { readGroupEditor(editor); saveGroup(); });
   const remove = $("[data-delete-group]", editor);
   if (remove) remove.addEventListener("click", deleteGroup);
@@ -247,8 +251,8 @@ function bindGroupEditor(editor) {
 function editGroup(id) {
   const g = id && groupList().find((x) => x.id === id);
   draft = g ? JSON.parse(JSON.stringify(g)) : { id: "g-" + Date.now().toString(36), isNew: true, name: "", match: "any", sort: "manual", rules: [] };
-  renderRepos();
-  const name = $(".group-edit [data-g=name]");
+  renderGrouped();
+  const name = $("#client-list .group-edit [data-g=name]");
   if (name) name.focus();
 }
 
@@ -260,7 +264,7 @@ async function saveGroup() {
   try {
     await saveLayout({ ...overviewLayout(), groups }, true);
     draft = null;
-    renderRepos();
+    renderGrouped();
   } catch (e) {
     $("#group-error").textContent = e.message;
     $("#group-error").classList.remove("hidden");
@@ -322,7 +326,7 @@ function syncCollapsed(id, isCollapsed) {
 async function saveLayout(layout, rethrow = false) {
   const before = state.overview_layout;
   state.overview_layout = layout;
-  renderRepos();
+  renderGrouped();
   try {
     state.overview_layout = await api("overview-layout", "POST", layout);
   } catch (e) {
@@ -330,9 +334,9 @@ async function saveLayout(layout, rethrow = false) {
     if (rethrow) throw e;
     alert(e.message);
   }
-  renderRepos();
+  renderGrouped();
 }
 
 function setUpOverview() {
-  $("#btn-reorder").addEventListener("click", () => { customizing = !customizing; draft = null; renderRepos(); });
+  $("#btn-groups").addEventListener("click", () => { customizing = !customizing; draft = null; renderClients(); });
 }

@@ -71,7 +71,7 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
   Rechner/Server, Handy/Gerät, Shelly, Fritzbox). Ein Klick auf den
   Gruppennamen klappt die Gruppe ein oder aus; eingeklappt zeigt sie nur, ob
   alle ok sind bzw. welche Zustände es gibt.
-- **Anpassen**: Der Knopf blendet die Werkzeuge ein.
+- **Gruppen verwalten** (Seite „Clients“): Der Knopf blendet die Werkzeuge ein.
   - „Gruppe hinzufügen“ bzw. „Bearbeiten“: Name, Sortierung (von Hand, nach
     Name, neuestes Backup zuerst, Probleme zuerst) und Regeln. Eine Regel
     prüft die Art, den Namen (ist, enthält, beginnt mit, endet auf; Groß-
@@ -85,7 +85,7 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
     Neue Gruppen stehen oben. Eine Gruppe nach Zustand (z. B. „Probleme“)
     ganz oben sammelt alles, was gerade nicht stimmt.
   - Alles speichert die App sofort (für alle Browser gleich).
-- Die Seite „Clients“ zeigt dieselben Gruppen in derselben Reihenfolge;
+- Übersicht und „Clients“ zeigen dieselben Gruppen in derselben Reihenfolge;
   eingeklappte Gruppen sind auf beiden Seiten dieselben.
 - Buttons „Wartung jetzt“ (prune je Client, compact, am Prüftag check) und
   „Prüfung jetzt“; je Client „Aufräumen“.

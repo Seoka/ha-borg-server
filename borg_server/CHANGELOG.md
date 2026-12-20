@@ -4,7 +4,7 @@
 
 - **Übersicht mit eigenen Gruppen**: Die Clients stehen in der Übersicht in
   Gruppen, die sich einklappen lassen und dann eine Kurzfassung der Zustände
-  zeigen. Unter „Anpassen“ lassen sich Gruppen anlegen, benennen, sortieren
+  zeigen. Unter „Clients“ → „Gruppen verwalten“ lassen sich Gruppen anlegen, benennen, sortieren
   und mit Regeln füllen (Art, Name, Zustand); Clients lassen sich auch von
   Hand zuordnen und per Pfeil verschieben. Zu Beginn gibt es je Art eine
   Gruppe. Die Seite „Clients“ zeigt dieselben Gruppen.

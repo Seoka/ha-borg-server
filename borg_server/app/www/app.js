@@ -80,7 +80,7 @@ function renderDevelop() {
 async function load() {
   try {
     state = await api("state");
-    renderDevelop(); renderBanner(); renderServer(); if (!customizing) renderRepos(); renderJobs(); renderClients();
+    renderDevelop(); renderBanner(); renderServer(); renderRepos(); renderJobs(); if (!customizing) renderClients();
   } catch (e) {
     $("#banner").textContent = `${tr("Keine Verbindung zur App:")} ` + e.message;
     $("#banner").classList.remove("hidden");
@@ -327,12 +327,12 @@ function portMissing(c) {
 }
 
 function renderClients() {
-  $("#client-list").innerHTML = groupedCards(overviewGroups(false), (c) => {
+  renderClientGroups($("#client-list"), (c, st, tools) => {
     const ui = kindUi(c.kind);
     const info = kindInfo(c.kind);
     return `
     <div class="card">
-      <div class="row"><h2>${esc(clientTitle(c))}</h2><span>${badge(info.label || c.kind, "info")}</span></div>
+      <div class="row"><h2>${esc(clientTitle(c))}</h2><span>${badge(info.label || c.kind, "info")}${tools}</span></div>
       <div class="kv">
         <div><span>${tr("Aufbewahrung")}</span><b>${esc(c.retention_text || RETENTION[c.retention] || c.retention)}</b></div>
         ${info.shows_allowed === false ? "" : `<div><span>${tr("Erlaubt von")}</span><b>${esc(allowedText(c))}</b></div>`}
@@ -348,7 +348,6 @@ function renderClients() {
         ${c.local ? "" : `<button class="small ghost" data-del="${esc(c.name)}">${tr("Zugang entfernen")}</button>`}
       </div></div>`;
   });
-  bindCollapse($("#client-list"));
   document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openClientForm(b.dataset.edit)));
   document.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", () => showSetup(b.dataset.setup)));
   document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteClient(b.dataset.del)));
