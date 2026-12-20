@@ -85,6 +85,8 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
     Neue Gruppen stehen oben. Eine Gruppe nach Zustand (z. B. „Probleme“)
     ganz oben sammelt alles, was gerade nicht stimmt.
   - Alles speichert die App sofort (für alle Browser gleich).
+- Die Seite „Clients“ zeigt dieselben Gruppen in derselben Reihenfolge;
+  eingeklappte Gruppen sind auf beiden Seiten dieselben.
 - Buttons „Wartung jetzt“ (prune je Client, compact, am Prüftag check) und
   „Prüfung jetzt“; je Client „Aufräumen“.
 

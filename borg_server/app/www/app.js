@@ -327,7 +327,7 @@ function portMissing(c) {
 }
 
 function renderClients() {
-  $("#client-list").innerHTML = state.clients.map((c) => {
+  $("#client-list").innerHTML = groupedCards(overviewGroups(false), (c) => {
     const ui = kindUi(c.kind);
     const info = kindInfo(c.kind);
     return `
@@ -347,7 +347,8 @@ function renderClients() {
         ${ui.listActions ? ui.listActions(c) : ""}
         ${c.local ? "" : `<button class="small ghost" data-del="${esc(c.name)}">${tr("Zugang entfernen")}</button>`}
       </div></div>`;
-  }).join("");
+  });
+  bindCollapse($("#client-list"));
   document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openClientForm(b.dataset.edit)));
   document.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", () => showSetup(b.dataset.setup)));
   document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteClient(b.dataset.del)));

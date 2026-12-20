@@ -80,7 +80,7 @@ function sortClients(clients, sort, states) {
   return [...clients].sort(compare);
 }
 
-function overviewGroups() {
+function overviewGroups(withEmpty = customizing) {
   const groups = groupList();
   const assign = overviewLayout().assign;
   const states = Object.fromEntries(state.clients.map((c) => [c.name, overviewState(c)]));
@@ -89,7 +89,7 @@ function overviewGroups() {
     : (groups.find((g) => groupMatches(g, c, states[c.name])) || { id: REST }).id);
   const rest = { id: REST, name: tr("Ohne Gruppe"), sort: "manual", rules: [] };
   return [...groups, rest].map((g) => ({ ...g, clients: sortClients(state.clients.filter((c) => home(c) === g.id), g.sort, states) }))
-    .filter((g) => g.clients.length || (customizing && g.id !== REST))
+    .filter((g) => g.clients.length || (withEmpty && g.id !== REST))
     .map((g) => ({ ...g, states: g.clients.map((c) => states[c.name]) }));
 }
 
@@ -148,9 +148,21 @@ function renderRepos() {
   bindOverview(list);
 }
 
-function bindOverview(list) {
+function groupedCards(groups, card) {
+  const collapsed = overviewLayout().collapsed;
+  return groups.map((g) => `<details class="group" data-group="${esc(g.id)}" ${collapsed.includes(g.id) ? "" : "open"}>
+      <summary class="row"><h2>${esc(g.name)} <span class="muted">${g.clients.length}</span></h2></summary>
+      ${g.clients.map(card).join("")}
+    </details>`).join("");
+}
+
+function bindCollapse(list) {
   list.querySelectorAll("details.group").forEach((d) =>
     d.addEventListener("toggle", () => { if (!customizing) setCollapsed(d.dataset.group, !d.open); }));
+}
+
+function bindOverview(list) {
+  bindCollapse(list);
   list.querySelectorAll("summary button").forEach((b) => b.addEventListener("click", (ev) => ev.preventDefault()));
   list.querySelectorAll("[data-move]").forEach((b) =>
     b.addEventListener("click", () => move(b.dataset.move, b.dataset.id, Number(b.dataset.step))));
@@ -296,7 +308,15 @@ async function setCollapsed(id, isCollapsed) {
   const layout = overviewLayout();
   if (isCollapsed === layout.collapsed.includes(id)) return;
   const others = layout.collapsed.filter((k) => k !== id);
-  await saveLayout({ ...layout, collapsed: isCollapsed ? [...others, id] : others });
+  state.overview_layout = { ...layout, collapsed: isCollapsed ? [...others, id] : others };
+  syncCollapsed(id, isCollapsed);
+  try { state.overview_layout = await api("overview-layout", "POST", { collapsed: state.overview_layout.collapsed }); } catch (e) { alert(e.message); }
+}
+
+function syncCollapsed(id, isCollapsed) {
+  document.querySelectorAll(`details.group[data-group="${CSS.escape(id)}"]`).forEach((d) => {
+    if (d.open === isCollapsed) d.open = !isCollapsed;
+  });
 }
 
 async function saveLayout(layout, rethrow = false) {
