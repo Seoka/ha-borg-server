@@ -135,3 +135,20 @@ label.inline input[type=checkbox] { width: auto; margin: 0; }
 .sync-pair code { word-break: break-all; }
 .pending { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap;
   border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 6px 0; }
+details.group { margin: 0 0 12px; }
+details.group > summary { list-style: none; color: var(--fg); font-weight: 400; align-items: center; padding: 6px 2px 8px; }
+details.group > summary::-webkit-details-marker { display: none; }
+details.group > summary h2 { margin: 0; }
+details.group > summary h2::before { content: "▸"; display: inline-block; width: 1.1em; color: var(--muted); transition: transform .15s; }
+details.group[open] > summary h2::before { transform: rotate(90deg); }
+details.group > summary h2 .muted { font-weight: 400; font-size: 14px; }
+.move { display: inline-flex; gap: 4px; margin-left: 8px; vertical-align: middle; }
+.move button { padding: 2px 9px; }
+.group-tools { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.group-tools .move { margin-left: 2px; }
+.group-choice { display: inline-flex; margin-left: 8px; font-size: 13px; }
+.group-choice select { padding: 3px 6px; font-size: 13px; }
+.group-edit { border-color: var(--accent); }
+.group-edit .rule { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(90px, 1fr) minmax(120px, 2fr) auto; gap: 8px; align-items: center; margin: 6px 0; }
+.group-edit .rule select, .group-edit .rule input { margin: 0; }
+@media (max-width: 560px) { .group-edit .rule { grid-template-columns: 1fr 1fr auto; } .group-edit .rule > :nth-child(3) { grid-column: 1 / 3; } }

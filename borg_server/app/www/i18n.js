@@ -62,6 +62,7 @@ async function startApp() {
   document.documentElement.lang = I18N.language;
   translatePage(document.body);
   await loadScript("kinds.js");
+  await loadScript("overview.js");
   await loadScript("app.js");
 }
 

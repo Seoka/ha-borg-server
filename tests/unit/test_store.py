@@ -333,3 +333,49 @@ def test_key_since_falls_back_to_created_at(ssh_key):
 
 def _source(st, kind):
     return sources.Sources(core.Core(st)).get(kind)
+
+
+
+def test_overview_layout_follows_clients_and_groups(st, ssh_key):
+    st.upsert({"name": "seoka", "public_key": ssh_key})
+    assert st.overview_layout() == {"groups": None, "assign": {}, "order": []}
+    st.set_overview_layout({"order": ["seoka", "weg", "seoka", "homeassistant"],
+                            "assign": {"seoka": "rest", "weg": "art-ssh", "homeassistant": "g-nix"}})
+    assert st.overview_layout() == {"groups": None, "assign": {"seoka": "rest"}, "order": ["seoka", "homeassistant"]}
+    haus = {"id": "g-haus", "name": " Haus ", "rules": [{"field": "name", "op": "contains", "value": " sEo "}]}
+    saved = st.set_overview_layout({"groups": [haus], "assign": {"seoka": "g-haus"}})
+    assert saved["groups"] == [{"id": "g-haus", "name": "Haus", "match": "any", "sort": "manual", "folded": False,
+                                "rules": [{"field": "name", "op": "contains", "value": "sEo"}]}]
+    assert saved["assign"] == {"seoka": "g-haus"}
+    st.set_settings({"buffer_gib": 3})
+    assert st.overview_layout()["groups"][0]["name"] == "Haus"
+    st.delete("seoka")
+    assert st.overview_layout()["assign"] == {} and st.overview_layout()["order"] == ["homeassistant"]
+    assert st.set_overview_layout({"groups": None})["groups"] is None
+
+
+GOOD_GROUP = {"id": "g-1", "name": "Haus", "match": "all", "sort": "state", "folded": True,
+              "rules": [{"field": "kind", "op": "is", "value": "shelly"}, {"field": "state", "op": "is", "value": "problem"}]}
+
+
+@pytest.mark.parametrize("data", [
+    [], {"order": "seoka"}, {"order": [1]}, {"order": ["x"] * 501}, {"assign": []}, {"assign": {"a": 1}},
+    {"groups": "x"}, {"groups": ["x"]}, {"groups": [GOOD_GROUP] * 2}, {"groups": [{**GOOD_GROUP, "id": "Gross"}]},
+    {"groups": [{**GOOD_GROUP, "id": "rest"}]}, {"groups": [{**GOOD_GROUP, "name": " "}]},
+    {"groups": [{**GOOD_GROUP, "name": "x" * 41}]}, {"groups": [{**GOOD_GROUP, "match": "manchmal"}]},
+    {"groups": [{**GOOD_GROUP, "sort": "zufall"}]}, {"groups": [{**GOOD_GROUP, "rules": "x"}]},
+    {"groups": [{**GOOD_GROUP, "rules": GOOD_GROUP["rules"] * 6}]}, {"groups": [{**GOOD_GROUP, "rules": ["x"]}]},
+    {"groups": [{**GOOD_GROUP, "rules": [{"field": "kind", "op": "contains", "value": "ssh"}]}]},
+    {"groups": [{**GOOD_GROUP, "rules": [{"field": "farbe", "op": "is", "value": "rot"}]}]},
+    {"groups": [{**GOOD_GROUP, "rules": [{"field": "kind", "op": "is", "value": "toaster"}]}]},
+    {"groups": [{**GOOD_GROUP, "rules": [{"field": "state", "op": "is", "value": "müde"}]}]},
+    {"groups": [{**GOOD_GROUP, "rules": [{"field": "name", "op": "is", "value": ""}]}]},
+    {"groups": [{**GOOD_GROUP, "rules": [{"field": "name", "op": "is", "value": "x" * 65}]}]},
+])
+def test_overview_layout_rejects_nonsense(st, data):
+    with pytest.raises(store.ValidationError, match="Gruppen der Übersicht"):
+        st.set_overview_layout(data)
+
+
+def test_overview_layout_accepts_full_group(st):
+    assert st.set_overview_layout({"groups": [GOOD_GROUP]})["groups"] == [GOOD_GROUP]

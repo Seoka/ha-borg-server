@@ -2,6 +2,13 @@
 
 ## Unveröffentlicht
 
+- **Übersicht mit eigenen Gruppen**: Die Clients stehen in der Übersicht in
+  Gruppen, die sich einklappen lassen und dann eine Kurzfassung der Zustände
+  zeigen. Unter „Clients“ → „Gruppen verwalten“ lassen sich Gruppen anlegen, benennen, sortieren
+  mit Regeln füllen (Art, Name, Zustand) und anfangs eingeklappt zeigen; Clients lassen sich auch von
+  Hand zuordnen und per Pfeil verschieben. Zu Beginn gibt es je Art eine
+  Gruppe. Die Seite „Clients“ zeigt dieselben Gruppen.
+
 - **GitHub-Releases als Vorabversion**: Der Release-Ablauf legt jedes
   Release als Vorabversion an.
 

@@ -15,7 +15,7 @@ import os
 import re
 import threading
 
-from . import core, identity, mqttbrokers, naming, sources, util, vault
+from . import core, identity, mqttbrokers, naming, overview, sources, util, vault
 from .i18n import tr, tr_later, tr_plural
 
 CLIENTS_FILE = os.path.join(util.DATA_DIR, "clients.json")
@@ -477,6 +477,21 @@ class Store:
             if taken:
                 _write_settings({k: v for k, v in stored.items() if k not in keys})
             return taken
+
+    def overview_layout(self):
+        """Wie die Übersicht Clients gruppiert, ordnet und einklappt (siehe ``overview_layout``)."""
+        return overview.layout(self.settings().get("overview_layout"), self.clients())
+
+    def set_overview_layout(self, data):
+        """Reihenfolge bzw. eingeklappte Gruppen der Übersicht ändern; fehlende Listen bleiben, wie sie sind."""
+        with self.lock:
+            s = self.settings()
+            clients = self.clients()
+            current = overview.layout(s.get("overview_layout"), clients)
+            s["overview_layout"] = overview.layout(overview.validated(data, current), clients)
+            _write_settings(s)
+            mirror()
+            return s["overview_layout"]
 
     def set_settings(self, data):
         """Geänderte Einstellungen prüfen und speichern; fehlende Felder bleiben, wie sie sind."""

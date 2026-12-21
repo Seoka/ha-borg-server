@@ -1,0 +1,126 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Eigene Gruppen der Übersicht: Name, Regeln, Sortierung, anfangs eingeklappt und Reihenfolge.
+
+Gespeichert in settings.json unter ``overview_layout``. Die Regeln wertet die Oberfläche aus (sie kennt
+den Zustand jedes Clients); hier wird nur geprüft und bereinigt. ``groups`` ist None, solange niemand
+eigene Gruppen angelegt hat: Dann gruppiert die Oberfläche nach Art (Gruppen ``art-<art>``).
+
+Ein Client landet in der Gruppe, der er von Hand zugeordnet ist (``assign``), sonst in der ersten
+Gruppe, deren Regeln passen, sonst unter „Ohne Gruppe“ (``REST``).
+"""
+
+import re
+
+from . import core, sources
+from .i18n import tr
+
+REST = "rest"
+KIND_GROUP_PREFIX = "art-"
+GROUP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+NAME_MAX = 40
+VALUE_MAX = 64
+MAX_GROUPS = 50
+MAX_RULES = 10
+MAX_ENTRIES = 500
+MATCHES = ("any", "all")
+SORTS = ("manual", "name", "last_backup", "state")
+STATES = ("ok", "problem", "active")
+TEXT_OPS = ("is", "contains", "starts", "ends")
+FIELDS = {"kind": ("is",), "name": TEXT_OPS, "state": ("is",)}
+
+
+def layout(stored, clients):
+    """Gespeicherte Einstellungen, bereinigt um gelöschte Clients und Gruppen."""
+    stored = stored if isinstance(stored, dict) else {}
+    names = {c["name"] for c in clients}
+    groups = stored.get("groups") if isinstance(stored.get("groups"), list) else None
+    if groups is None:
+        group_ids = {KIND_GROUP_PREFIX + kind for kind in sources.KINDS} | {REST}
+    else:
+        group_ids = {g["id"] for g in groups} | {REST}
+    assign = stored.get("assign") if isinstance(stored.get("assign"), dict) else {}
+    return {"groups": groups,
+            "assign": {n: g for n, g in assign.items() if n in names and g in group_ids},
+            "order": _known_unique(stored.get("order"), names)}
+
+
+def validated(data, current):
+    """Änderung ``data`` geprüft auf ``current`` angewandt; ValidationError bei ungültigen Angaben."""
+    if not isinstance(data, dict):
+        _reject()
+    result = dict(current)
+    if "groups" in data:
+        result["groups"] = None if data["groups"] is None else _groups(data["groups"])
+    if "assign" in data:
+        result["assign"] = _assign(data["assign"])
+    if "order" in data:
+        result["order"] = _strings(data["order"])
+    return result
+
+
+def _known_unique(values, known):
+    if not isinstance(values, list):
+        return []
+    return list(dict.fromkeys(v for v in values if isinstance(v, str) and v in known))
+
+
+def _reject(detail=None):
+    message = tr("Gruppen der Übersicht: ungültige Angabe.")
+    raise core.ValidationError(f"{message} {detail}" if detail else message)
+
+
+def _strings(values):
+    if not isinstance(values, list) or len(values) > MAX_ENTRIES or not all(isinstance(v, str) for v in values):
+        _reject()
+    return values
+
+
+def _assign(values):
+    if not isinstance(values, dict) or len(values) > MAX_ENTRIES:
+        _reject()
+    if not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items()):
+        _reject()
+    return dict(values)
+
+
+def _groups(values):
+    if not isinstance(values, list) or len(values) > MAX_GROUPS:
+        _reject()
+    groups = [_group(g) for g in values]
+    if len({g["id"] for g in groups}) != len(groups):
+        _reject()
+    return groups
+
+
+def _group(value):
+    if not isinstance(value, dict):
+        _reject()
+    group_id = value.get("id")
+    if not isinstance(group_id, str) or not GROUP_ID_RE.match(group_id) or group_id == REST:
+        _reject()
+    name = str(value.get("name") or "").strip()
+    if not name or len(name) > NAME_MAX:
+        _reject(tr("Gruppenname: 1 bis {name_max} Zeichen.", name_max=NAME_MAX))
+    rules = value.get("rules") or []
+    if not isinstance(rules, list) or len(rules) > MAX_RULES:
+        _reject(tr("Höchstens {max_rules} Regeln je Gruppe.", max_rules=MAX_RULES))
+    match = value.get("match") or "any"
+    sort = value.get("sort") or "manual"
+    if match not in MATCHES or sort not in SORTS:
+        _reject()
+    return {"id": group_id, "name": name, "match": match, "sort": sort, "folded": value.get("folded") is True,
+            "rules": [_rule(r) for r in rules]}
+
+
+def _rule(value):
+    if not isinstance(value, dict):
+        _reject()
+    field, op = value.get("field"), value.get("op")
+    if field not in FIELDS or op not in FIELDS[field]:
+        _reject()
+    text = str(value.get("value") or "").strip()
+    if not text or len(text) > VALUE_MAX:
+        _reject(tr("Regel: Wert fehlt oder ist zu lang."))
+    if (field == "kind" and text not in sources.KINDS) or (field == "state" and text not in STATES):
+        _reject()
+    return {"field": field, "op": op, "value": text}

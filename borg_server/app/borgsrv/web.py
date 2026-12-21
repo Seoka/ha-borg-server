@@ -189,6 +189,7 @@ def _state(app, request):
         "maintenance_time": app.opts.get("maintenance_time") or "05:00",
         "identity": identity.status(),
         "vault": vault.status(),
+        "overview_layout": app.store.overview_layout(),
     }
 
 
@@ -329,6 +330,10 @@ def _save_settings(app, request):
     return store.public_settings(settings)
 
 
+def _save_overview_layout(app, request):
+    return app.store.set_overview_layout(request.body)
+
+
 def _create_client(app, request):
     source = app.sources.get(request.body.get("kind") or "ssh")
     problem = source.can_create() if source else None
@@ -418,6 +423,7 @@ ROUTES = (
     ("GET", ("disks",), _disks),
     ("GET", ("settings",), _settings),
     ("POST", ("settings",), _save_settings),
+    ("POST", ("overview-layout",), _save_overview_layout),
     ("POST", ("clients",), _create_client),
     ("GET", ("clients", ANY), _get_client),
     ("POST", ("clients", ANY), _update_client),
