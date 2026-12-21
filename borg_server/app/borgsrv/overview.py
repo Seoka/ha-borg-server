@@ -20,9 +20,11 @@ GROUP_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 NAME_MAX = 40
 VALUE_MAX = 64
 MAX_GROUPS = 50
-MAX_RULES = 10
+MAX_RULES = 20
+MAX_DEPTH = 3
 MAX_ENTRIES = 500
-MATCHES = ("any", "all")
+JOINS = ("and", "or")
+JOIN_OF_OLD_MATCH = {"any": "or", "all": "and"}
 SORTS = ("manual", "name", "last_backup", "state")
 STATES = ("ok", "problem", "active")
 TEXT_OPS = ("is", "contains", "starts", "ends")
@@ -34,6 +36,8 @@ def layout(stored, clients):
     stored = stored if isinstance(stored, dict) else {}
     names = {c["name"] for c in clients}
     groups = stored.get("groups") if isinstance(stored.get("groups"), list) else None
+    if groups is not None:
+        groups = [_with_condition(g) for g in groups if isinstance(g, dict)]
     if groups is None:
         group_ids = {KIND_GROUP_PREFIX + kind for kind in sources.KINDS} | {REST}
     else:
@@ -56,6 +60,13 @@ def validated(data, current):
     if "order" in data:
         result["order"] = _strings(data["order"])
     return result
+
+
+def _with_condition(group):
+    if "when" in group:
+        return group
+    old = {k: v for k, v in group.items() if k not in ("match", "rules")}
+    return {**old, "when": {"join": JOIN_OF_OLD_MATCH.get(group.get("match"), "or"), "items": group.get("rules") or []}}
 
 
 def _known_unique(values, known):
@@ -101,15 +112,28 @@ def _group(value):
     name = str(value.get("name") or "").strip()
     if not name or len(name) > NAME_MAX:
         _reject(tr("Gruppenname: 1 bis {name_max} Zeichen.", name_max=NAME_MAX))
-    rules = value.get("rules") or []
-    if not isinstance(rules, list) or len(rules) > MAX_RULES:
-        _reject(tr("Höchstens {max_rules} Regeln je Gruppe.", max_rules=MAX_RULES))
-    match = value.get("match") or "any"
     sort = value.get("sort") or "manual"
-    if match not in MATCHES or sort not in SORTS:
+    if sort not in SORTS:
         _reject()
-    return {"id": group_id, "name": name, "match": match, "sort": sort, "folded": value.get("folded") is True,
-            "rules": [_rule(r) for r in rules]}
+    when = _condition(_with_condition(value)["when"], 1)
+    if _rule_count(when) > MAX_RULES:
+        _reject(tr("Höchstens {max_rules} Regeln je Gruppe.", max_rules=MAX_RULES))
+    return {"id": group_id, "name": name, "sort": sort, "folded": value.get("folded") is True, "when": when}
+
+
+def _condition(value, depth):
+    if not isinstance(value, dict) or value.get("join") not in JOINS or not isinstance(value.get("items"), list):
+        _reject()
+    if depth > MAX_DEPTH:
+        _reject(tr("Klammern höchstens {max_depth} Ebenen tief.", max_depth=MAX_DEPTH))
+    if len(value["items"]) > MAX_RULES:
+        _reject(tr("Höchstens {max_rules} Regeln je Gruppe.", max_rules=MAX_RULES))
+    items = [_condition(i, depth + 1) if isinstance(i, dict) and "join" in i else _rule(i) for i in value["items"]]
+    return {"join": value["join"], "items": items}
+
+
+def _rule_count(condition):
+    return sum(_rule_count(i) if "join" in i else 1 for i in condition["items"])
 
 
 def _rule(value):

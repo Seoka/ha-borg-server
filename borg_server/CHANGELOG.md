@@ -2,6 +2,12 @@
 
 ## Unveröffentlicht
 
+- **Gruppen direkt bearbeiten**: Unter „Clients“ öffnet langes Drücken auf
+  einen Gruppennamen die Gruppe zum Bearbeiten. Regeln lassen sich mit UND
+  bzw. ODER verknüpfen und in Klammern zusammenfassen. Die Sortierung steht
+  im Gruppenfenster zuletzt; die Gruppenköpfe unter „Clients“ zeigen nur noch
+  den Namen.
+
 - **Übersicht mit eigenen Gruppen**: Die Clients stehen in der Übersicht in
   Gruppen, die sich einklappen lassen und dann eine Kurzfassung der Zustände
   zeigen. Unter „Clients“ → „Gruppen verwalten“ lassen sich Gruppen anlegen, benennen, sortieren
