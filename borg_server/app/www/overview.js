@@ -250,13 +250,14 @@ function ruleHtml(rule, path) {
       <button class="small ghost" type="button" data-remove="${path}" aria-label="${tr("Regel entfernen")}">✕</button></div>`;
 }
 
-const JOIN_LABELS = { and: tr("alle passen (UND)"), or: tr("eine passt (ODER)") };
+const JOIN_LABELS = { and: tr("UND (alle)"), or: tr("ODER (eine)") };
 
 function conditionHtml(cond, path, depth) {
   const items = cond.items.map((item, i) => (isCondition(item) ? conditionHtml(item, child(path, i), depth + 1) : ruleHtml(item, child(path, i)))).join("");
   const nested = path !== "";
   return `<div class="cond${nested ? " nested" : ""}">
     <div class="cond-head">
+      ${nested ? "" : `<b>${tr("Automatisch hierher, wenn")}</b>`}
       <select data-path="${path}" data-f="join" aria-label="${tr("Verknüpfung")}">${options(["and", "or"], JOIN_LABELS, cond.join)}</select>
       ${nested ? `<button class="small ghost" type="button" data-remove="${path}" aria-label="${tr("Klammer entfernen")}">✕</button>` : ""}
     </div>
@@ -272,7 +273,6 @@ function groupEditor() {
     <h2>${draft.isNew ? tr("Neue Gruppe") : tr("Gruppe bearbeiten")}</h2>
     <label>${tr("Name")}<input data-g="name" maxlength="40" value="${esc(draft.name)}"></label>
     <label class="check"><input type="checkbox" data-g="folded" ${draft.folded ? "checked" : ""}> ${tr("Anfangs eingeklappt")}</label>
-    <label class="cond-title">${tr("Automatisch hierher, wenn")}</label>
     ${conditionHtml(draft.when, "", 1)}
     <small>${tr("Von Hand zugeordnete Clients gehen vor. Sonst kommt ein Client in die erste Gruppe von oben, deren Regeln passen.")}</small>
     <label>${tr("Sortierung")}<select data-g="sort">${options(Object.keys(SORT_LABELS), SORT_LABELS, draft.sort)}</select></label>

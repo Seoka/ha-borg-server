@@ -149,11 +149,14 @@ details.group > summary h2 .muted { font-weight: 400; font-size: 14px; }
 .group-choice { display: inline-flex; margin-left: 8px; font-size: 13px; }
 .group-choice select { padding: 3px 6px; font-size: 13px; }
 .group-edit { border-color: var(--accent); }
-.group-edit .rule { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(90px, 1fr) minmax(120px, 2fr) auto; gap: 8px; align-items: center; margin: 6px 0; }
+.group-edit .rule { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(80px, 0.8fr) minmax(120px, 2fr) auto; gap: 8px; align-items: center; margin: 6px 0; }
 .group-edit .rule select, .group-edit .rule input { margin: 0; }
-@media (max-width: 560px) { .group-edit .rule { grid-template-columns: 1fr 1fr auto; } .group-edit .rule > :nth-child(3) { grid-column: 1 / 3; } }
-.group-edit .cond-title { margin-bottom: 4px; }
-.group-edit .cond-head { display: flex; gap: 8px; align-items: center; }
+@media (max-width: 560px) {
+  .group-edit .rule { grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.6fr) auto; gap: 4px; }
+  .group-edit .rule select, .group-edit .rule input { padding: 6px 4px; font-size: 13px; }
+  .group-edit .rule button { padding: 4px 7px; }
+}
+.group-edit .cond-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0 4px; font-size: 14px; }
 .group-edit .cond-head select { width: auto; margin: 0; }
 .group-edit .cond-add { display: flex; gap: 6px; margin: 4px 0 2px; }
 .group-edit .cond.nested { border-left: 3px solid var(--accent); padding: 4px 0 4px 10px; margin: 8px 0; }

@@ -78,7 +78,7 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
   - Eine Regel prüft die Art, den Namen (ist, enthält, beginnt mit, endet auf;
     Groß- und Kleinschreibung egal) oder den Zustand (ok, hat ein Problem, ist
     gerade aktiv).
-  - Regeln werden mit „alle passen (UND)“ oder „eine passt (ODER)“ verknüpft.
+  - Regeln werden mit „UND (alle)“ oder „ODER (eine)“ verknüpft.
     „+ Klammer“ fasst Regeln zusammen, z. B. Art ist Shelly UND (Name enthält
     „flur“ ODER Zustand hat ein Problem); bis zu 3 Ebenen, 20 Regeln je Gruppe.
 - **Gruppen verwalten** (Seite „Clients“): Der Knopf blendet weitere Werkzeuge
