@@ -10,8 +10,9 @@ const REST = "rest";
 const STATE_RULES = { ok: ["ok"], problem: ["warn", "bad"], active: ["run", "info"] };
 const SORT_LABELS = { manual: tr("von Hand"), name: tr("nach Name"), last_backup: tr("neuestes Backup zuerst"), state: tr("Probleme zuerst") };
 const FIELD_LABELS = { kind: tr("Art"), name: tr("Name"), state: tr("Zustand") };
-const OP_LABELS = { is: tr("ist"), contains: tr("enthält"), starts: tr("beginnt mit"), ends: tr("endet auf") };
-const FIELD_OPS = { kind: ["is"], name: ["is", "contains", "starts", "ends"], state: ["is"] };
+const OP_LABELS = { is: tr("ist"), not: tr("ist nicht"), contains: tr("enthält"), not_contains: tr("enthält nicht"), starts: tr("beginnt mit"), ends: tr("endet auf"), regex: tr("passt zu (Regex)") };
+const FIELD_OPS = { kind: ["is", "not"], name: ["is", "not", "contains", "not_contains", "starts", "ends", "regex"], state: ["is", "not"] };
+const NEGATED = { not: "is", not_contains: "contains" };
 const STATE_LABELS = { ok: tr("ok"), problem: tr("hat ein Problem"), active: tr("ist gerade aktiv") };
 let customizing = false;
 let draft = null;
@@ -54,13 +55,21 @@ function groupList() {
 function textMatches(op, text, value) {
   const t = String(text || "").toLowerCase();
   const v = value.toLowerCase();
+  if (op === "regex") return regexMatches(value, text);
   return { is: t === v, contains: t.includes(v), starts: t.startsWith(v), ends: t.endsWith(v) }[op];
 }
 
+function regexMatches(pattern, text) {
+  try { return new RegExp(pattern, "i").test(String(text || "")); } catch { return false; }
+}
+
 function ruleMatches(rule, c, st) {
-  if (rule.field === "kind") return c.kind === rule.value;
-  if (rule.field === "state") return (STATE_RULES[rule.value] || []).includes(st.cls);
-  return textMatches(rule.op, clientTitle(c), rule.value) || textMatches(rule.op, c.name, rule.value);
+  const op = NEGATED[rule.op] || rule.op;
+  let hit;
+  if (rule.field === "kind") hit = c.kind === rule.value;
+  else if (rule.field === "state") hit = (STATE_RULES[rule.value] || []).includes(st.cls);
+  else hit = textMatches(op, clientTitle(c), rule.value) || textMatches(op, c.name, rule.value);
+  return rule.op in NEGATED ? !hit : hit;
 }
 
 function isCondition(item) {

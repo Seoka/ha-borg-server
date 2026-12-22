@@ -355,7 +355,7 @@ def test_overview_layout_follows_clients_and_groups(st, ssh_key):
 
 
 SHELLY = {"field": "kind", "op": "is", "value": "shelly"}
-PROBLEM = {"field": "state", "op": "is", "value": "problem"}
+PROBLEM = {"field": "state", "op": "not", "value": "ok"}
 GOOD_GROUP = {"id": "g-1", "name": "Haus", "sort": "state", "folded": True,
               "when": {"join": "and", "items": [SHELLY, {"join": "or", "items": [PROBLEM, {"join": "and", "items": []}]}]}}
 
@@ -380,6 +380,8 @@ def nested(depth):
     {"groups": [when(*[SHELLY] * 21)]}, {"groups": [when(*[{"join": "or", "items": [SHELLY] * 11}] * 2)]},
     {"groups": [nested(4)]}, {"groups": [when("x")]},
     {"groups": [when({"field": "kind", "op": "contains", "value": "ssh"})]},
+    {"groups": [when({"field": "state", "op": "not_contains", "value": "ok"})]},
+    {"groups": [when({"field": "name", "op": "regex", "value": "shelly-("})]},
     {"groups": [when({"field": "farbe", "op": "is", "value": "rot"})]},
     {"groups": [when({"field": "kind", "op": "is", "value": "toaster"})]},
     {"groups": [when({"field": "state", "op": "is", "value": "müde"})]},
@@ -389,6 +391,11 @@ def nested(depth):
 def test_overview_layout_rejects_nonsense(st, data):
     with pytest.raises(store.ValidationError, match="Gruppen der Übersicht"):
         st.set_overview_layout(data)
+
+
+def test_overview_layout_accepts_regex(st):
+    rule = {"field": "name", "op": "regex", "value": "^shelly-(flur|bad)$"}
+    assert st.set_overview_layout({"groups": [when(rule)]})["groups"][0]["when"]["items"] == [rule]
 
 
 def test_overview_layout_accepts_nested_conditions(st):

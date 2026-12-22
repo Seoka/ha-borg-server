@@ -27,8 +27,8 @@ JOINS = ("and", "or")
 JOIN_OF_OLD_MATCH = {"any": "or", "all": "and"}
 SORTS = ("manual", "name", "last_backup", "state")
 STATES = ("ok", "problem", "active")
-TEXT_OPS = ("is", "contains", "starts", "ends")
-FIELDS = {"kind": ("is",), "name": TEXT_OPS, "state": ("is",)}
+TEXT_OPS = ("is", "not", "contains", "not_contains", "starts", "ends", "regex")
+FIELDS = {"kind": ("is", "not"), "name": TEXT_OPS, "state": ("is", "not")}
 
 
 def layout(stored, clients):
@@ -147,4 +147,9 @@ def _rule(value):
         _reject(tr("Regel: Wert fehlt oder ist zu lang."))
     if (field == "kind" and text not in sources.KINDS) or (field == "state" and text not in STATES):
         _reject()
+    if op == "regex":
+        try:
+            re.compile(text)
+        except re.error:
+            _reject(tr("Regel: Muster (Regex) ist ungültig."))
     return {"field": field, "op": op, "value": text}

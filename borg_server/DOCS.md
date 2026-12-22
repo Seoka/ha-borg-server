@@ -75,9 +75,10 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
   (oder die Maustaste gedrückt halten) öffnet die Gruppe zum Bearbeiten: Name,
   ob sie beim Öffnen der Seite eingeklappt ist, Regeln und zuletzt die
   Sortierung (von Hand, nach Name, neuestes Backup zuerst, Probleme zuerst).
-  - Eine Regel prüft die Art, den Namen (ist, enthält, beginnt mit, endet auf;
-    Groß- und Kleinschreibung egal) oder den Zustand (ok, hat ein Problem, ist
-    gerade aktiv).
+  - Eine Regel prüft die Art (ist, ist nicht), den Namen (ist, ist nicht,
+    enthält, enthält nicht, beginnt mit, endet auf, passt zu (Regex); Groß-
+    und Kleinschreibung egal) oder den Zustand (ist bzw. ist nicht: ok, hat ein Problem, ist gerade
+    aktiv).
   - Regeln werden mit „UND (alle)“ oder „ODER (eine)“ verknüpft.
     „+ Klammer“ fasst Regeln zusammen, z. B. Art ist Shelly UND (Name enthält
     „flur“ ODER Zustand hat ein Problem); bis zu 3 Ebenen, 20 Regeln je Gruppe.

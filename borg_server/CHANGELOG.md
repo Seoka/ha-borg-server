@@ -4,7 +4,8 @@
 
 - **Gruppenregeln kompakter**: Im Gruppenfenster steht jede Regel in einer
   Zeile, auch auf dem Handy; „UND“/„ODER“ steht neben „Automatisch hierher,
-  wenn“.
+  wenn“. Neu sind „ist nicht“, „enthält nicht“ und
+  „passt zu (Regex)“.
 
 - **Gruppen direkt bearbeiten**: Unter „Clients“ öffnet langes Drücken auf
   einen Gruppennamen die Gruppe zum Bearbeiten. Regeln lassen sich mit UND
