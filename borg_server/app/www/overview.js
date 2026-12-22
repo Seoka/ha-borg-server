@@ -105,18 +105,21 @@ function overviewGroups(withEmpty = customizing) {
   const groups = groupList();
   const assign = overviewLayout().assign;
   const states = Object.fromEntries(state.clients.map((c) => [c.name, overviewState(c)]));
-  const ids = new Set([...groups.map((g) => g.id), REST]);
-  const home = (c) => (ids.has(assign[c.name]) ? assign[c.name]
-    : (groups.find((g) => groupMatches(g, c, states[c.name])) || { id: REST }).id);
+  const homes = (c) => {
+    const found = groups.filter((g) => (assign[c.name] || []).includes(g.id) || groupMatches(g, c, states[c.name])).map((g) => g.id);
+    return found.length ? found : [REST];
+  };
+  const homesOf = Object.fromEntries(state.clients.map((c) => [c.name, homes(c)]));
   const rest = { id: REST, name: tr("Ohne Gruppe"), sort: "manual", rules: [] };
-  return [...groups, rest].map((g) => ({ ...g, clients: sortClients(state.clients.filter((c) => home(c) === g.id), g.sort, states) }))
+  return [...groups, rest].map((g) => ({ ...g, clients: sortClients(state.clients.filter((c) => homesOf[c.name].includes(g.id)), g.sort, states) }))
     .filter((g) => g.clients.length || (withEmpty && g.id !== REST))
     .map((g) => ({ ...g, states: g.clients.map((c) => states[c.name]) }));
 }
 
-function moveButtons(what, id, first, last) {
-  return `<span class="move"><button class="small ghost" data-move="${what}" data-id="${esc(id)}" data-step="-1" ${first ? "disabled" : ""}
-      aria-label="${tr("nach oben")}">▲</button><button class="small ghost" data-move="${what}" data-id="${esc(id)}" data-step="1" ${last ? "disabled" : ""}
+function moveButtons(what, id, first, last, group = "") {
+  const where = group ? ` data-in="${esc(group)}"` : "";
+  return `<span class="move"><button class="small ghost" data-move="${what}" data-id="${esc(id)}"${where} data-step="-1" ${first ? "disabled" : ""}
+      aria-label="${tr("nach oben")}">▲</button><button class="small ghost" data-move="${what}" data-id="${esc(id)}"${where} data-step="1" ${last ? "disabled" : ""}
       aria-label="${tr("nach unten")}">▼</button></span>`;
 }
 
@@ -132,11 +135,19 @@ function groupSummary(states) {
   return [...counted.values()].map((s) => badge(s.n > 1 ? `${s.n}× ${s.text}` : s.text, s.cls)).join(" ");
 }
 
-function groupChoice(c) {
-  const chosen = overviewLayout().assign[c.name] || "";
-  const options = [["", tr("automatisch")], ...groupList().map((g) => [g.id, g.name]), [REST, tr("Ohne Gruppe")]];
-  return `<label class="inline group-choice">${tr("Gruppe")} <select data-assign="${esc(c.name)}">${options.map(([id, name]) =>
-    `<option value="${esc(id)}" ${id === chosen ? "selected" : ""}>${esc(name)}</option>`).join("")}</select></label>`;
+let openChoice = null;
+
+function groupChoice(g, c, st) {
+  const key = `${g.id}/${c.name}`;
+  const chosen = overviewLayout().assign[c.name] || [];
+  const boxes = groupList().map((other) => {
+    const byRule = groupMatches(other, c, st);
+    const hint = byRule ? ` <span class="muted">${tr("(per Regel)")}</span>` : "";
+    return `<label class="inline"><input type="checkbox" data-assign="${esc(c.name)}" value="${esc(other.id)}"
+      ${byRule || chosen.includes(other.id) ? "checked" : ""} ${byRule ? "disabled" : ""}> ${esc(other.name)}${hint}</label>`;
+  });
+  if (!boxes.length) return "";
+  return `<details class="group-choice" data-choice="${esc(key)}" ${openChoice === key ? "open" : ""}><summary>${tr("Gruppen")}</summary>${boxes.join("")}</details>`;
 }
 
 function groupHead(g, gi, count, manage, summary, editable) {
@@ -147,7 +158,7 @@ function groupHead(g, gi, count, manage, summary, editable) {
 }
 
 function clientTools(g, c, ci) {
-  return `${groupChoice(c)}${g.sort === "manual" ? moveButtons("client", c.name, ci === 0, ci === g.clients.length - 1) : ""}`;
+  return `${groupChoice(g, c, g.states[ci])}${g.sort === "manual" ? moveButtons("client", c.name, ci === 0, ci === g.clients.length - 1, g.id) : ""}`;
 }
 
 function groupedHtml(groups, card, manage, summary, editable = false) {
@@ -183,9 +194,11 @@ function renderClientGroups(list, card) {
   bindCollapse(list, customizing);
   list.querySelectorAll("summary button").forEach((b) => b.addEventListener("click", (ev) => ev.preventDefault()));
   list.querySelectorAll("[data-move]").forEach((b) =>
-    b.addEventListener("click", () => move(b.dataset.move, b.dataset.id, Number(b.dataset.step))));
+    b.addEventListener("click", () => move(b.dataset.move, b.dataset.id, Number(b.dataset.step), b.dataset.in)));
   list.querySelectorAll("[data-assign]").forEach((s) =>
-    s.addEventListener("change", () => assignClient(s.dataset.assign, s.value)));
+    s.addEventListener("change", () => assignClient(s.dataset.assign, s.value, s.checked)));
+  list.querySelectorAll("[data-choice]").forEach((d) =>
+    d.addEventListener("toggle", () => { openChoice = d.open ? d.dataset.choice : (openChoice === d.dataset.choice ? null : openChoice); }));
   list.querySelectorAll("[data-edit-group]").forEach((b) =>
     b.addEventListener("click", () => editGroup(b.dataset.editGroup)));
   list.querySelectorAll("[data-hold-edit]").forEach(bindLongPress);
@@ -357,7 +370,7 @@ async function saveGroup() {
 async function deleteGroup() {
   if (!confirm(tr("Gruppe „{name}“ löschen? Ihre Clients kommen in andere Gruppen oder nach „Ohne Gruppe“.", { name: draft.name }))) return;
   const layout = overviewLayout();
-  const assign = Object.fromEntries(Object.entries(layout.assign).filter(([, id]) => id !== draft.id));
+  const assign = Object.fromEntries(Object.entries(layout.assign).map(([name, ids]) => [name, ids.filter((id) => id !== draft.id)]));
   const groups = groupList().filter((g) => g.id !== draft.id);
   draft = null;
   await saveLayout({ ...layout, groups, assign });
@@ -372,7 +385,7 @@ function swapped(list, item, step) {
   return copy;
 }
 
-async function move(what, id, step) {
+async function move(what, id, step, groupId) {
   const layout = overviewLayout();
   if (what === "group") {
     const groups = groupList();
@@ -380,14 +393,19 @@ async function move(what, id, step) {
     await saveLayout({ ...layout, groups: ids.map((x) => groups.find((g) => g.id === x)) });
     return;
   }
-  const shown = overviewGroups().flatMap((g) => swapped(g.clients.map((c) => c.name), id, step));
-  await saveLayout({ ...layout, order: shown });
+  const group = overviewGroups().find((g) => g.id === groupId);
+  if (!group) return;
+  const members = group.clients.map((c) => c.name);
+  const reordered = swapped(members, id, step);
+  const all = sortClients(state.clients, "manual", {}).map((c) => c.name);
+  let next = 0;
+  await saveLayout({ ...layout, order: all.map((name) => (members.includes(name) ? reordered[next++] : name)) });
 }
 
-async function assignClient(name, groupId) {
+async function assignClient(name, groupId, on) {
   const layout = overviewLayout();
-  const assign = { ...layout.assign };
-  if (groupId) assign[name] = groupId; else delete assign[name];
+  const others = (layout.assign[name] || []).filter((id) => id !== groupId);
+  const assign = { ...layout.assign, [name]: on ? [...others, groupId] : others };
   await saveLayout({ ...layout, groups: groupList(), assign });
 }
 

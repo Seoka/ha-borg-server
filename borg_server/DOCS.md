@@ -85,12 +85,15 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
 - **Gruppen verwalten** (Seite „Clients“): Der Knopf blendet weitere Werkzeuge
   ein: „Gruppe hinzufügen“, „Bearbeiten“ an jeder Gruppe und:
   - ▲▼ verschieben Gruppen und, bei Sortierung „von Hand“, Clients.
-  - „Gruppe“ an jedem Client ordnet ihn von Hand zu; „automatisch“ lässt die
-    Regeln entscheiden.
-  - Ein Client kommt in die Gruppe, der er von Hand zugeordnet ist, sonst in
-    die erste Gruppe von oben, deren Regeln passen, sonst nach „Ohne Gruppe“.
-    Neue Gruppen stehen oben. Eine Gruppe nach Zustand (z. B. „Probleme“)
-    ganz oben sammelt alles, was gerade nicht stimmt.
+  - „Gruppen“ an jedem Client steckt ihn von Hand zusätzlich in weitere
+    Gruppen. Gruppen, in die er schon per Regel gehört, sind dort
+    angehakt und grau.
+  - Ein Client steht in **jeder** Gruppe, deren Regeln passen, und in jeder,
+    in die man ihn von Hand gesteckt hat; er kann also mehrmals auftauchen.
+    Passt keine, steht er unter „Ohne Gruppe“. Neue Gruppen stehen oben. So
+    kann eine Gruppe nach Zustand (z. B. „Probleme“) ganz oben alles
+    sammeln, was gerade nicht stimmt, ohne es aus den anderen Gruppen zu
+    nehmen.
   - Alles speichert die App sofort (für alle Browser gleich).
 - Übersicht und „Clients“ zeigen dieselben Gruppen in derselben Reihenfolge.
   Ein- und Ausklappen per Klick gilt auf beiden Seiten, bis die Seite neu

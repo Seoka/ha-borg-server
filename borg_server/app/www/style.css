@@ -146,8 +146,10 @@ details.group > summary h2 .muted { font-weight: 400; font-size: 14px; }
 .move button { padding: 2px 9px; }
 .group-tools { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .group-tools .move { margin-left: 2px; }
-.group-choice { display: inline-flex; margin-left: 8px; font-size: 13px; }
-.group-choice select { padding: 3px 6px; font-size: 13px; }
+.group-choice { display: inline-block; margin-left: 8px; font-size: 13px; vertical-align: top; }
+.group-choice summary { cursor: pointer; color: var(--muted); }
+.group-choice[open] { display: block; margin: 6px 0 0; }
+.group-choice label.inline { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
 .group-edit { border-color: var(--accent); }
 .group-edit .rule { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(80px, 0.8fr) minmax(120px, 2fr) auto; gap: 8px; align-items: center; margin: 6px 0; }
 .group-edit .rule select, .group-edit .rule input { margin: 0; }
