@@ -71,13 +71,18 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
   Rechner/Server, Handy/Gerät, Shelly, Fritzbox). Ein Klick auf den
   Gruppennamen klappt die Gruppe ein oder aus; eingeklappt zeigt sie in der
   Übersicht nur, ob alle ok sind bzw. welche Zustände es gibt.
-- **Gruppen verwalten** (Seite „Clients“): Der Knopf blendet die Werkzeuge ein.
-  - „Gruppe hinzufügen“ bzw. „Bearbeiten“: Name, Sortierung (von Hand, nach
-    Name, neuestes Backup zuerst, Probleme zuerst), ob die Gruppe beim Öffnen
-    der Seite eingeklappt ist, und Regeln. Eine Regel
-    prüft die Art, den Namen (ist, enthält, beginnt mit, endet auf; Groß-
-    und Kleinschreibung egal) oder den Zustand (ok, hat ein Problem, ist
-    gerade aktiv). Wahlweise muss eine Regel passen oder alle.
+- **Gruppe bearbeiten** (Seite „Clients“): Lange auf den Gruppennamen drücken
+  (oder die Maustaste gedrückt halten) öffnet die Gruppe zum Bearbeiten: Name,
+  ob sie beim Öffnen der Seite eingeklappt ist, Regeln und zuletzt die
+  Sortierung (von Hand, nach Name, neuestes Backup zuerst, Probleme zuerst).
+  - Eine Regel prüft die Art, den Namen (ist, enthält, beginnt mit, endet auf;
+    Groß- und Kleinschreibung egal) oder den Zustand (ok, hat ein Problem, ist
+    gerade aktiv).
+  - Regeln werden mit „alle passen (UND)“ oder „eine passt (ODER)“ verknüpft.
+    „+ Klammer“ fasst Regeln zusammen, z. B. Art ist Shelly UND (Name enthält
+    „flur“ ODER Zustand hat ein Problem); bis zu 3 Ebenen, 20 Regeln je Gruppe.
+- **Gruppen verwalten** (Seite „Clients“): Der Knopf blendet weitere Werkzeuge
+  ein: „Gruppe hinzufügen“, „Bearbeiten“ an jeder Gruppe und:
   - ▲▼ verschieben Gruppen und, bei Sortierung „von Hand“, Clients.
   - „Gruppe“ an jedem Client ordnet ihn von Hand zu; „automatisch“ lässt die
     Regeln entscheiden.

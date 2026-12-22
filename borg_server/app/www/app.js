@@ -80,7 +80,7 @@ function renderDevelop() {
 async function load() {
   try {
     state = await api("state");
-    renderDevelop(); renderBanner(); renderServer(); renderRepos(); renderJobs(); if (!customizing) renderClients();
+    renderDevelop(); renderBanner(); renderServer(); renderRepos(); renderJobs(); if (!customizing && !draft) renderClients();
   } catch (e) {
     $("#banner").textContent = `${tr("Keine Verbindung zur App:")} ` + e.message;
     $("#banner").classList.remove("hidden");
