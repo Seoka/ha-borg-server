@@ -2,7 +2,7 @@
 # securetar für verschlüsselte HA-Backups, pykeepass für den Tresor keys.kdbx, borg selbst für den Serve-Wächter),
 # Platten-Schritte in scripts/disk.sh,
 # Syncthing für den Eingang von Handys und Windows-Rechnern.
-FROM alpine:3.25.0
+FROM alpine:3.25.1
 
 # apk upgrade: Basispakete auf den Stand des Zweigs (Sicherheitsupdates; passt dann zu tools/source-bundle.py)
 RUN apk upgrade --no-cache \
