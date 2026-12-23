@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.6.1
 
 - **Ein Client in mehreren Gruppen**: Ein Client steht jetzt in jeder Gruppe,
   deren Regeln passen, und zusätzlich in den Gruppen, in die man ihn unter
