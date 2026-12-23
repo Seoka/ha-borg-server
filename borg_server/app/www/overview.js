@@ -10,7 +10,7 @@ const REST = "rest";
 const STATE_RULES = { ok: ["ok"], problem: ["warn", "bad"], active: ["run", "info"] };
 const SORT_LABELS = { manual: tr("von Hand"), name: tr("nach Name"), last_backup: tr("neuestes Backup zuerst"), state: tr("Probleme zuerst") };
 const FIELD_LABELS = { kind: tr("Art"), name: tr("Name"), state: tr("Zustand") };
-const OP_LABELS = { is: tr("ist"), not: tr("ist nicht"), contains: tr("enthält"), not_contains: tr("enthält nicht"), starts: tr("beginnt mit"), ends: tr("endet auf"), regex: tr("passt zu (Regex)") };
+const OP_LABELS = { is: tr("ist"), not: tr("ist nicht"), contains: tr("enthält"), not_contains: tr("enthält nicht"), starts: tr("beginnt mit"), ends: tr("endet auf"), regex: tr("Regex") };
 const FIELD_OPS = { kind: ["is", "not"], name: ["is", "not", "contains", "not_contains", "starts", "ends", "regex"], state: ["is", "not"] };
 const NEGATED = { not: "is", not_contains: "contains" };
 const STATE_LABELS = { ok: tr("ok"), problem: tr("hat ein Problem"), active: tr("ist gerade aktiv") };
@@ -296,7 +296,7 @@ function groupEditor() {
     <label>${tr("Name")}<input data-g="name" maxlength="40" value="${esc(draft.name)}"></label>
     <label class="check"><input type="checkbox" data-g="folded" ${draft.folded ? "checked" : ""}> ${tr("Anfangs eingeklappt")}</label>
     ${conditionHtml(draft.when, "", 1)}
-    <small>${tr("Von Hand zugeordnete Clients gehen vor. Sonst kommt ein Client in die erste Gruppe von oben, deren Regeln passen.")}</small>
+    <small>${tr("Ein Client steht in jeder Gruppe, deren Regeln passen, und in denen, in die man ihn von Hand steckt.")}</small>
     <label>${tr("Sortierung")}<select data-g="sort">${options(Object.keys(SORT_LABELS), SORT_LABELS, draft.sort)}</select></label>
     <div class="error hidden" id="group-error"></div>
     <div class="actions">

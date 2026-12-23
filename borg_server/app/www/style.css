@@ -151,10 +151,10 @@ details.group > summary h2 .muted { font-weight: 400; font-size: 14px; }
 .group-choice[open] { display: block; margin: 6px 0 0; }
 .group-choice label.inline { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
 .group-edit { border-color: var(--accent); }
-.group-edit .rule { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(80px, 0.8fr) minmax(120px, 2fr) auto; gap: 8px; align-items: center; margin: 6px 0; }
+.group-edit .rule { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(110px, 1fr) minmax(120px, 2fr) auto; gap: 8px; align-items: center; margin: 6px 0; }
 .group-edit .rule select, .group-edit .rule input { margin: 0; }
 @media (max-width: 560px) {
-  .group-edit .rule { grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.6fr) auto; gap: 4px; }
+  .group-edit .rule { grid-template-columns: minmax(0, 0.75fr) minmax(0, 1fr) minmax(0, 1.25fr) auto; gap: 4px; }
   .group-edit .rule select, .group-edit .rule input { padding: 6px 4px; font-size: 13px; }
   .group-edit .rule button { padding: 4px 7px; }
 }
