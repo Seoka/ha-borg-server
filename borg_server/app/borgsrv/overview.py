@@ -5,8 +5,8 @@ Gespeichert in settings.json unter ``overview_layout``. Die Regeln wertet die Ob
 den Zustand jedes Clients); hier wird nur geprüft und bereinigt. ``groups`` ist None, solange niemand
 eigene Gruppen angelegt hat: Dann gruppiert die Oberfläche nach Art (Gruppen ``art-<art>``).
 
-Ein Client landet in der Gruppe, der er von Hand zugeordnet ist (``assign``), sonst in der ersten
-Gruppe, deren Regeln passen, sonst unter „Ohne Gruppe“ (``REST``).
+Ein Client steht in jeder Gruppe, deren Regeln passen, und zusätzlich in jeder Gruppe, der er von Hand
+zugeordnet ist (``assign``: Client → Liste von Gruppen). Passt keine, steht er unter „Ohne Gruppe“ (``REST``).
 """
 
 import re
@@ -27,8 +27,8 @@ JOINS = ("and", "or")
 JOIN_OF_OLD_MATCH = {"any": "or", "all": "and"}
 SORTS = ("manual", "name", "last_backup", "state")
 STATES = ("ok", "problem", "active")
-TEXT_OPS = ("is", "contains", "starts", "ends")
-FIELDS = {"kind": ("is",), "name": TEXT_OPS, "state": ("is",)}
+TEXT_OPS = ("is", "not", "contains", "not_contains", "starts", "ends", "regex")
+FIELDS = {"kind": ("is", "not"), "name": TEXT_OPS, "state": ("is", "not")}
 
 
 def layout(stored, clients):
@@ -43,8 +43,9 @@ def layout(stored, clients):
     else:
         group_ids = {g["id"] for g in groups} | {REST}
     assign = stored.get("assign") if isinstance(stored.get("assign"), dict) else {}
+    chosen = {n: _known_unique(_as_list(g), group_ids - {REST}) for n, g in assign.items() if n in names}
     return {"groups": groups,
-            "assign": {n: g for n, g in assign.items() if n in names and g in group_ids},
+            "assign": {n: ids for n, ids in chosen.items() if ids},
             "order": _known_unique(stored.get("order"), names)}
 
 
@@ -69,6 +70,10 @@ def _with_condition(group):
     return {**old, "when": {"join": JOIN_OF_OLD_MATCH.get(group.get("match"), "or"), "items": group.get("rules") or []}}
 
 
+def _as_list(value):
+    return [value] if isinstance(value, str) else value
+
+
 def _known_unique(values, known):
     if not isinstance(values, list):
         return []
@@ -89,9 +94,10 @@ def _strings(values):
 def _assign(values):
     if not isinstance(values, dict) or len(values) > MAX_ENTRIES:
         _reject()
-    if not all(isinstance(k, str) and isinstance(v, str) for k, v in values.items()):
+    lists = {k: _as_list(v) for k, v in values.items()}
+    if not all(isinstance(k, str) and isinstance(v, list) and len(v) <= MAX_GROUPS for k, v in lists.items()):
         _reject()
-    return dict(values)
+    return {k: _strings(v) for k, v in lists.items()}
 
 
 def _groups(values):
@@ -147,4 +153,9 @@ def _rule(value):
         _reject(tr("Regel: Wert fehlt oder ist zu lang."))
     if (field == "kind" and text not in sources.KINDS) or (field == "state" and text not in STATES):
         _reject()
+    if op == "regex":
+        try:
+            re.compile(text)
+        except re.error:
+            _reject(tr("Regel: Muster (Regex) ist ungültig."))
     return {"field": field, "op": op, "value": text}

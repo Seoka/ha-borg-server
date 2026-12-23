@@ -2,6 +2,16 @@
 
 ## Unveröffentlicht
 
+- **Ein Client in mehreren Gruppen**: Ein Client steht jetzt in jeder Gruppe,
+  deren Regeln passen, und zusätzlich in den Gruppen, in die man ihn unter
+  „Gruppen verwalten“ von Hand steckt. Bisher stand er nur in der ersten
+  passenden Gruppe.
+
+- **Gruppenregeln kompakter**: Im Gruppenfenster steht jede Regel in einer
+  Zeile, auch auf dem Handy; „UND“/„ODER“ steht neben „Automatisch hierher,
+  wenn“. Neu sind „ist nicht“, „enthält nicht“ und
+  „passt zu (Regex)“.
+
 - **Gruppen direkt bearbeiten**: Unter „Clients“ öffnet langes Drücken auf
   einen Gruppennamen die Gruppe zum Bearbeiten. Regeln lassen sich mit UND
   bzw. ODER verknüpfen und in Klammern zusammenfassen. Die Sortierung steht
