@@ -1,5 +1,27 @@
 # Release Notes
 
+## 0.6.1 – Eigene Gruppen für die Clients
+
+### Neu
+
+- **Clients in Gruppen.** Übersicht und „Clients“ zeigen die Clients in
+  Gruppen, die sich einklappen lassen. Eingeklappt zeigt eine Gruppe kurz,
+  ob alles ok ist. Zu Beginn gibt es je Art eine Gruppe.
+- **Gruppen frei einstellen.** Unter „Clients“ → „Gruppen verwalten“ legst
+  du Gruppen an, gibst ihnen Namen, Reihenfolge, Sortierung und ob sie
+  anfangs eingeklappt sind. Langes Drücken auf einen Gruppennamen öffnet die
+  Gruppe direkt zum Bearbeiten.
+- **Regeln.** Clients kommen automatisch in eine Gruppe, wenn Art, Name oder
+  Zustand passen (ist, ist nicht, enthält, enthält nicht, beginnt mit, endet
+  auf, Regex). Regeln lassen sich mit UND/ODER verknüpfen und in Klammern
+  zusammenfassen.
+- **Ein Client in mehreren Gruppen.** Ein Client steht in jeder passenden
+  Gruppe und zusätzlich in Gruppen, in die du ihn von Hand steckst.
+
+### Geändert
+
+- GitHub-Releases werden als Vorabversion angelegt.
+
 ## 0.6.0 – Herkunftsarten als Plugins, vorbereitet für weitere Sprachen
 
 ### Geändert

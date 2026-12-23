@@ -37,9 +37,9 @@ const KIND_UI = {
     customSetup: (name, setup) => renderSyncSetup(name, setup),
     overviewState: (c) => {
       const sv = syncView(c.name);
-      if (((state.sync || {}).archiving || {}).client === c.name) return badge(tr("sichert"), "run");
-      if (!c.device_id) return badge(tr("Gerät nicht gekoppelt"), "warn");
-      if ((sv.folders || []).some((f) => f.state !== "idle" || f.need_bytes)) return badge(tr("gleicht ab"), "run");
+      if (((state.sync || {}).archiving || {}).client === c.name) return { text: tr("sichert"), cls: "run" };
+      if (!c.device_id) return { text: tr("Gerät nicht gekoppelt"), cls: "warn" };
+      if ((sv.folders || []).some((f) => f.state !== "idle" || f.need_bytes)) return { text: tr("gleicht ab"), cls: "run" };
       return null;
     },
     emptyText: (c) => (!(syncView(c.name).folders || []).length ? tr("wartet auf Ordner") : null),
@@ -51,7 +51,7 @@ const KIND_UI = {
 
   shelly: {
     formFields: "#shelly-fields",
-    overviewState: (c) => ((state.shelly || {}).running === c.name ? badge(tr("sichert"), "run") : null),
+    overviewState: (c) => ((state.shelly || {}).running === c.name ? { text: tr("sichert"), cls: "run" } : null),
     summary: (c) => shellySummary(c),
     listRows: (c) => `<div><span>${tr("Adresse")}</span><b>${esc(c.endpoint || c.address)}</b></div>
       <div><span>${tr("Volles Backup")}</span><b>${c.reboot_allowed ? tr("{full_backup_from}–{full_backup_to}, mit Neustart", { full_backup_from: esc(c.full_backup_from), full_backup_to: esc(c.full_backup_to) }) : tr("aus (kein Neustart)")}</b></div>`,
@@ -75,10 +75,10 @@ const KIND_UI = {
     formFields: "#fritzbox-fields",
     setupHint: "#setup-hint-fritzbox",
     overviewState: (c) => {
-      if (((state.fritzbox || {}).archiving || {}).client === c.name) return badge(tr("sichert"), "run");
+      if (((state.fritzbox || {}).archiving || {}).client === c.name) return { text: tr("sichert"), cls: "run" };
       return null;
     },
-    waitingState: (c) => (fritzboxView(c.name).waiting ? badge(tr("gepuffert"), "info") : null),
+    waitingState: (c) => (fritzboxView(c.name).waiting ? { text: tr("gepuffert"), cls: "info" } : null),
     emptyText: () => tr("wartet auf erste Sicherung"),
     summary: (c) => fritzboxSummary(fritzboxView(c.name)),
     listRows: (c) => `<div><span>${tr("Zugang")}</span><b>${c.has_password ? tr("eigenes Kennwort") : tr("noch keins")}</b></div>`,

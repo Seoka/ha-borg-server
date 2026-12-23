@@ -105,6 +105,11 @@ def test_ui_clients_settings_state(app, ssh_key):
     st, state, _ = api(app, "GET", "/api/state")
     assert st == 200 and [c["name"] for c in state["clients"]] == ["homeassistant", "seoka"] and state["server"]["mounted"] is True
     assert state["server"]["buffer"]["size"] == 32 * MiB and state["maintenance_time"] == "04:30"
+    assert state["overview_layout"] == {"groups": None, "assign": {}, "order": []}
+    st, layout, _ = api(app, "POST", "/api/overview-layout", {"order": ["seoka", "homeassistant"], "assign": {"seoka": "art-ssh"}})
+    assert st == 200 and layout["order"] == ["seoka", "homeassistant"] and layout["assign"] == {"seoka": ["art-ssh"]}
+    assert api(app, "GET", "/api/state")[1]["overview_layout"] == layout
+    assert api(app, "POST", "/api/overview-layout", {"groups": "ssh"})[0] == 400
     assert api(app, "GET", "/api/template-help")[1]["tokens"]
     assert api(app, "GET", "/api/template-preview?t=%7Bclientname%7D-%7Bnow%3AYYYY%7D")[1]["error"] is None
     assert api(app, "GET", "/api/template-preview?t=x")[1]["example"] is None

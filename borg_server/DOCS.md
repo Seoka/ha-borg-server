@@ -67,6 +67,37 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
   **überträgt** (blinkt: die App schreibt den Puffer ins Repo), danach
   **ok**. Außerdem **wartet** (Puffer voll, oder eine zweite Sitzung desselben
   Clients), überfällig, Fehler.
+- **Gruppen**: Am Anfang steht je Art eine Gruppe (Home Assistant,
+  Rechner/Server, Handy/Gerät, Shelly, Fritzbox). Ein Klick auf den
+  Gruppennamen klappt die Gruppe ein oder aus; eingeklappt zeigt sie in der
+  Übersicht nur, ob alle ok sind bzw. welche Zustände es gibt.
+- **Gruppe bearbeiten** (Seite „Clients“): Lange auf den Gruppennamen drücken
+  (oder die Maustaste gedrückt halten) öffnet die Gruppe zum Bearbeiten: Name,
+  ob sie beim Öffnen der Seite eingeklappt ist, Regeln und zuletzt die
+  Sortierung (von Hand, nach Name, neuestes Backup zuerst, Probleme zuerst).
+  - Eine Regel prüft die Art (ist, ist nicht), den Namen (ist, ist nicht,
+    enthält, enthält nicht, beginnt mit, endet auf, Regex; Groß-
+    und Kleinschreibung egal) oder den Zustand (ist bzw. ist nicht: ok, hat ein Problem, ist gerade
+    aktiv).
+  - Regeln werden mit „UND (alle)“ oder „ODER (eine)“ verknüpft.
+    „+ Klammer“ fasst Regeln zusammen, z. B. Art ist Shelly UND (Name enthält
+    „flur“ ODER Zustand hat ein Problem); bis zu 3 Ebenen, 20 Regeln je Gruppe.
+- **Gruppen verwalten** (Seite „Clients“): Der Knopf blendet weitere Werkzeuge
+  ein: „Gruppe hinzufügen“, „Bearbeiten“ an jeder Gruppe und:
+  - ▲▼ verschieben Gruppen und, bei Sortierung „von Hand“, Clients.
+  - „Gruppen“ an jedem Client steckt ihn von Hand zusätzlich in weitere
+    Gruppen. Gruppen, in die er schon per Regel gehört, sind dort
+    angehakt und grau.
+  - Ein Client steht in **jeder** Gruppe, deren Regeln passen, und in jeder,
+    in die man ihn von Hand gesteckt hat; er kann also mehrmals auftauchen.
+    Passt keine, steht er unter „Ohne Gruppe“. Neue Gruppen stehen oben. So
+    kann eine Gruppe nach Zustand (z. B. „Probleme“) ganz oben alles
+    sammeln, was gerade nicht stimmt, ohne es aus den anderen Gruppen zu
+    nehmen.
+  - Alles speichert die App sofort (für alle Browser gleich).
+- Übersicht und „Clients“ zeigen dieselben Gruppen in derselben Reihenfolge.
+  Ein- und Ausklappen per Klick gilt auf beiden Seiten, bis die Seite neu
+  geladen wird; danach gilt wieder „anfangs eingeklappt“ der Gruppe.
 - Buttons „Wartung jetzt“ (prune je Client, compact, am Prüftag check) und
   „Prüfung jetzt“; je Client „Aufräumen“.
 

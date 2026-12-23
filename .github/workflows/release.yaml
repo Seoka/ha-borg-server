@@ -4,6 +4,7 @@
 # RELEASE_NOTES.md. HACS zeigt dann beim Update der Integration die
 # Versionsnummer statt der Commit-Kennung.
 #
+# Jedes Release ist eine Vorabversion (Martin, 19.12.).
 # Versionen mit Kennung (z. B. 0.5.14-develop) bekommen kein Release.
 name: Release
 
@@ -54,4 +55,4 @@ jobs:
             echo "Release v$VERSION gibt es schon."
             exit 0
           fi
-          gh release create "v$VERSION" --target "$SHA" --title "$TITLE" --notes-file notes.md
+          gh release create "v$VERSION" --target "$SHA" --title "$TITLE" --notes-file notes.md --prerelease

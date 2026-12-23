@@ -80,7 +80,7 @@ function renderDevelop() {
 async function load() {
   try {
     state = await api("state");
-    renderDevelop(); renderBanner(); renderServer(); renderRepos(); renderJobs(); renderClients();
+    renderDevelop(); renderBanner(); renderServer(); renderRepos(); renderJobs(); if (!customizing && !draft) renderClients();
   } catch (e) {
     $("#banner").textContent = `${tr("Keine Verbindung zur App:")} ` + e.message;
     $("#banner").classList.remove("hidden");
@@ -216,38 +216,17 @@ function renderServer() {
     ${s.maintenance_repo && s.maintenance_repo.state === "fehler" ? `<div class="error">${tr("Wartung: {message}", { message: esc(s.maintenance_repo.message) })}</div>` : ""}`;
 }
 
-function renderRepos() {
-  const list = $("#repo-list");
-  if (!state.clients.length) {
-    list.innerHTML = `<div class="card"><h2>${tr("Noch keine Clients")}</h2><p class="muted">${tr("Unter „Clients“ einen Rechner hinzufügen, der hierher sichern darf.")}</p>
-      <button onclick="show('clients'); openClientForm()">${tr("Client hinzufügen")}</button></div>`;
-    return;
-  }
-  list.innerHTML = state.clients.map((c) => {
-    const r = state.repos[c.name] || {};
-    const m = r.maintenance || {};
-    let st;
-    const act = r.active || {};
-    const buf = r.buffered;
-    const waitText = { client: tr("wartet (Sitzung läuft)"), puffer: tr("wartet (Puffer voll)"), repo: tr("wartet auf Repo") };
-    const ui = kindUi(c.kind);
-    const info = kindInfo(c.kind);
-    const own = ui.overviewState ? ui.overviewState(c) : null;
-    if (own) st = own;
-    else if (act.state === "sichert") st = badge(tr("sichert"), "run");
-    else if (act.state === "wartet") st = badge(waitText[act.reason] || tr("wartet"), "info");
-    else if (act.state === "verbunden") st = badge(tr("verbunden"), "info");
-    else if (r.transferring) st = badge(tr("überträgt"), "run");
-    else if (buf) st = badge(tr("gepuffert"), "info");
-    else if (ui.waitingState && ui.waitingState(c)) st = ui.waitingState(c);
-    else if (r.state === "leer") st = badge(r.checkpoints ? tr("erstes Backup unvollständig") : (ui.emptyText && ui.emptyText(c)) || tr("wartet auf erstes Backup"), "warn");
-    else if (r.state === "fehler" || m.state === "fehler") st = badge(tr("Fehler"), "bad");
-    else if (r.overdue) st = badge(tr("überfällig"), "bad");
-    else st = badge("ok", "ok");
-    const kindError = ui.error ? ui.error(c) : "";
-    const err = r.error || (m.state === "fehler" ? m.message : "") || kindError;
-    return `<div class="card">
-      <div class="row"><h2>${esc(clientTitle(c))} ${info.badge ? badge(info.badge, "info") : ""}</h2><span>${st}</span></div>
+function repoCard(c, st, tools) {
+  const r = state.repos[c.name] || {};
+  const m = r.maintenance || {};
+  const act = r.active || {};
+  const buf = r.buffered;
+  const ui = kindUi(c.kind);
+  const info = kindInfo(c.kind);
+  const kindError = ui.error ? ui.error(c) : "";
+  const err = r.error || (m.state === "fehler" ? m.message : "") || kindError;
+  return `<div class="card" data-client="${esc(c.name)}">
+      <div class="row"><h2>${esc(clientTitle(c))} ${info.badge ? badge(info.badge, "info") : ""}</h2><span>${badge(st.text, st.cls)}${tools}</span></div>
       <div class="kv">
         <div><span>${tr("Letztes Backup")}</span><b title="${esc(when(r.last_backup))}">${ago(r.last_backup)}</b></div>
         <div><span>${tr("Archive")}</span><b>${r.archives ?? 0}${r.checkpoints ? ` ${tr("+ {checkpoints} unvollst.", { checkpoints: r.checkpoints })}` : ""}${buf && buf.archives ? ` ${tr("+ {archives} gepuffert", { archives: buf.archives })}` : ""}</b></div>
@@ -266,14 +245,9 @@ function renderRepos() {
         ${ui.overviewActions ? ui.overviewActions(c) : ""}
         <button class="small ghost" data-backups="${esc(c.name)}">${tr("Backups")}</button>
       </div></div>`;
-  }).join("");
-  list.querySelectorAll("[data-shelly-now]").forEach((b) =>
-    b.addEventListener("click", () => backUpShellyNow(b.dataset.shellyNow)));
-  list.querySelectorAll("[data-run]").forEach((b) =>
-    b.addEventListener("click", () => run(b.dataset.run, b.dataset.name)));
-  list.querySelectorAll("[data-backups]").forEach((b) =>
-    b.addEventListener("click", () => { bkFilter = b.dataset.backups; show("backups"); }));
 }
+
+setUpOverview();
 
 function renderJobs() {
   const jobs = state.jobs || [];
@@ -353,12 +327,12 @@ function portMissing(c) {
 }
 
 function renderClients() {
-  $("#client-list").innerHTML = state.clients.map((c) => {
+  renderClientGroups($("#client-list"), (c, st, tools) => {
     const ui = kindUi(c.kind);
     const info = kindInfo(c.kind);
     return `
     <div class="card">
-      <div class="row"><h2>${esc(clientTitle(c))}</h2><span>${badge(info.label || c.kind, "info")}</span></div>
+      <div class="row"><h2>${esc(clientTitle(c))}</h2><span>${badge(info.label || c.kind, "info")}${tools}</span></div>
       <div class="kv">
         <div><span>${tr("Aufbewahrung")}</span><b>${esc(c.retention_text || RETENTION[c.retention] || c.retention)}</b></div>
         ${info.shows_allowed === false ? "" : `<div><span>${tr("Erlaubt von")}</span><b>${esc(allowedText(c))}</b></div>`}
@@ -373,7 +347,7 @@ function renderClients() {
         ${ui.listActions ? ui.listActions(c) : ""}
         ${c.local ? "" : `<button class="small ghost" data-del="${esc(c.name)}">${tr("Zugang entfernen")}</button>`}
       </div></div>`;
-  }).join("");
+  });
   document.querySelectorAll("[data-edit]").forEach((b) => b.addEventListener("click", () => openClientForm(b.dataset.edit)));
   document.querySelectorAll("[data-setup]").forEach((b) => b.addEventListener("click", () => showSetup(b.dataset.setup)));
   document.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => deleteClient(b.dataset.del)));

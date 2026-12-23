@@ -135,3 +135,31 @@ label.inline input[type=checkbox] { width: auto; margin: 0; }
 .sync-pair code { word-break: break-all; }
 .pending { display: flex; justify-content: space-between; gap: 10px; align-items: center; flex-wrap: wrap;
   border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin: 6px 0; }
+details.group { margin: 0 0 12px; }
+details.group > summary { list-style: none; color: var(--fg); font-weight: 400; align-items: center; padding: 6px 2px 8px; }
+details.group > summary::-webkit-details-marker { display: none; }
+details.group > summary h2 { margin: 0; }
+details.group > summary h2::before { content: "▸"; display: inline-block; width: 1.1em; color: var(--muted); transition: transform .15s; }
+details.group[open] > summary h2::before { transform: rotate(90deg); }
+details.group > summary h2 .muted { font-weight: 400; font-size: 14px; }
+.move { display: inline-flex; gap: 4px; margin-left: 8px; vertical-align: middle; }
+.move button { padding: 2px 9px; }
+.group-tools { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.group-tools .move { margin-left: 2px; }
+.group-choice { display: inline-block; margin-left: 8px; font-size: 13px; vertical-align: top; }
+.group-choice summary { cursor: pointer; color: var(--muted); }
+.group-choice[open] { display: block; margin: 6px 0 0; }
+.group-choice label.inline { display: flex; gap: 6px; align-items: center; margin: 4px 0; }
+.group-edit { border-color: var(--accent); }
+.group-edit .rule { display: grid; grid-template-columns: minmax(90px, 1fr) minmax(110px, 1fr) minmax(120px, 2fr) auto; gap: 8px; align-items: center; margin: 6px 0; }
+.group-edit .rule select, .group-edit .rule input { margin: 0; }
+@media (max-width: 560px) {
+  .group-edit .rule { grid-template-columns: minmax(0, 0.75fr) minmax(0, 1fr) minmax(0, 1.25fr) auto; gap: 4px; }
+  .group-edit .rule select, .group-edit .rule input { padding: 6px 4px; font-size: 13px; }
+  .group-edit .rule button { padding: 4px 7px; }
+}
+.group-edit .cond-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0 4px; font-size: 14px; }
+.group-edit .cond-head select { width: auto; margin: 0; }
+.group-edit .cond-add { display: flex; gap: 6px; margin: 4px 0 2px; }
+.group-edit .cond.nested { border-left: 3px solid var(--accent); padding: 4px 0 4px 10px; margin: 8px 0; }
+summary[data-hold-edit] { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }

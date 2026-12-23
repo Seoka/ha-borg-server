@@ -333,3 +333,79 @@ def test_key_since_falls_back_to_created_at(ssh_key):
 
 def _source(st, kind):
     return sources.Sources(core.Core(st)).get(kind)
+
+
+
+def test_overview_layout_follows_clients_and_groups(st, ssh_key):
+    st.upsert({"name": "seoka", "public_key": ssh_key})
+    assert st.overview_layout() == {"groups": None, "assign": {}, "order": []}
+    st.set_overview_layout({"order": ["seoka", "weg", "seoka", "homeassistant"],
+                            "assign": {"seoka": ["art-ssh", "rest", "art-ssh", "art-ha"], "weg": "art-ssh", "homeassistant": "g-nix"}})
+    assert st.overview_layout() == {"groups": None, "assign": {"seoka": ["art-ssh", "art-ha"]}, "order": ["seoka", "homeassistant"]}
+    haus = {"id": "g-haus", "name": " Haus ", "match": "all", "rules": [{"field": "name", "op": "contains", "value": " sEo "}]}
+    saved = st.set_overview_layout({"groups": [haus], "assign": {"seoka": "g-haus"}})
+    assert saved["groups"] == [{"id": "g-haus", "name": "Haus", "sort": "manual", "folded": False,
+                                "when": {"join": "and", "items": [{"field": "name", "op": "contains", "value": "sEo"}]}}]
+    assert saved["assign"] == {"seoka": ["g-haus"]}
+    st.set_settings({"buffer_gib": 3})
+    assert st.overview_layout()["groups"][0]["name"] == "Haus"
+    st.delete("seoka")
+    assert st.overview_layout()["assign"] == {} and st.overview_layout()["order"] == ["homeassistant"]
+    assert st.set_overview_layout({"groups": None})["groups"] is None
+
+
+SHELLY = {"field": "kind", "op": "is", "value": "shelly"}
+PROBLEM = {"field": "state", "op": "not", "value": "ok"}
+GOOD_GROUP = {"id": "g-1", "name": "Haus", "sort": "state", "folded": True,
+              "when": {"join": "and", "items": [SHELLY, {"join": "or", "items": [PROBLEM, {"join": "and", "items": []}]}]}}
+
+
+def when(*items, join="or"):
+    return {**GOOD_GROUP, "when": {"join": join, "items": list(items)}}
+
+
+def nested(depth):
+    cond = {"join": "or", "items": [SHELLY]}
+    for _ in range(depth - 1):
+        cond = {"join": "and", "items": [cond]}
+    return {**GOOD_GROUP, "when": cond}
+
+
+@pytest.mark.parametrize("data", [
+    [], {"order": "seoka"}, {"order": [1]}, {"order": ["x"] * 501}, {"assign": []}, {"assign": {"a": 1}}, {"assign": {"a": [1]}},
+    {"assign": {"a": ["g"] * 51}},
+    {"groups": "x"}, {"groups": ["x"]}, {"groups": [GOOD_GROUP] * 2}, {"groups": [{**GOOD_GROUP, "id": "Gross"}]},
+    {"groups": [{**GOOD_GROUP, "id": "rest"}]}, {"groups": [{**GOOD_GROUP, "name": " "}]},
+    {"groups": [{**GOOD_GROUP, "name": "x" * 41}]}, {"groups": [{**GOOD_GROUP, "sort": "zufall"}]},
+    {"groups": [{**GOOD_GROUP, "when": "x"}]}, {"groups": [when(join="xor")]}, {"groups": [{**GOOD_GROUP, "when": {"join": "or"}}]},
+    {"groups": [when(*[SHELLY] * 21)]}, {"groups": [when(*[{"join": "or", "items": [SHELLY] * 11}] * 2)]},
+    {"groups": [nested(4)]}, {"groups": [when("x")]},
+    {"groups": [when({"field": "kind", "op": "contains", "value": "ssh"})]},
+    {"groups": [when({"field": "state", "op": "not_contains", "value": "ok"})]},
+    {"groups": [when({"field": "name", "op": "regex", "value": "shelly-("})]},
+    {"groups": [when({"field": "farbe", "op": "is", "value": "rot"})]},
+    {"groups": [when({"field": "kind", "op": "is", "value": "toaster"})]},
+    {"groups": [when({"field": "state", "op": "is", "value": "müde"})]},
+    {"groups": [when({"field": "name", "op": "is", "value": ""})]},
+    {"groups": [when({"field": "name", "op": "is", "value": "x" * 65})]},
+])
+def test_overview_layout_rejects_nonsense(st, data):
+    with pytest.raises(store.ValidationError, match="Gruppen der Übersicht"):
+        st.set_overview_layout(data)
+
+
+def test_overview_layout_accepts_regex(st):
+    rule = {"field": "name", "op": "regex", "value": "^shelly-(flur|bad)$"}
+    assert st.set_overview_layout({"groups": [when(rule)]})["groups"][0]["when"]["items"] == [rule]
+
+
+def test_overview_layout_accepts_nested_conditions(st):
+    assert st.set_overview_layout({"groups": [GOOD_GROUP, {**nested(3), "id": "g-2"}]})["groups"] == \
+        [GOOD_GROUP, {**nested(3), "id": "g-2"}]
+
+
+def test_overview_layout_reads_groups_of_0_6_1_develop(st):
+    old = {"id": "g-1", "name": "Alt", "match": "any", "sort": "manual", "folded": False, "rules": [SHELLY]}
+    util.write_json(store.SETTINGS_FILE, {"overview_layout": {"groups": [old, "kaputt"]}})
+    assert st.overview_layout()["groups"] == [{"id": "g-1", "name": "Alt", "sort": "manual", "folded": False,
+                                               "when": {"join": "or", "items": [SHELLY]}}]
