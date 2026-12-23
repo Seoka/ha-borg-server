@@ -76,7 +76,7 @@ Uhrzeit und Zahlen zeigt der Browser im gewohnten Format seiner Sprache.
   ob sie beim Öffnen der Seite eingeklappt ist, Regeln und zuletzt die
   Sortierung (von Hand, nach Name, neuestes Backup zuerst, Probleme zuerst).
   - Eine Regel prüft die Art (ist, ist nicht), den Namen (ist, ist nicht,
-    enthält, enthält nicht, beginnt mit, endet auf, passt zu (Regex); Groß-
+    enthält, enthält nicht, beginnt mit, endet auf, Regex; Groß-
     und Kleinschreibung egal) oder den Zustand (ist bzw. ist nicht: ok, hat ein Problem, ist gerade
     aktiv).
   - Regeln werden mit „UND (alle)“ oder „ODER (eine)“ verknüpft.
