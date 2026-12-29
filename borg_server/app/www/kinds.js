@@ -46,7 +46,7 @@ const KIND_UI = {
     error: () => (state.sync || {}).error,
     summary: (c) => syncSummary(c, syncView(c.name)),
     listRows: (c) => `<div><span>${tr("Gerät")}</span><b title="${esc(c.device_id)}">${c.device_id ? `${tr("gekoppelt:")} ` + esc(c.device_id.slice(0, 7)) : tr("noch keins")}</b></div>`,
-    openForm: (c) => renderSyncDevice(c),
+    openForm: (c) => { renderSyncDevice(c); renderMessengers(c); },
   },
 
   shelly: {

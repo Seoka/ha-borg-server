@@ -81,7 +81,8 @@ def start(archive, fmt, password, archives):
     a = next((x for x in archives if x["name"] == archive), None)
     if not a or a["checkpoint"]:
         raise DownloadError(tr("Archiv nicht gefunden."))
-    if password and fmt not in ("zip", "7z"):
+    takes_key = fmt in _special and _special[fmt].key_hint
+    if password and fmt not in ("zip", "7z") and not takes_key:
         raise DownloadError(tr("Ein Passwort geht nur bei zip und 7z."))
     if fmt in _special:
         try:
@@ -108,7 +109,8 @@ def _build(it, a, password):
         if need and need > util.free_bytes():
             raise DownloadError(tr("Zu wenig Platz auf der Platte (brauche etwa {gib} GiB).", gib=f"{need / 2**30:.1f}"))
         if special:
-            it["secret"] = special.build(a, tmp, out, lambda: _extract(a["name"], tmp))
+            entered = (password,) if special.key_hint else ()
+            it["secret"] = special.build(a, tmp, out, lambda *patterns: _extract(a["name"], tmp, patterns), *entered)
         else:
             _extract(a["name"], tmp)
             cmd = [util.SEVENZIP, "a", "-bd", "-y", "-snl", f"-t{it['fmt']}", out, "."]
@@ -129,11 +131,11 @@ def _build(it, a, password):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def _extract(archive, tmp):
+def _extract(archive, tmp, patterns=()):
     os.makedirs(tmp, exist_ok=True)
     os.chown(tmp, *repo.borg_ids())
     with repo.gate.read():
-        r = subprocess.run(util.borg_ro(["extract", f"{repo.REPO}::{archive}"]), cwd=tmp,
+        r = subprocess.run(util.borg_ro(["extract", f"{repo.REPO}::{archive}", *patterns]), cwd=tmp,
                            capture_output=True, text=True, env=util.borg_ro_env(), timeout=48 * 3600)
     if r.returncode not in (0, 1):
         raise DownloadError(f"Entpacken: {(r.stderr or r.stdout).strip()[-300:]}")

@@ -61,9 +61,9 @@
             <option value="7z">7z</option>
           </select>
         </label>
-        <label>Passwort (optional)
+        <label><span id="dl-password-label">Passwort (optional)</span>
           <input type="password" id="dl-password" autocomplete="new-password" placeholder="ohne">
-          <small>nur bei zip und 7z (AES-256)</small>
+          <small id="dl-password-hint">nur bei zip und 7z (AES-256)</small>
         </label>
       </div>
       <div class="muted" id="dl-status"></div>
@@ -212,6 +212,23 @@
         <div id="sync-device" class="hidden">
           <h3>Gerät</h3>
           <div id="sync-device-body"></div>
+        </div>
+
+        <div id="sync-messengers" class="hidden">
+          <h3>Messenger-Backups</h3>
+          <details class="info"><summary>Was heißt das?</summary>
+            <p>WhatsApp, Signal und Threema verschlüsseln ihre Backups auf dem Handy. Ist der Schlüssel hier hinterlegt, entschlüsselt
+              die App sie, bevor sie ins Archiv kommen. Ohne Schlüssel oder mit ausgeschaltetem Haken bleiben sie, wie das
+              Handy sie schickt. Passt der Schlüssel nicht, bleibt das Backup verschlüsselt und die App meldet es.</p>
+            <p>WhatsApp: Einstellungen → Chats → Chat-Backup → Ende-zu-Ende-verschlüsseltes Backup → „64-stelligen Schlüssel
+              verwenden“. Signal: Einstellungen → Backups → Wiederherstellungsschlüssel. Threema: das
+              Passwort, das du beim Daten-Backup vergibst.</p>
+            <p>Die App legt die Schlüssel in ihren Tresor und zeigt sie nicht wieder an. Bewahre sie zusätzlich selbst auf.
+              Beim Herunterladen kannst du wählen: mit deinem Schlüssel, mit einem neuen Schlüssel oder unverschlüsselt.</p>
+            <p>Das Repo ist nicht verschlüsselt: Wer an die Platte kommt, kann entschlüsselte Chats lesen.</p>
+          </details>
+          <div id="sync-messengers-body"></div>
+          <small id="sync-messengers-error" class="error hidden"></small>
         </div>
 
         <div id="ssh-fields">

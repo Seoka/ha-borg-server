@@ -12,22 +12,30 @@ ins gemeinsame Repo, sobald
   das letzte Archiv älter als ``HEARTBEAT_SECONDS`` ist. So heißt „überfällig“ beim
   Syncthing-Client: das Gerät war zu lange nicht da.
 
+Backups von WhatsApp, Signal und Threema legt die App entschlüsselt ab, wenn beim Client der Schlüssel dazu
+hinterlegt und der Schalter „vor dem Speichern entschlüsseln“ an ist (``whatsapp``, ``signalbackup``,
+``threemabackup``). Der Eingang bleibt dabei unverändert; was sich nicht entschlüsseln lässt, kommt
+verschlüsselt ins Archiv und wird gemeldet.
+
 Name nach dem Schema der App, Aufbewahrung wie bei allen Clients in der Wartung.
 Welche Ordnerstände schon gesichert sind, steht auf der Platte (``.borgsrv/inbox.json``).
 """
 
 import os
+import shutil
 import threading
 
 from ... import repo, store, util
 from ...i18n import tr
-from . import syncthing
+from . import messengerkeys, signalbackup, syncthing, threemabackup, whatsapp
 
 QUIET_SECONDS = int(os.environ.get("INBOX_QUIET_SECONDS", "300"))
 MIN_INTERVAL_SECONDS = int(os.environ.get("INBOX_MIN_INTERVAL_SECONDS", "3600"))
 HEARTBEAT_SECONDS = 24 * 3600
 TICK_SECONDS = int(os.environ.get("INBOX_TICK_SECONDS", "30"))
 KIND = "sync"
+STAGING = "entschluesselt"
+MESSENGERS = {"whatsapp": whatsapp, "signal": signalbackup, "threema": threemabackup}
 EXCLUDES = ("*/.stfolder", "*/.stversions", "*/.syncthing.*.tmp", "*/~syncthing~*.tmp")
 SYNCED_STATES = ("idle",)
 
@@ -81,14 +89,49 @@ def reason_to_archive(memory, view, now):
     return None
 
 
-def create_archive(core, client_name, folders, now):
-    """Eingang eines Clients als Archiv ins Repo schreiben (Aufrufer hält ``core.repo_turn``); liefert den Namen."""
+def create_archive(core, client, folders, now):
+    """Eingang eines Clients als Archiv ins Repo schreiben (Aufrufer hält ``core.repo_turn``).
+
+    Ergebnis: (Name des Archivs, Hinweise zu Messenger-Backups, die verschlüsselt bleiben).
+    """
+    client_name = client["name"]
     base = syncthing.inbox(client_name)
     dirs = sorted(os.path.basename(f["path"]) for f in folders if os.path.isdir(f["path"]))
     if not dirs:
         raise RuntimeError(tr("Eingang ist leer."))
     comment = "Syncthing: " + ", ".join(f["label"] for f in folders)
-    return core.create_archive(client_name, base, dirs, comment, now, excludes=EXCLUDES, timeout=24 * 3600)
+    active = [(messengerkeys.active_keys(client, messenger), module) for messenger, module in MESSENGERS.items()]
+    if not any(keys for keys, _ in active):
+        return core.create_archive(client_name, base, dirs, comment, now, excludes=EXCLUDES, timeout=24 * 3600), []
+    staging = core.work_dir(STAGING)
+    _empty(staging)
+    try:
+        decrypted, replaced, notes = [], [], []
+        for keys, module in active:
+            if not keys:
+                continue
+            for total, part in zip((decrypted, replaced, notes),
+                                   module.decrypt_inbox(client_name, base, dirs, staging, keys), strict=True):
+                total += part
+        _hand_to_borg(staging)
+        paths = dirs + [f"{staging}/./{rel}" for rel in decrypted]
+        excludes = (*EXCLUDES, *(f"pf:{rel}" for rel in replaced))
+        return core.create_archive(client_name, base, paths, comment, now, excludes=excludes, timeout=24 * 3600), notes
+    finally:
+        _empty(staging)
+
+
+def _empty(directory):
+    for name in os.listdir(directory):
+        path = os.path.join(directory, name)
+        shutil.rmtree(path) if os.path.isdir(path) else os.unlink(path)
+
+
+def _hand_to_borg(root):
+    for directory, _, names in os.walk(root):
+        os.chown(directory, *repo.borg_ids())
+        for name in names:
+            os.chown(os.path.join(directory, name), *repo.borg_ids())
 
 
 class Inbox:
@@ -174,7 +217,7 @@ class Inbox:
         try:
             with self.core.repo_turn():
                 when = util.now()
-                archive = create_archive(self.core, name, folders, when)
+                archive, notes = create_archive(self.core, client, folders, when)
         finally:
             self.archiving = None
         self.core.archives_changed()
@@ -182,6 +225,7 @@ class Inbox:
         memory = _memory_of(memories, name)
         memory["archived"] = {f["id"]: f["sequence"] for f in folders}
         memory["last_archive"] = util.iso(when)
+        memory["decrypt_notes"] = notes
         util.write_json(state_file(), memories)
         util.log.info(f"[{name}] Syncthing-Eingang gesichert ({reason}): {archive}")
         self.core.changed()
@@ -195,10 +239,10 @@ class Inbox:
         ready = self.syncthing.ready.is_set()
         return {"running": self.syncthing.running, "device_id": self.syncthing.device_id() if ready else None,
                 "pending": self.pending, "clients": self.views, "archiving": self.archiving, "error": self.error,
-                "last": _last_archives()}
+                "last": _from_memories("last_archive"), "decrypt_notes": _from_memories("decrypt_notes")}
 
 
-def _last_archives():
+def _from_memories(field):
     memories = util.read_json(state_file(), {}) if util.is_mounted() else {}
-    return {name: m.get("last_archive") for name, m in memories.items()}
+    return {name: m.get(field) for name, m in memories.items()}
 
