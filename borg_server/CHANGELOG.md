@@ -2,7 +2,7 @@
 
 ## Unveröffentlicht
 
-- **WhatsApp- und Signal-Backups entschlüsselt sichern**: Bei
+- **WhatsApp-, Signal- und Threema-Backups entschlüsselt sichern**: Bei
   Syncthing-Geräten lassen sich die Schlüssel der Messenger hinterlegen (im
   Tresor). Die App entschlüsselt damit die Backups, bevor sie ins Archiv
   kommen; je Messenger lässt sich das ausschalten. Zum Herunterladen gibt es

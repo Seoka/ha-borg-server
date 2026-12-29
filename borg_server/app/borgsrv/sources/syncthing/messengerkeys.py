@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Backup-Schlüssel der Messenger auf einem Syncthing-Client (WhatsApp, Signal).
+"""Backup-Schlüssel der Messenger auf einem Syncthing-Client (WhatsApp, Signal, Threema).
 
 Sie stehen nur im Tresor (``keys.kdbx``), nie in Logs, in der Oberfläche oder in der API. Ein neuer
 Schlüssel ersetzt den alten nicht: Ältere Backups sind noch mit dem alten verschlüsselt.
@@ -11,6 +11,7 @@ import threading
 from ... import core, util, vault
 from ...i18n import tr
 
+THREEMA_MIN_LENGTH = 6
 _lock = threading.RLock()
 
 
@@ -70,9 +71,18 @@ def _signal_key(text):
     return key
 
 
+def _threema_password(text):
+    password = text.strip("\r\n")
+    if len(password) < THREEMA_MIN_LENGTH:
+        raise core.ValidationError(tr("Das Passwort eines Threema-Daten-Backups hat mindestens {count} Zeichen.",
+                                      count=THREEMA_MIN_LENGTH))
+    return password
+
+
 WHATSAPP = KeyStore("whatsapp_keys.json", _whatsapp_key)
 SIGNAL = KeyStore("signal_keys.json", _signal_key)
-STORES = {"whatsapp": WHATSAPP, "signal": SIGNAL}
+THREEMA = KeyStore("threema_keys.json", _threema_password)
+STORES = {"whatsapp": WHATSAPP, "signal": SIGNAL, "threema": THREEMA}
 KEEP_ENCRYPTED = "keep_encrypted"
 
 

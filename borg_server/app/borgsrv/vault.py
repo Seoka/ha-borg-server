@@ -50,6 +50,7 @@ ENTRIES = {
     "syncthing/key.pem": ("Syncthing", tr_later("Geräteschlüssel")),
     "whatsapp_keys.json": ("WhatsApp", tr_later("Backup-Schlüssel der Geräte")),
     "signal_keys.json": ("Signal", tr_later("Wiederherstellungsschlüssel der Geräte")),
+    "threema_keys.json": ("Threema", tr_later("Passwörter der Daten-Backups")),
     "fritzbox_passwords.json": ("Fritzbox", tr_later("Kennwörter der Sicherungsdateien")),
 }
 LEGACY_FILES = ("ssh/ssh_host_ed25519_key", "ssh/ssh_host_rsa_key", "ha_agent_token", "ha_backup_keys.json",

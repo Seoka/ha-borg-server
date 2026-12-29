@@ -12,8 +12,9 @@ ins gemeinsame Repo, sobald
   das letzte Archiv älter als ``HEARTBEAT_SECONDS`` ist. So heißt „überfällig“ beim
   Syncthing-Client: das Gerät war zu lange nicht da.
 
-Backups von WhatsApp und Signal legt die App entschlüsselt ab, wenn beim Client der Schlüssel dazu
-hinterlegt und der Schalter „vor dem Speichern entschlüsseln“ an ist (``whatsapp``, ``signalbackup``). Der Eingang bleibt dabei unverändert; was sich nicht entschlüsseln lässt, kommt
+Backups von WhatsApp, Signal und Threema legt die App entschlüsselt ab, wenn beim Client der Schlüssel dazu
+hinterlegt und der Schalter „vor dem Speichern entschlüsseln“ an ist (``whatsapp``, ``signalbackup``,
+``threemabackup``). Der Eingang bleibt dabei unverändert; was sich nicht entschlüsseln lässt, kommt
 verschlüsselt ins Archiv und wird gemeldet.
 
 Name nach dem Schema der App, Aufbewahrung wie bei allen Clients in der Wartung.
@@ -26,7 +27,7 @@ import threading
 
 from ... import repo, store, util
 from ...i18n import tr
-from . import messengerkeys, signalbackup, syncthing, whatsapp
+from . import messengerkeys, signalbackup, syncthing, threemabackup, whatsapp
 
 QUIET_SECONDS = int(os.environ.get("INBOX_QUIET_SECONDS", "300"))
 MIN_INTERVAL_SECONDS = int(os.environ.get("INBOX_MIN_INTERVAL_SECONDS", "3600"))
@@ -34,7 +35,7 @@ HEARTBEAT_SECONDS = 24 * 3600
 TICK_SECONDS = int(os.environ.get("INBOX_TICK_SECONDS", "30"))
 KIND = "sync"
 STAGING = "entschluesselt"
-MESSENGERS = {"whatsapp": whatsapp, "signal": signalbackup}
+MESSENGERS = {"whatsapp": whatsapp, "signal": signalbackup, "threema": threemabackup}
 EXCLUDES = ("*/.stfolder", "*/.stversions", "*/.syncthing.*.tmp", "*/~syncthing~*.tmp")
 SYNCED_STATES = ("idle",)
 

@@ -680,12 +680,14 @@ async function pairDevice(name, deviceId, box) {
   } catch (e) { alert(e.message); }
 }
 
-const MESSENGERS = [["whatsapp", "WhatsApp"], ["signal", "Signal"]];
+const MESSENGERS = [["whatsapp", "WhatsApp"], ["signal", "Signal"], ["threema", "Threema"]];
 
 function messengerHtml(id, label, m) {
   const stand = m.set ? tr("Schlüssel gespeichert seit {since}.", { since: when(m.since) }) : tr("Noch kein Schlüssel: Backups bleiben verschlüsselt.");
-  return `<div data-messenger="${id}"><label>${esc(tr("{messenger}-Schlüssel", { messenger: label }))}
-      <input type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${m.set ? tr("gespeichert") : tr("64 Zeichen")}"></label>
+  const field = id === "threema" ? tr("Threema: Passwort des Daten-Backups") : tr("{messenger}-Schlüssel", { messenger: label });
+  const hint = id === "threema" ? tr("mindestens 6 Zeichen") : tr("64 Zeichen");
+  return `<div data-messenger="${id}"><label>${esc(field)}
+      <input type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${m.set ? tr("gespeichert") : hint}"></label>
     <small>${stand}</small>
     <label class="inline"><input type="checkbox"${m.decrypt ? " checked" : ""}> ${tr("Vor dem Speichern entschlüsseln")}</label>
     <div class="actions"><button type="button" class="small ghost" data-set>${m.set ? tr("Schlüssel ändern") : tr("Schlüssel speichern")}</button>
