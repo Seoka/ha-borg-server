@@ -274,7 +274,9 @@ function syncSummary(c, sv) {
   const device = sv.connected ? tr("verbunden ({address})", { address: esc(sv.address) }) : tr("zuletzt da {last_seen}", { last_seen: ago(sv.last_seen) });
   const folders = (sv.folders || []).map((f) => tr("{label}: {global_files} Dateien, {global_bytes}", { label: esc(f.label), global_files: f.global_files, global_bytes: size(f.global_bytes) }) +
     (f.need_bytes ? tr(", fehlt noch {need_bytes}", { need_bytes: size(f.need_bytes) }) : "") + (f.error ? ` (${esc(f.error)})` : "")).join(" · ");
-  return tr("<small>Gerät {device}. {extra}</small>", { device, extra: folders ? `${tr("Ordner:")} ` + folders : tr("Noch kein Ordner geteilt.") });
+  const notes = ((state.sync || {}).whatsapp_notes || {})[c.name] || [];
+  const warning = notes.length ? `<div class="note warn">${tr("WhatsApp-Backup blieb verschlüsselt: {note}", { note: esc(notes.join(" ")) })}</div>` : "";
+  return tr("<small>Gerät {device}. {extra}</small>", { device, extra: folders ? `${tr("Ordner:")} ` + folders : tr("Noch kein Ordner geteilt.") }) + warning;
 }
 
 const SHELLY_DEFAULTS = { full_backup_from: "03:30", full_backup_to: "06:30", reboot_allowed: true, reboot_only_when_off: true, reboot_max_watts: 5 };
@@ -676,6 +678,35 @@ async function pairDevice(name, deviceId, box) {
     if (box) renderPending(box, name);
     renderSyncDevice(state.clients.find((x) => x.name === name && editing === name));
   } catch (e) { alert(e.message); }
+}
+
+function renderWhatsappKey(client) {
+  const box = $("#sync-whatsapp");
+  box.classList.toggle("hidden", !client || client.kind !== "sync");
+  $("#sync-wa-key").value = "";
+  $("#sync-wa-error").classList.add("hidden");
+  if (box.classList.contains("hidden")) return;
+  const k = client.whatsapp_key || {};
+  $("#sync-wa-text").textContent = k.set
+    ? tr("Gespeichert seit {since}. Neue Archive enthalten die WhatsApp-Backups entschlüsselt.", { since: when(k.since) })
+    : tr("Noch keiner. WhatsApp-Backups kommen so ins Archiv, wie das Handy sie schickt.");
+  $("#sync-wa-actions").innerHTML = `<button type="button" class="small ghost" id="sync-wa-set">${k.set ? tr("Ändern") : tr("Speichern")}</button>
+    ${k.set ? `<button type="button" class="small ghost" id="sync-wa-del">${tr("Entfernen")}</button>` : ""}`;
+  $("#sync-wa-set").addEventListener("click", () => changeWhatsappKey(client.name, "POST", { key: $("#sync-wa-key").value }));
+  if (k.set) $("#sync-wa-del").addEventListener("click", () => {
+    if (confirm(tr("WhatsApp-Schlüssel entfernen?\n\nNeue WhatsApp-Backups kommen dann verschlüsselt ins Archiv. Schon entschlüsselte bleiben lesbar."))) changeWhatsappKey(client.name, "DELETE", {});
+  });
+}
+
+async function changeWhatsappKey(name, method, body) {
+  try {
+    await api("clients/" + encodeURIComponent(name) + "/whatsapp-key", method, body);
+    await load();
+    renderWhatsappKey(state.clients.find((x) => x.name === name));
+  } catch (e) {
+    $("#sync-wa-error").textContent = e.message;
+    $("#sync-wa-error").classList.remove("hidden");
+  }
 }
 
 function renderSyncDevice(client) {

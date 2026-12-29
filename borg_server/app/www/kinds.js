@@ -45,8 +45,9 @@ const KIND_UI = {
     emptyText: (c) => (!(syncView(c.name).folders || []).length ? tr("wartet auf Ordner") : null),
     error: () => (state.sync || {}).error,
     summary: (c) => syncSummary(c, syncView(c.name)),
-    listRows: (c) => `<div><span>${tr("Gerät")}</span><b title="${esc(c.device_id)}">${c.device_id ? `${tr("gekoppelt:")} ` + esc(c.device_id.slice(0, 7)) : tr("noch keins")}</b></div>`,
-    openForm: (c) => renderSyncDevice(c),
+    listRows: (c) => `<div><span>${tr("Gerät")}</span><b title="${esc(c.device_id)}">${c.device_id ? `${tr("gekoppelt:")} ` + esc(c.device_id.slice(0, 7)) : tr("noch keins")}</b></div>
+      <div><span>${tr("WhatsApp-Schlüssel")}</span><b>${keySinceText(c.whatsapp_key && c.whatsapp_key.set && c.whatsapp_key.since)}</b></div>`,
+    openForm: (c) => { renderSyncDevice(c); renderWhatsappKey(c); },
   },
 
   shelly: {
