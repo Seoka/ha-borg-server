@@ -214,6 +214,24 @@
           <div id="sync-device-body"></div>
         </div>
 
+        <div id="sync-whatsapp" class="hidden">
+          <h3>WhatsApp-Schlüssel</h3>
+          <small id="sync-wa-text"></small>
+          <label>64-stelliger Schlüssel
+            <input id="sync-wa-key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off">
+          </label>
+          <small id="sync-wa-error" class="error hidden"></small>
+          <div class="actions" id="sync-wa-actions"></div>
+          <details class="info"><summary>Was heißt das?</summary>
+            <p>WhatsApp verschlüsselt sein Backup auf dem Handy. Mit dem Schlüssel entschlüsselt die App es, bevor es ins
+              Archiv kommt. Passt der Schlüssel nicht, bleibt das Backup verschlüsselt und die App meldet es.</p>
+            <p>Den Schlüssel zeigt WhatsApp nur beim Einrichten: Einstellungen → Chats → Chat-Backup → Ende-zu-Ende-verschlüsseltes
+              Backup → „64-stelligen Schlüssel verwenden“. Die App legt ihn in ihren Tresor und zeigt ihn nicht wieder an.
+              Bewahre ihn zusätzlich selbst auf.</p>
+            <p>Das Repo ist nicht verschlüsselt: Wer an die Platte kommt, kann die Chats lesen.</p>
+          </details>
+        </div>
+
         <div id="ssh-fields">
         <label>Public-Key
           <textarea name="public_key" rows="3" required placeholder="ssh-ed25519 AAAA… root@server"></textarea>

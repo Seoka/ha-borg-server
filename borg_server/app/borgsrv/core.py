@@ -123,6 +123,8 @@ class Core:
     def create_archive(self, client_name, cwd, paths, comment, now, excludes=(), timeout=3600):
         """Dateien ``paths`` (relativ zu ``cwd``) als Archiv des Clients ins Repo schreiben; liefert den Namen.
 
+        ``<ordner>/./<pfad>`` nimmt eine Datei von woanders auf und legt sie im Archiv als ``<pfad>`` ab.
+
         Der Aufrufer hält ``repo_turn``.
         """
         name = repo.new_archive_name(self.template(), client_name, self.client_names(), now)
