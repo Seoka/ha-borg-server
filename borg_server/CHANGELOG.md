@@ -2,11 +2,12 @@
 
 ## Unveröffentlicht
 
-- **WhatsApp-Backups entschlüsselt sichern**: Bei Syncthing-Geräten lässt sich
-  der 64-stellige WhatsApp-Schlüssel hinterlegen (im Tresor). Die App
-  entschlüsselt damit `*.crypt15`, bevor sie ins Archiv kommen. Zum
-  Herunterladen gibt es sie mit dem eigenen Schlüssel, mit einem neuen
-  Schlüssel (Wiederherstellen nicht erprobt) oder unverschlüsselt.
+- **WhatsApp- und Signal-Backups entschlüsselt sichern**: Bei
+  Syncthing-Geräten lassen sich die Schlüssel der Messenger hinterlegen (im
+  Tresor). Die App entschlüsselt damit die Backups, bevor sie ins Archiv
+  kommen; je Messenger lässt sich das ausschalten. Zum Herunterladen gibt es
+  sie mit dem eigenen Schlüssel, mit einem neuen Schlüssel (Wiederherstellen
+  nicht erprobt) oder unverschlüsselt.
 
 ## 0.6.1
 

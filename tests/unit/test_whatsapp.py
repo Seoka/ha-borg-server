@@ -12,11 +12,11 @@ import zlib
 
 import pytest
 from borgsrv import core, downloads, repo, sources, store, util, vault
-from borgsrv.sources.syncthing import inbox, syncthing, whatsapp, whatsappkeys
+from borgsrv.sources.syncthing import inbox, messengerkeys, syncthing, whatsapp
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-KEY = bytes(range(32))
-OTHER_KEY = bytes(range(100, 132))
+KEY = bytes(range(32)).hex()
+OTHER_KEY = bytes(range(100, 132)).hex()
 IV = b"0123456789abcdef"
 INFO = b"\x0a\x092.26.12.1\x12\x0200"
 
@@ -45,7 +45,7 @@ def _database(tmp_path, text="Hallo"):
 
 
 def test_key_derivation_matches_an_independent_value():
-    assert whatsapp._aes_key(bytes(32)).hex() == "000cd53075979ccd61531727d933d4c1aa747ff468f65b8bdf89ffa174e7e757"
+    assert whatsapp._aes_key(bytes(32).hex()).hex() == "000cd53075979ccd61531727d933d4c1aa747ff468f65b8bdf89ffa174e7e757"
 
 
 @pytest.mark.parametrize("flag,compress,md5", [(True, True, True), (False, False, False), (False, True, False)])
@@ -118,35 +118,35 @@ def _app():
 
 class _Request:
     def __init__(self, name, body=None):
-        self.params, self.body = (name,), body or {}
+        self.params, self.body = (name, "whatsapp"), body or {}
 
 
 def _call(source, method, name, body=None):
-    route = next(r for r in source.routes() if r.method == method and r.pattern[-1] == "whatsapp-key")
+    route = next(r for r in source.routes() if r.method == method and "messenger" in r.pattern)
     return route.handler(_Request(name, body))
 
 
 def test_keys_are_kept_in_the_vault_and_never_shown(caplog):
     st, _, source = _app()
     st.upsert({"name": "handy", "kind": "sync"})
-    spaced = " ".join(re.findall("....", KEY.hex().upper()))
+    spaced = " ".join(re.findall("....", KEY.upper()))
     _call(source, "POST", "handy", {"key": spaced})
-    _call(source, "POST", "handy", {"key": OTHER_KEY.hex()})
-    assert whatsappkeys.keys("handy") == [OTHER_KEY, KEY]
+    _call(source, "POST", "handy", {"key": OTHER_KEY})
+    assert messengerkeys.WHATSAPP.keys("handy") == [OTHER_KEY, KEY]
     view = store.public_view(st.get("handy"))
-    assert view["whatsapp_key"]["set"] and view["whatsapp_key"]["older"] == 1
+    assert view["messengers"]["whatsapp"]["set"] and view["messengers"]["whatsapp"]["older"] == 1
     for public in (json.dumps(view), json.dumps(vault.status()), caplog.text, open(vault.DB_FILE, "rb").read().hex()):
-        assert KEY.hex() not in public and OTHER_KEY.hex() not in public
-    for bad in ("", None, "12", KEY.hex()[:-1] + "g"):
+        assert KEY not in public and OTHER_KEY not in public
+    for bad in (" ", "12", KEY[:-1] + "g"):
         with pytest.raises(core.ValidationError, match="64 Zeichen"):
             _call(source, "POST", "handy", {"key": bad})
     _call(source, "DELETE", "handy")
-    assert whatsappkeys.status("handy") == {"set": False, "since": None, "older": 0}
-    whatsappkeys.add("handy", KEY.hex())
+    assert messengerkeys.WHATSAPP.status("handy") == {"set": False, "since": None, "older": 0}
+    messengerkeys.WHATSAPP.add("handy", KEY)
     st.delete("handy")
-    assert whatsappkeys.keys("handy") == []
+    assert messengerkeys.WHATSAPP.keys("handy") == []
     with pytest.raises(core.ApiError):
-        _call(source, "POST", "homeassistant", {"key": KEY.hex()})
+        _call(source, "POST", "homeassistant", {"key": KEY})
 
 
 def _fill_inbox(files):
@@ -165,10 +165,10 @@ def _paths(name):
     return sorted(line[2:] for line in r.stdout.splitlines() if line.startswith("- "))
 
 
-def _download(name, fmt):
+def _download(name, fmt, key=""):
     repo.invalidate()
     archives = repo.archives(template=store.Store().settings()["archive_template"], clients=["handy"])
-    d = downloads.start(name, fmt, "", archives)
+    d = downloads.start(name, fmt, key, archives)
     for _ in range(100):
         if downloads.view(d["token"])["state"] != "läuft":
             break
@@ -190,7 +190,7 @@ def _opened(data, key, tmp_path):
 def test_archive_holds_readable_chats_and_offers_three_downloads(borg_repo, tmp_path):
     st, c, _ = _app()
     st.upsert({"name": "handy", "kind": "sync"})
-    whatsappkeys.add("handy", KEY.hex())
+    messengerkeys.WHATSAPP.add("handy", KEY)
     content = _database(tmp_path)
     chats, broken = _crypt15(content), _crypt15(content, key=OTHER_KEY)
     root = _fill_inbox({
@@ -201,7 +201,7 @@ def test_archive_holds_readable_chats_and_offers_three_downloads(borg_repo, tmp_
         "WhatsApp Ordner/.stversions/alt.crypt15": chats,
         "Kamera/foto.jpg": b"foto"})
     folders = [{"path": os.path.join(root, d), "label": d} for d in ("Kamera", "WhatsApp Ordner")]
-    name, notes = inbox.create_archive(c, "handy", folders, util.now())
+    name, notes = inbox.create_archive(c, st.get("handy"), folders, util.now())
     assert len(notes) == 1 and notes[0].startswith("msgstore-2026-12-01.1.db.crypt15: ")
     assert _paths(name) == sorted([
         "Kamera/foto.jpg", "WhatsApp Ordner/Media/bild.jpg",
@@ -216,12 +216,14 @@ def test_archive_holds_readable_chats_and_offers_three_downloads(borg_repo, tmp_
     assert d["secret"] is None and _opened(files[db + ".crypt15"], KEY, tmp_path) == content
     assert db not in files and not any(n.endswith("kopf.json") for n in files)
     d, files = _download(name, "whatsapp-newkey")
-    assert _opened(files[db + ".crypt15"], bytes.fromhex(d["secret"].replace(" ", "")), tmp_path) == content
+    assert _opened(files[db + ".crypt15"], d["secret"].replace(" ", ""), tmp_path) == content
     d, files = _download(name, "whatsapp-plain")
     assert files[db] == content and d["secret"] is None and not any(n.endswith("kopf.json") for n in files)
-    whatsappkeys.remove("handy")
-    with pytest.raises(downloads.DownloadError, match="kein WhatsApp-Schlüssel"):
-        _download(name, "whatsapp")
+    messengerkeys.WHATSAPP.remove("handy")
+    d, _ = _download(name, "whatsapp")
+    assert d["state"] == "fehler" and "kein Schlüssel hinterlegt" in d["message"]
+    _, files = _download(name, "whatsapp", OTHER_KEY)
+    assert _opened(files[db + ".crypt15"], OTHER_KEY, tmp_path) == content
 
 
 def test_without_key_or_beside_a_plain_file_nothing_is_replaced(borg_repo):
@@ -229,11 +231,11 @@ def test_without_key_or_beside_a_plain_file_nothing_is_replaced(borg_repo):
     st.upsert({"name": "handy", "kind": "sync"})
     root = _fill_inbox({"W/a.db.crypt15": _crypt15(b"x"), "W/a.db": b"schon da"})
     folders = [{"path": os.path.join(root, "W"), "label": "W"}]
-    name, notes = inbox.create_archive(c, "handy", folders, util.now())
+    name, notes = inbox.create_archive(c, st.get("handy"), folders, util.now())
     assert notes == [] and _paths(name) == ["W/a.db", "W/a.db.crypt15"]
     d, _ = _download(name, "whatsapp-plain")
     assert d["state"] == "fehler" and "kein entschlüsseltes" in d["message"]
-    whatsappkeys.add("handy", KEY.hex())
+    messengerkeys.WHATSAPP.add("handy", KEY)
     decrypted, replaced, notes = whatsapp.decrypt_inbox("handy", root, ["W"], c.work_dir(inbox.STAGING), [KEY])
     assert decrypted == replaced == [] and "Daneben" in notes[0]
 
@@ -241,11 +243,25 @@ def test_without_key_or_beside_a_plain_file_nothing_is_replaced(borg_repo):
 def test_overview_reports_backups_that_stay_encrypted(borg_repo):
     st, c, source = _app()
     client = st.upsert({"name": "handy", "kind": "sync"})
-    whatsappkeys.add("handy", KEY.hex())
+    messengerkeys.WHATSAPP.add("handy", KEY)
     root = _fill_inbox({"W/a.db.crypt15": _crypt15(b"x", key=OTHER_KEY)})
     view = {"folders": [{"id": "w", "label": "W", "path": os.path.join(root, "W"), "sequence": 1}]}
     source.inbox._archive(client, view, "Test")
-    assert "passt nicht" in source.view()["whatsapp_notes"]["handy"][0] and source.view()["last"]["handy"]
-    whatsappkeys.add("handy", OTHER_KEY.hex())
+    assert "passt nicht" in source.view()["decrypt_notes"]["handy"][0] and source.view()["last"]["handy"]
+    messengerkeys.WHATSAPP.add("handy", OTHER_KEY)
     source.inbox._archive(client, view, "Test")
-    assert source.view()["whatsapp_notes"]["handy"] == []
+    assert source.view()["decrypt_notes"]["handy"] == []
+
+
+def test_switch_keeps_backups_encrypted_even_with_a_key(borg_repo):
+    st, c, source = _app()
+    st.upsert({"name": "handy", "kind": "sync"})
+    _call(source, "POST", "handy", {"key": KEY, "decrypt": False})
+    root = _fill_inbox({"W/a.db.crypt15": _crypt15(b"x")})
+    folders = [{"path": os.path.join(root, "W"), "label": "W"}]
+    name, notes = inbox.create_archive(c, st.get("handy"), folders, util.now())
+    assert notes == [] and _paths(name) == ["W/a.db.crypt15"]
+    st.upsert({"name": "handy", "title": "Neu"}, original_name="handy")
+    assert store.public_view(st.get("handy"))["messengers"]["whatsapp"]["decrypt"] is False, "Speichern behält den Schalter"
+    _call(source, "POST", "handy", {"decrypt": True})
+    assert messengerkeys.active_keys(st.get("handy"), "whatsapp") == [KEY]
