@@ -236,3 +236,16 @@ def test_without_key_or_beside_a_plain_file_nothing_is_replaced(borg_repo):
     whatsappkeys.add("handy", KEY.hex())
     decrypted, replaced, notes = whatsapp.decrypt_inbox("handy", root, ["W"], c.work_dir(inbox.STAGING), [KEY])
     assert decrypted == replaced == [] and "Daneben" in notes[0]
+
+
+def test_overview_reports_backups_that_stay_encrypted(borg_repo):
+    st, c, source = _app()
+    client = st.upsert({"name": "handy", "kind": "sync"})
+    whatsappkeys.add("handy", KEY.hex())
+    root = _fill_inbox({"W/a.db.crypt15": _crypt15(b"x", key=OTHER_KEY)})
+    view = {"folders": [{"id": "w", "label": "W", "path": os.path.join(root, "W"), "sequence": 1}]}
+    source.inbox._archive(client, view, "Test")
+    assert "passt nicht" in source.view()["whatsapp_notes"]["handy"][0] and source.view()["last"]["handy"]
+    whatsappkeys.add("handy", OTHER_KEY.hex())
+    source.inbox._archive(client, view, "Test")
+    assert source.view()["whatsapp_notes"]["handy"] == []
