@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from ... import util
 from ...i18n import tr
+from . import protowire
 
 SUFFIX = ".crypt15"
 HEADER_SUFFIX = ".crypt15-kopf.json"
@@ -44,45 +45,15 @@ class _WrongKey(Exception):
 
 
 def _aes_key(key):
-    private = hmac.new(bytes(32), key, hashlib.sha256).digest()
+    private = hmac.new(bytes(32), bytes.fromhex(key), hashlib.sha256).digest()
     return hmac.new(private, KEY_PURPOSE + b"\x01", hashlib.sha256).digest()
-
-
-def _varint(data, pos):
-    value = shift = 0
-    while True:
-        byte = data[pos]
-        pos += 1
-        value |= (byte & 0x7F) << shift
-        if not byte & 0x80:
-            return value, pos
-        shift += 7
-
-
-def _fields(data, pos, end):
-    while pos < end:
-        tag, pos = _varint(data, pos)
-        wire = tag & 7
-        if wire == 0:
-            _, following = _varint(data, pos)
-        elif wire == 2:
-            length, pos = _varint(data, pos)
-            following = pos + length
-        elif wire in (1, 5):
-            following = pos + (8 if wire == 1 else 4)
-        else:
-            raise ValueError("wire type")
-        if following > end:
-            raise ValueError("length")
-        yield tag >> 3, pos, following
-        pos = following
 
 
 def _iv_position(header):
     start = 2 if header[1:2] == b"\x01" else 1
-    for number, pos, end in _fields(header, start, len(header)):
+    for number, pos, end in protowire.fields(header, start, len(header)):
         if number == IV_FIELD:
-            for inner, inner_pos, inner_end in _fields(header, pos, end):
+            for inner, inner_pos, inner_end in protowire.fields(header, pos, end):
                 if inner == 1 and inner_end - inner_pos == IV_LENGTH:
                     return inner_pos
     raise ValueError("iv")

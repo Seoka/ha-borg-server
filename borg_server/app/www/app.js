@@ -274,8 +274,8 @@ function syncSummary(c, sv) {
   const device = sv.connected ? tr("verbunden ({address})", { address: esc(sv.address) }) : tr("zuletzt da {last_seen}", { last_seen: ago(sv.last_seen) });
   const folders = (sv.folders || []).map((f) => tr("{label}: {global_files} Dateien, {global_bytes}", { label: esc(f.label), global_files: f.global_files, global_bytes: size(f.global_bytes) }) +
     (f.need_bytes ? tr(", fehlt noch {need_bytes}", { need_bytes: size(f.need_bytes) }) : "") + (f.error ? ` (${esc(f.error)})` : "")).join(" · ");
-  const notes = ((state.sync || {}).whatsapp_notes || {})[c.name] || [];
-  const warning = notes.length ? `<div class="note warn">${tr("WhatsApp-Backup blieb verschlüsselt: {note}", { note: esc(notes.join(" ")) })}</div>` : "";
+  const notes = ((state.sync || {}).decrypt_notes || {})[c.name] || [];
+  const warning = notes.length ? `<div class="note warn">${tr("Verschlüsselt geblieben: {note}", { note: esc(notes.join(" ")) })}</div>` : "";
   return tr("<small>Gerät {device}. {extra}</small>", { device, extra: folders ? `${tr("Ordner:")} ` + folders : tr("Noch kein Ordner geteilt.") }) + warning;
 }
 
@@ -680,32 +680,45 @@ async function pairDevice(name, deviceId, box) {
   } catch (e) { alert(e.message); }
 }
 
-function renderWhatsappKey(client) {
-  const box = $("#sync-whatsapp");
-  box.classList.toggle("hidden", !client || client.kind !== "sync");
-  $("#sync-wa-key").value = "";
-  $("#sync-wa-error").classList.add("hidden");
-  if (box.classList.contains("hidden")) return;
-  const k = client.whatsapp_key || {};
-  $("#sync-wa-text").textContent = k.set
-    ? tr("Gespeichert seit {since}. Neue Archive enthalten die WhatsApp-Backups entschlüsselt.", { since: when(k.since) })
-    : tr("Noch keiner. WhatsApp-Backups kommen so ins Archiv, wie das Handy sie schickt.");
-  $("#sync-wa-actions").innerHTML = `<button type="button" class="small ghost" id="sync-wa-set">${k.set ? tr("Ändern") : tr("Speichern")}</button>
-    ${k.set ? `<button type="button" class="small ghost" id="sync-wa-del">${tr("Entfernen")}</button>` : ""}`;
-  $("#sync-wa-set").addEventListener("click", () => changeWhatsappKey(client.name, "POST", { key: $("#sync-wa-key").value }));
-  if (k.set) $("#sync-wa-del").addEventListener("click", () => {
-    if (confirm(tr("WhatsApp-Schlüssel entfernen?\n\nNeue WhatsApp-Backups kommen dann verschlüsselt ins Archiv. Schon entschlüsselte bleiben lesbar."))) changeWhatsappKey(client.name, "DELETE", {});
-  });
+const MESSENGERS = [["whatsapp", "WhatsApp"], ["signal", "Signal"]];
+
+function messengerHtml(id, label, m) {
+  const stand = m.set ? tr("Schlüssel gespeichert seit {since}.", { since: when(m.since) }) : tr("Noch kein Schlüssel: Backups bleiben verschlüsselt.");
+  return `<div data-messenger="${id}"><label>${esc(tr("{messenger}-Schlüssel", { messenger: label }))}
+      <input type="password" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="${m.set ? tr("gespeichert") : tr("64 Zeichen")}"></label>
+    <small>${stand}</small>
+    <label class="inline"><input type="checkbox"${m.decrypt ? " checked" : ""}> ${tr("Vor dem Speichern entschlüsseln")}</label>
+    <div class="actions"><button type="button" class="small ghost" data-set>${m.set ? tr("Schlüssel ändern") : tr("Schlüssel speichern")}</button>
+      ${m.set ? `<button type="button" class="small ghost" data-del>${tr("Schlüssel entfernen")}</button>` : ""}</div></div>`;
 }
 
-async function changeWhatsappKey(name, method, body) {
+function renderMessengers(client) {
+  const box = $("#sync-messengers");
+  box.classList.toggle("hidden", !client || client.kind !== "sync");
+  $("#sync-messengers-error").classList.add("hidden");
+  if (box.classList.contains("hidden")) return;
+  const body = $("#sync-messengers-body");
+  body.innerHTML = MESSENGERS.map(([id, label]) => messengerHtml(id, label, client.messengers[id])).join("");
+  for (const [id, label] of MESSENGERS) {
+    const part = body.querySelector(`[data-messenger="${id}"]`);
+    const change = (method, data) => changeMessenger(client.name, id, method, data);
+    const [key, decrypt, remove] = ["[type=password]", "[type=checkbox]", "[data-del]"].map((x) => part.querySelector(x));
+    part.querySelector("[data-set]").addEventListener("click", () => (key.value.trim() ? change("POST", { key: key.value }) : key.focus()));
+    decrypt.addEventListener("change", () => change("POST", { decrypt: decrypt.checked }));
+    if (remove) remove.addEventListener("click", () => {
+      if (confirm(tr("{messenger}-Schlüssel entfernen?\n\nNeue Backups kommen dann verschlüsselt ins Archiv. Schon entschlüsselte bleiben lesbar.", { messenger: label }))) change("DELETE", {});
+    });
+  }
+}
+
+async function changeMessenger(name, messenger, method, body) {
   try {
-    await api("clients/" + encodeURIComponent(name) + "/whatsapp-key", method, body);
+    await api("clients/" + encodeURIComponent(name) + "/messenger/" + messenger, method, body);
     await load();
-    renderWhatsappKey(state.clients.find((x) => x.name === name));
+    renderMessengers(state.clients.find((x) => x.name === name));
   } catch (e) {
-    $("#sync-wa-error").textContent = e.message;
-    $("#sync-wa-error").classList.remove("hidden");
+    $("#sync-messengers-error").textContent = e.message;
+    $("#sync-messengers-error").classList.remove("hidden");
   }
 }
 
@@ -873,15 +886,25 @@ function renderDownloadFormats(archive) {
     + own.map((d) => `<option value="${esc(d.format)}"${d.enabled ? "" : " disabled"}>${esc(d.label)}</option>`).join("");
 }
 
+function ownDownload(format) {
+  return ((state && state.kinds) || []).flatMap((k) => k.downloads).find((x) => x.format === format);
+}
+
 function downloadSecretHint(format) {
-  const d = ((state && state.kinds) || []).flatMap((k) => k.downloads).find((x) => x.format === format);
+  const d = ownDownload(format);
   return d ? d.secret_hint : "";
 }
 
 function updateDlForm() {
   const f = $("#dl-format").value;
-  $("#dl-password").disabled = !["zip", "7z"].includes(f);
-  if ($("#dl-password").disabled) $("#dl-password").value = "";
+  const own = ownDownload(f);
+  const takesKey = !!(own && own.key_hint);
+  const input = $("#dl-password");
+  input.disabled = !["zip", "7z"].includes(f) && !takesKey;
+  input.value = "";
+  input.placeholder = takesKey ? own.key_hint : tr("ohne");
+  $("#dl-password-label").textContent = takesKey ? tr("Schlüssel (optional)") : tr("Passwort (optional)");
+  $("#dl-password-hint").textContent = takesKey ? tr("Hier lässt sich auch ein anderer Schlüssel eingeben.") : tr("nur bei zip und 7z (AES-256)");
 }
 $("#dl-format").addEventListener("change", updateDlForm);
 function showDlSecret(d) {

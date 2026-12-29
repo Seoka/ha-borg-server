@@ -17,10 +17,13 @@ from collections import namedtuple
 from ..i18n import tr, tr_later
 
 Route = namedtuple("Route", "method pattern handler")
-Download = namedtuple("Download", "suffix extension needs_space check build label secret_hint", defaults=("", ""))
+Download = namedtuple("Download", "suffix extension needs_space check build label secret_hint key_hint",
+                      defaults=("", "", ""))
 Download.__doc__ = """Eigenes Download-Format: Dateiendung, Platzbedarf je Archivgröße,
 ``check(archive)`` (wirft bei unpassendem Archiv), ``build(archive, tmp, out, extract)`` (liefert ein
-Geheimnis wie einen neuen Schlüssel oder None), Text in der Auswahl und Hinweis zum Geheimnis."""
+Geheimnis wie einen neuen Schlüssel oder None; ``extract(*muster)`` packt das Archiv oder nur passende
+Pfade nach ``tmp``), Text in der Auswahl und Hinweis zum Geheimnis. Mit ``key_hint`` (Text im
+Eingabefeld) kann man einen eigenen Schlüssel eingeben; ``build`` bekommt ihn als letztes Argument."""
 
 
 def _text(text):
@@ -124,7 +127,8 @@ class Source:
                 "name_placeholder": _text(self.name_placeholder), "own_retention": self.own_retention,
                 "shows_allowed": self.shows_allowed, "detects_address": self.detects_address,
                 "new_client": dict(self.new_client), "port": port,
-                "downloads": [{"format": fmt, "label": _text(d.label), "secret_hint": _text(d.secret_hint)}
+                "downloads": [{"format": fmt, "label": _text(d.label), "secret_hint": _text(d.secret_hint),
+                               "key_hint": _text(d.key_hint)}
                               for fmt, d in self.downloads.items()]}
     def can_create(self):
         """Fehlertext, wenn sich gerade kein Client dieser Art anlegen lässt, sonst None."""

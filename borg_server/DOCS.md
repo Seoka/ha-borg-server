@@ -113,7 +113,7 @@ gefiltert. Jedes Archiv lässt sich herunterladen:
 | HA-Backup (.tar) | nur für Archive von Home Assistant: wieder zusammengebautes Backup zum Hochladen und Wiederherstellen in HA |
 | HA-Backup mit neuem Schlüssel (.tar) | wie HA-Backup, aber mit einem frisch erzeugten Schlüssel verschlüsselt (nur für verschlüsselt angekommene Backups, siehe „Verschlüsselt übertragen“) |
 | Shelly-Backup (.zip) | nur für Archive von Shellys: volles Backup zum Einspielen am Shelly (siehe „Shellys“) |
-| WhatsApp mit deinem Schlüssel, mit neuem Schlüssel oder unverschlüsselt (.zip) | nur für Syncthing-Geräte mit entschlüsselt abgelegten WhatsApp-Backups (siehe „WhatsApp-Backups entschlüsseln“) |
+| WhatsApp bzw. Signal mit deinem Schlüssel, mit neuem Schlüssel oder unverschlüsselt (.zip) | nur für Syncthing-Geräte mit entschlüsselt abgelegten Messenger-Backups (siehe „Messenger-Backups entschlüsseln“) |
 | Fritzbox-Sicherung mit neuem Kennwort (.export) | nur für entschlüsselt abgelegte Sicherungen von Fritzboxen (siehe „Fritzboxen“) |
 
 Neuer Schlüssel und neues Kennwort erscheinen **nur einmal** unter dem
@@ -503,35 +503,43 @@ Einrichten:
 Wiederherstellen: unter „Backups“ ein Archiv des Geräts herunterladen
 (zip, 7z oder tar.gz) und die Dateien zurück aufs Gerät kopieren.
 
-### WhatsApp-Backups entschlüsseln
+### Messenger-Backups entschlüsseln
 
-WhatsApp legt sein Backup verschlüsselt auf dem Handy ab (`*.crypt15`). Mit dem
-64-stelligen Schlüssel entschlüsselt die App es, bevor es ins Archiv kommt:
+WhatsApp und Signal verschlüsseln ihre Backups auf dem Handy. Ist unter
+Clients → Bearbeiten → **Messenger-Backups** der Schlüssel hinterlegt,
+entschlüsselt die App sie, bevor sie ins Archiv kommen. Die Schlüssel liegen
+im Tresor und werden nicht wieder angezeigt; bewahre sie zusätzlich selbst auf.
 
-1. In WhatsApp unter Einstellungen → Chats → Chat-Backup das
-   Ende-zu-Ende-verschlüsselte Backup mit **64-stelligem Schlüssel**
-   einschalten (nicht mit Passwort oder Passkey) und den Schlüssel selbst
-   sicher aufbewahren.
-2. Den Ordner `Android/media/com.whatsapp/WhatsApp` mit Syncthing teilen.
-3. In der App unter Clients → Bearbeiten → **WhatsApp-Schlüssel** eintragen.
-   Er liegt im Tresor und wird nicht wieder angezeigt.
+- **Vor dem Speichern entschlüsseln** lässt sich je Messenger ausschalten.
+  Ohne Schlüssel oder mit ausgeschaltetem Haken kommen die Backups so ins
+  Archiv, wie das Handy sie schickt, und lassen sich so als zip oder tar.gz
+  herunterladen.
+- Der Eingang bleibt unverändert, ältere Archive auch. Passt kein
+  hinterlegter Schlüssel oder ist eine Datei beschädigt, kommt sie
+  verschlüsselt ins Archiv und die Übersicht meldet es.
+- Nach einem Schlüsselwechsel bleibt der alte Schlüssel für ältere Backups
+  gespeichert.
+- **Das Repo ist nicht verschlüsselt:** Wer an die Platte kommt, kann
+  entschlüsselte Chats lesen.
 
-Ab dem nächsten Archiv liegt dort `msgstore.db` (eine SQLite-Datenbank) statt
-`msgstore.db.crypt15`, dazu `msgstore.db.crypt15-kopf.json` mit dem Dateikopf,
-den WhatsApp beim Wiederherstellen braucht. Der Eingang bleibt unverändert,
-ältere Archive auch. Passt kein hinterlegter Schlüssel oder ist die Datei
-beschädigt, kommt sie verschlüsselt ins Archiv und die Übersicht meldet es.
-Nach einem Schlüsselwechsel bleibt der alte Schlüssel für die Backups der
-letzten Tage gespeichert. **Das Repo ist nicht verschlüsselt:** Wer an die
-Platte kommt, kann die Chats lesen.
+| | WhatsApp | Signal (ab 8.30) |
+|---|---|---|
+| Schlüssel | Einstellungen → Chats → Chat-Backup → Ende-zu-Ende-verschlüsseltes Backup mit **64-stelligem Schlüssel** (nicht Passwort oder Passkey) | Wiederherstellungsschlüssel, Einstellungen → Backups |
+| Ordner für Syncthing | `Android/media/com.whatsapp/WhatsApp` | der Ordner, in dem `SignalBackups` liegt |
+| Im Archiv | `msgstore.db` (SQLite) statt `msgstore.db.crypt15`, dazu `….crypt15-kopf.json` | `main.gz` statt `main`, dazu `main.signal-kopf.json`. Die Medien bleiben, wie sie sind; ihre Schlüssel stehen in `main.gz` |
 
-Beim Herunterladen gibt es das ganze Archiv als zip in drei Fassungen:
+Beim Herunterladen als zip gibt es je Messenger drei Fassungen:
 
-| Format | Wofür |
-|---|---|
-| WhatsApp mit deinem Schlüssel | zum Wiederherstellen, verschlüsselt mit dem zuletzt hinterlegten Schlüssel |
-| WhatsApp mit neuem Schlüssel | wie oben, mit einem neuen Schlüssel, den die App einmal anzeigt. Ob WhatsApp damit wiederherstellt, ist nicht erprobt |
-| WhatsApp unverschlüsselt | zum Lesen am PC, nicht zum Wiederherstellen |
+| Format | WhatsApp | Signal |
+|---|---|---|
+| mit deinem Schlüssel | neu verschlüsselt mit dem zuletzt hinterlegten Schlüssel | genau die ursprünglichen Dateien (bitgleich), mit dem Schlüssel, der damals galt |
+| mit neuem Schlüssel | die App zeigt den Schlüssel einmal an | ebenso |
+| unverschlüsselt | die Datenbank zum Lesen am PC | der neueste Stand als HTML-Seiten je Chat mit Medien |
+
+Bei „mit deinem Schlüssel“ lässt sich auch ein anderer Schlüssel eingeben. Ob
+WhatsApp und Signal ein Backup mit einem **anderen Schlüssel als dem
+ursprünglichen** wiederherstellen, ist nicht erprobt. WhatsApp-Downloads
+enthalten das ganze Archiv, Signal-Downloads nur den Ordner `SignalBackups`.
 
 Neues Handy: unter **Bearbeiten** „Gerät lösen“ und das neue Gerät
 übernehmen. Name, Archive und Aufbewahrung bleiben.
@@ -772,7 +780,7 @@ Client gibt es nicht mehr.
 Alle Geheimnisse der App liegen verschlüsselt in **`keys.kdbx`**, einer
 echten KeePass-Datei (KDBX 4, AES-256, Schlüsselableitung Argon2id): die
 privaten SSH-Host-Keys, das Token des HA-Speicherorts, die Backup-Schlüssel
-der HA-Clients, die WhatsApp-Schlüssel, die Passwörter eigener MQTT-Broker, der Schlüssel von
+der HA-Clients, die Messenger-Schlüssel, die Passwörter eigener MQTT-Broker, der Schlüssel von
 Syncthing (die Geräte-ID) und die Einmalschlüssel laufender
 Shelly-Sicherungen. Kennwörter und Tokens, die Clients bei der App
 vorzeigen, speichert die App ohnehin nur als Prüfsumme.
@@ -804,7 +812,7 @@ vorzeigen, speichert die App ohnehin nur als Prüfsumme.
   `keys.kdbx.alt` liegen) und erzeugt neue Host-Keys (Clients müssen den
   neuen Host-Key bestätigen), ein neues Token für Home Assistant und eine
   neue Syncthing-Geräte-ID (Handys neu koppeln). Backup-Schlüssel der
-  HA-Clients, WhatsApp-Schlüssel und MQTT-Passwörter sind neu einzutragen. Die Archive bleiben
+  HA-Clients, Messenger-Schlüssel und MQTT-Passwörter sind neu einzutragen. Die Archive bleiben
   unberührt.
 
 Beim ersten Start einer Version mit Tresor übernimmt die App die bisherigen
