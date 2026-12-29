@@ -113,7 +113,7 @@ gefiltert. Jedes Archiv lässt sich herunterladen:
 | HA-Backup (.tar) | nur für Archive von Home Assistant: wieder zusammengebautes Backup zum Hochladen und Wiederherstellen in HA |
 | HA-Backup mit neuem Schlüssel (.tar) | wie HA-Backup, aber mit einem frisch erzeugten Schlüssel verschlüsselt (nur für verschlüsselt angekommene Backups, siehe „Verschlüsselt übertragen“) |
 | Shelly-Backup (.zip) | nur für Archive von Shellys: volles Backup zum Einspielen am Shelly (siehe „Shellys“) |
-| WhatsApp bzw. Signal mit deinem Schlüssel, mit neuem Schlüssel oder unverschlüsselt (.zip) | nur für Syncthing-Geräte mit entschlüsselt abgelegten Messenger-Backups (siehe „Messenger-Backups entschlüsseln“) |
+| WhatsApp, Signal bzw. Threema mit deinem Schlüssel, mit neuem Schlüssel oder unverschlüsselt (.zip) | nur für Syncthing-Geräte mit entschlüsselt abgelegten Messenger-Backups (siehe „Messenger-Backups entschlüsseln“) |
 | Fritzbox-Sicherung mit neuem Kennwort (.export) | nur für entschlüsselt abgelegte Sicherungen von Fritzboxen (siehe „Fritzboxen“) |
 
 Neuer Schlüssel und neues Kennwort erscheinen **nur einmal** unter dem
@@ -505,7 +505,7 @@ Wiederherstellen: unter „Backups“ ein Archiv des Geräts herunterladen
 
 ### Messenger-Backups entschlüsseln
 
-WhatsApp und Signal verschlüsseln ihre Backups auf dem Handy. Ist unter
+WhatsApp, Signal und Threema verschlüsseln ihre Backups auf dem Handy. Ist unter
 Clients → Bearbeiten → **Messenger-Backups** der Schlüssel hinterlegt,
 entschlüsselt die App sie, bevor sie ins Archiv kommen. Die Schlüssel liegen
 im Tresor und werden nicht wieder angezeigt; bewahre sie zusätzlich selbst auf.
@@ -522,24 +522,30 @@ im Tresor und werden nicht wieder angezeigt; bewahre sie zusätzlich selbst auf.
 - **Das Repo ist nicht verschlüsselt:** Wer an die Platte kommt, kann
   entschlüsselte Chats lesen.
 
-| | WhatsApp | Signal (ab 8.30) |
-|---|---|---|
-| Schlüssel | Einstellungen → Chats → Chat-Backup → Ende-zu-Ende-verschlüsseltes Backup mit **64-stelligem Schlüssel** (nicht Passwort oder Passkey) | Wiederherstellungsschlüssel, Einstellungen → Backups |
-| Ordner für Syncthing | `Android/media/com.whatsapp/WhatsApp` | der Ordner, in dem `SignalBackups` liegt |
-| Im Archiv | `msgstore.db` (SQLite) statt `msgstore.db.crypt15`, dazu `….crypt15-kopf.json` | `main.gz` statt `main`, dazu `main.signal-kopf.json`. Die Medien bleiben, wie sie sind; ihre Schlüssel stehen in `main.gz` |
+| | WhatsApp | Signal (ab 8.30) | Threema |
+|---|---|---|---|
+| Schlüssel | Einstellungen → Chats → Chat-Backup → Ende-zu-Ende-verschlüsseltes Backup mit **64-stelligem Schlüssel** (nicht Passwort oder Passkey) | Wiederherstellungsschlüssel, Einstellungen → Backups | Passwort, das du beim **Daten-Backup** vergibst |
+| Ordner für Syncthing | `Android/media/com.whatsapp/WhatsApp` | der Ordner, in dem `SignalBackups` liegt | der Ordner mit `threema-backup_….zip` |
+| Im Archiv | `msgstore.db` (SQLite) statt `msgstore.db.crypt15`, dazu `….crypt15-kopf.json` | `main.gz` statt `main`, dazu `main.signal-kopf.json`. Die Medien bleiben, wie sie sind; ihre Schlüssel stehen in `main.gz` | `threema-backup_….lesbar.zip` statt `.zip`, dazu `….threema-kopf.json` |
 
 Beim Herunterladen als zip gibt es je Messenger drei Fassungen:
 
-| Format | WhatsApp | Signal |
-|---|---|---|
-| mit deinem Schlüssel | neu verschlüsselt mit dem zuletzt hinterlegten Schlüssel | genau die ursprünglichen Dateien (bitgleich), mit dem Schlüssel, der damals galt |
-| mit neuem Schlüssel | die App zeigt den Schlüssel einmal an | ebenso |
-| unverschlüsselt | die Datenbank zum Lesen am PC | der neueste Stand als HTML-Seiten je Chat mit Medien |
+| Format | WhatsApp | Signal | Threema |
+|---|---|---|---|
+| mit deinem Schlüssel | neu verschlüsselt mit dem zuletzt hinterlegten Schlüssel | genau die ursprünglichen Dateien (bitgleich), mit dem Schlüssel, der damals galt | ebenso bitgleich, mit dem Passwort von damals |
+| mit neuem Schlüssel | die App zeigt den Schlüssel einmal an | ebenso | die App zeigt das Passwort einmal an |
+| unverschlüsselt | die Datenbank zum Lesen am PC | der neueste Stand als HTML-Seiten je Chat mit Medien | der Inhalt der Backups als Ordner (CSV-Dateien und Medien) |
 
 Bei „mit deinem Schlüssel“ lässt sich auch ein anderer Schlüssel eingeben. Ob
-WhatsApp und Signal ein Backup mit einem **anderen Schlüssel als dem
+die Messenger ein Backup mit einem **anderen Schlüssel als dem
 ursprünglichen** wiederherstellen, ist nicht erprobt. WhatsApp-Downloads
-enthalten das ganze Archiv, Signal-Downloads nur den Ordner `SignalBackups`.
+enthalten das ganze Archiv, Signal- und Threema-Downloads nur deren Backups.
+Den Download auspacken und die Dateien darin aufs Handy kopieren.
+
+Die Threema-ID mit ihrem geheimen Schlüssel (Datei `identity`) bleibt auch im
+entschlüsselten Backup mit deinem Passwort verschlüsselt, denn wer sie lesen
+kann, kann sich als du ausgeben. Für ein Threema-Backup mit anderem Passwort
+muss deshalb das ursprüngliche noch hinterlegt sein.
 
 Neues Handy: unter **Bearbeiten** „Gerät lösen“ und das neue Gerät
 übernehmen. Name, Archive und Aufbewahrung bleiben.

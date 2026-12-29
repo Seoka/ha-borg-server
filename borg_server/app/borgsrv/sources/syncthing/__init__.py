@@ -2,7 +2,7 @@
 """Herkunftsart Syncthing: ein Gerät schickt seine Dateien in den Eingang, die App sichert ihn als Archiv.
 
 Module: ``syncthing`` (Syncthing in der App steuern), ``inbox`` (Eingang abgleichen und archivieren),
-``whatsapp``, ``signalbackup`` und ``signalexport`` (Messenger-Backups ent- und verschlüsseln),
+``whatsapp``, ``signalbackup``, ``signalexport`` und ``threemabackup`` (Messenger-Backups ent- und verschlüsseln),
 ``messengerkeys`` (deren Schlüssel im Tresor).
 """
 
@@ -15,11 +15,21 @@ from ... import store, util
 from ...core import ApiError, RawResponse
 from ...i18n import tr, tr_later
 from ..base import Download, Route, Source
-from . import inbox, messengerkeys, signalbackup, signalexport, syncthing, whatsapp
+from . import (
+    inbox,
+    messengerkeys,
+    signalbackup,
+    signalexport,
+    syncthing,
+    threemabackup,
+    whatsapp,
+)
 
 KEY_HINT = tr_later("leer = gespeicherter Schlüssel")
+THREEMA_HINT = tr_later("leer = gespeichertes Passwort")
+THREEMA_FILES = r"re:\.threema-kopf\.json$", r"re:\.lesbar\.zip$"
 SIGNAL_FILES = "re:(^|/)SignalBackups/"
-MESSENGER_LABELS = {"whatsapp": "WhatsApp", "signal": "Signal"}
+MESSENGER_LABELS = {"whatsapp": "WhatsApp", "signal": "Signal", "threema": "Threema"}
 DEVICE_ID_RE = re.compile(r"^[A-Z2-7]{7}(-[A-Z2-7]{7}){7}$")
 
 
@@ -114,6 +124,39 @@ def _build_signal_plain(archive, tmp, out, extract):
     _zip(readable, out)
 
 
+def _threema_download(tmp, out, extract, convert):
+    extract(*THREEMA_FILES)
+    if not threemabackup.encrypt_tree(tmp, convert):
+        raise _nothing_decrypted("Threema")
+    _zip(tmp, out)
+
+
+def _build_threema(archive, tmp, out, extract, entered):
+    passwords = _own_keys(messengerkeys.THREEMA, archive, entered)
+    known = [*passwords, *messengerkeys.THREEMA.keys(archive["client"])]
+
+    def convert(base):
+        try:
+            threemabackup.rebuild(base, passwords)
+        except threemabackup.ThreemaError:
+            threemabackup.change_password(base, passwords[0], known)
+    _threema_download(tmp, out, extract, convert)
+
+
+def _build_threema_new_key(archive, tmp, out, extract):
+    password, known = threemabackup.new_password(), messengerkeys.THREEMA.keys(archive["client"])
+    _threema_download(tmp, out, extract, lambda base: threemabackup.change_password(base, password, known))
+    return password
+
+
+def _build_threema_plain(archive, tmp, out, extract):
+    extract(*THREEMA_FILES)
+    readable = os.path.join(tmp, "lesbar")
+    if not threemabackup.unpack_tree(tmp, readable):
+        raise _nothing_decrypted("Threema")
+    _zip(readable, out)
+
+
 class SyncthingSource(Source):
     """Geräte mit Syncthing, die ihre Ordner „Nur senden“ mit diesem Server teilen."""
 
@@ -158,6 +201,16 @@ class SyncthingSource(Source):
                                            "wiederherstellt, ist nicht erprobt. Er wird nur jetzt angezeigt:")),
         "signal-plain": Download("-signal-unverschluesselt", "zip", 3, _check_messenger_download, _build_signal_plain,
                                  tr_later("Signal unverschlüsselt (.zip, zum Lesen am PC)")),
+        "threema": Download("-threema", "zip", 3, _check_messenger_download, _build_threema,
+                            tr_later("Threema mit deinem Passwort (.zip, zum Wiederherstellen)"), key_hint=THREEMA_HINT),
+        "threema-newkey": Download("-threema-neues-passwort", "zip", 3, _check_messenger_download,
+                                   _build_threema_new_key,
+                                   tr_later("Threema mit neuem Passwort (.zip, Wiederherstellen nicht erprobt)"),
+                                   tr_later("Neues Passwort des Threema-Backups (mit Strichen). Ob Threema damit "
+                                            "wiederherstellt, ist nicht erprobt. Es wird nur jetzt angezeigt:")),
+        "threema-plain": Download("-threema-unverschluesselt", "zip", 3, _check_messenger_download,
+                                  _build_threema_plain,
+                                  tr_later("Threema unverschlüsselt (.zip, zum Lesen am PC)")),
     }
 
     def __init__(self, core):
