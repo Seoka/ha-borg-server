@@ -1,6 +1,6 @@
 # Changelog
 
-## Unveröffentlicht
+## 0.6.2
 
 - **WhatsApp-, Signal- und Threema-Backups entschlüsselt sichern**: Bei
   Syncthing-Geräten lassen sich die Schlüssel der Messenger hinterlegen (im

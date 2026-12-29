@@ -1,5 +1,24 @@
 # Release Notes
 
+## 0.6.2 – Messenger-Backups entschlüsselt sichern
+
+### Neu
+
+- **WhatsApp, Signal und Threema.** Bei Handys mit Syncthing lassen sich
+  unter „Clients“ → „Bearbeiten“ → „Messenger-Backups“ die Schlüssel der
+  Messenger hinterlegen. Die App entschlüsselt damit die Backups, bevor sie
+  ins Archiv kommen. Die Schlüssel liegen im Tresor.
+- **Je Messenger abschaltbar.** Ohne Schlüssel oder mit ausgeschaltetem
+  Haken bleiben die Backups so, wie das Handy sie schickt.
+- **Drei Fassungen zum Herunterladen:** mit deinem Schlüssel, mit einem neuen
+  Schlüssel (Wiederherstellen nicht erprobt) oder unverschlüsselt.
+
+### Gut zu wissen
+
+- Das Repo ist nicht verschlüsselt: Wer an die Platte kommt, kann
+  entschlüsselte Chats lesen. Die Threema-ID mit ihrem geheimen Schlüssel
+  bleibt deshalb auch im Archiv mit deinem Passwort verschlüsselt.
+
 ## 0.6.1 – Eigene Gruppen für die Clients
 
 ### Neu
