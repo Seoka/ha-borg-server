@@ -1,6 +1,6 @@
 # Python-Pakete, die Alpine nicht in aktueller Fassung liefert (fest gepinnt, Updates über Renovate/Dependabot)
 paho-mqtt==2.2.0
-securetar==2026.10.0
+securetar==2026.12.2
 # Tresor keys.kdbx (KeePass KDBX 4); argon2-cffi, construct, lxml und pycryptodomex kommen von Alpine
 pykeepass==4.2.0
 pyotp==2.12.5
